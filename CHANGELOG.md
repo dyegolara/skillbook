@@ -20,6 +20,8 @@
   heading form (#192).
 - `buildContract` takes one `source` object, and the check's problem
   strings share one remediation message (#193).
+- The contract tooling's non-blank string predicate carries its honest name,
+  `isNonBlankString`; the predicate's test is unchanged (#210).
 
 ## 1.4.0
 

@@ -93,6 +93,11 @@ function isPlainObject(value) {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
+/** Whether a value is a string with non-blank content. */
+function isNonBlankString(value) {
+  return typeof value === "string" && value.trim() !== "";
+}
+
 /** A value as error text: `missing`, or the value's JSON form. */
 function formatForError(value) {
   return value === undefined ? "missing" : JSON.stringify(value);
@@ -117,10 +122,10 @@ function launchNameFor(stageKey) {
  */
 export function buildContract(source) {
   const { repo, path, commit, sha256 } = source;
-  if (typeof commit !== "string" || commit.trim() === "") {
+  if (!isNonBlankString(commit)) {
     throw new Error("the contract needs the source commit it was generated from");
   }
-  if (typeof repo !== "string" || repo.trim() === "") {
+  if (!isNonBlankString(repo)) {
     throw new Error("the contract needs the source repo (owner/name)");
   }
   if (typeof sha256 !== "string" || !SOURCE_SHA256.test(sha256)) {
@@ -236,7 +241,7 @@ function normalizeRepoUrl(rawUrl) {
 function repoFromRepositoryField(field) {
   const url = typeof field === "string" ? field.trim() : isPlainObject(field) ? field.url : null;
   let repo = null;
-  if (typeof url === "string" && url.trim() !== "") {
+  if (isNonBlankString(url)) {
     try {
       repo = normalizeRepoUrl(url);
     } catch {
@@ -381,8 +386,8 @@ export function checkContract({ root = REPO_ROOT } = {}) {
       `${CONTRACT_FILE}: source.repo ${formatForError(recordedRepo)} does not match package.json repository (${repoFromPackage}) — ${REGENERATE_ARTIFACT}`
     );
   }
-  const repo = typeof recordedRepo === "string" && recordedRepo.trim() !== "" ? recordedRepo : null;
-  if (repo !== null && typeof commit === "string" && commit.trim() !== "") {
+  const repo = isNonBlankString(recordedRepo) ? recordedRepo : null;
+  if (repo !== null && isNonBlankString(commit)) {
     const regenerated = buildContract({
       repo,
       path: SOURCE_PATH,
