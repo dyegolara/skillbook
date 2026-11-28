@@ -20,6 +20,9 @@
   heading form (#192).
 - `buildContract` takes one `source` object, and the check's problem
   strings share one remediation message (#193).
+- A hand edit that blanks `source.repo` now names the non-source drift beside
+  the repository mismatch: the check regenerates from the `package.json`
+  repository without a `source` record, like the unusable-commit path (#213).
 
 ## 1.4.0
 

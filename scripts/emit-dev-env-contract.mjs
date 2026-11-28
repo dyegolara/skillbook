@@ -93,6 +93,11 @@ function isPlainObject(value) {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
+/** Whether a value is a string with non-blank content. */
+function isNonBlankString(value) {
+  return typeof value === "string" && value.trim() !== "";
+}
+
 /** A value as error text: `missing`, or the value's JSON form. */
 function formatForError(value) {
   return value === undefined ? "missing" : JSON.stringify(value);
@@ -117,10 +122,10 @@ function launchNameFor(stageKey) {
  */
 export function buildContract(source) {
   const { repo, path, commit, sha256 } = source;
-  if (typeof commit !== "string" || commit.trim() === "") {
+  if (commit !== null && !isNonBlankString(commit)) {
     throw new Error("the contract needs the source commit it was generated from");
   }
-  if (typeof repo !== "string" || repo.trim() === "") {
+  if (!isNonBlankString(repo)) {
     throw new Error("the contract needs the source repo (owner/name)");
   }
   if (typeof sha256 !== "string" || !SOURCE_SHA256.test(sha256)) {
@@ -128,7 +133,7 @@ export function buildContract(source) {
   }
   return {
     contractVersion: CONTRACT_VERSION,
-    source: { repo, path, commit, sha256 },
+    ...(commit === null ? {} : { source: { repo, path, commit, sha256 } }),
     defaultProvider: DEFAULTS.provider,
     providers: [...PROVIDERS],
     efforts: [...EFFORTS],
@@ -183,6 +188,12 @@ function walkDiff(path, committed, regenerated, problems) {
   if (JSON.stringify(committed) !== JSON.stringify(regenerated)) {
     problems.push(`${path}: committed ${formatForError(committed)} but the generator gives ${formatForError(regenerated)}`);
   }
+}
+
+/** A contract without its `source` record: the fields that have one answer even when the commit does not. */
+function withoutSource(contract) {
+  const { source: _source, ...rest } = contract;
+  return rest;
 }
 
 /**
@@ -381,17 +392,24 @@ export function checkContract({ root = REPO_ROOT } = {}) {
       `${CONTRACT_FILE}: source.repo ${formatForError(recordedRepo)} does not match package.json repository (${repoFromPackage}) — ${REGENERATE_ARTIFACT}`
     );
   }
-  const repo = typeof recordedRepo === "string" && recordedRepo.trim() !== "" ? recordedRepo : null;
-  if (repo !== null && typeof commit === "string" && commit.trim() !== "") {
+  const repoIsUsable = isNonBlankString(recordedRepo);
+  const repo = repoIsUsable ? recordedRepo : repoFromPackage;
+  const commitIsUsable = typeof commit === "string" && COMMIT_SHA.test(commit);
+  if (repo !== null) {
+    // Without a usable source record, the record's own checks above already
+    // fail the check. The other fields still have one answer, so the
+    // regeneration omits the source record and the diff names their drift.
+    const sourceIsUsable = repoIsUsable && commitIsUsable;
     const regenerated = buildContract({
       repo,
       path: SOURCE_PATH,
-      commit,
+      commit: sourceIsUsable ? commit : null,
       sha256: currentDigest,
     });
-    const drift = diffContracts(committed, regenerated);
+    const committedShape = sourceIsUsable ? committed : withoutSource(committed);
+    const drift = diffContracts(committedShape, regenerated);
     for (const problem of drift) problems.push(`${CONTRACT_FILE}: ${problem}`);
-    if (drift.length === 0 && serializeContract(regenerated) !== text) {
+    if (sourceIsUsable && drift.length === 0 && serializeContract(regenerated) !== text) {
       problems.push(
         `${CONTRACT_FILE}: content matches the generator but the bytes do not — run npm run contract:emit (deterministic JSON: two-space indent, trailing newline)`
       );

@@ -180,6 +180,27 @@ test("a hand edit fails: a faked source commit is drift the comparison names", (
   );
 });
 
+test("the check names non-source drift even when the source repo is blank", () => {
+  const root = gitRoot();
+  writeInto(root, SOURCE_PATH, readFileSync(join(ROOT, SOURCE_PATH), "utf8"));
+  const artifact = structuredClone(readCommitted());
+  artifact.providers = artifact.providers.filter(
+    (provider) => provider !== PROVIDERS[PROVIDERS.length - 1]
+  );
+  artifact.source.repo = "";
+  artifact.source.sha256 = sourceDigest(readFileSync(join(ROOT, SOURCE_PATH), "utf8"));
+  writeInto(root, CONTRACT_FILE, serializeContract(artifact));
+
+  // The source record has its own checks; the other fields still get named.
+  const result = checkContract({ root });
+  assert.equal(result.ok, false);
+  assert.deepEqual(result.problems, [
+    `${CONTRACT_FILE}: source.repo "" does not match package.json repository (${resolveSourceRepo(ROOT)}) — regenerate the artifact (npm run contract:emit)`,
+    `${CONTRACT_FILE}: providers: committed ${artifact.providers.length} entries but the generator gives ${PROVIDERS.length}`,
+    `${CONTRACT_FILE}: providers[${artifact.providers.length}]: committed missing but the generator gives ${JSON.stringify(PROVIDERS[PROVIDERS.length - 1])}`,
+  ]);
+});
+
 test("the check shows a missing value as missing and any other value as JSON", () => {
   const root = gitRoot();
   writeInto(root, SOURCE_PATH, readFileSync(join(ROOT, SOURCE_PATH), "utf8"));
