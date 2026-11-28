@@ -20,6 +20,9 @@
   heading form (#192).
 - `buildContract` takes one `source` object, and the check's problem
   strings share one remediation message (#193).
+- The contract check's two rebuild branches report their drift through one
+  unexported `reportDrift` closure, each handing it its committed shape.
+  Problem strings and their order are unchanged (#212).
 
 ## 1.4.0
 

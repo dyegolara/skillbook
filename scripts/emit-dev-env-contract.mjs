@@ -117,7 +117,7 @@ function launchNameFor(stageKey) {
  */
 export function buildContract(source) {
   const { repo, path, commit, sha256 } = source;
-  if (typeof commit !== "string" || commit.trim() === "") {
+  if (commit !== null && (typeof commit !== "string" || commit.trim() === "")) {
     throw new Error("the contract needs the source commit it was generated from");
   }
   if (typeof repo !== "string" || repo.trim() === "") {
@@ -128,7 +128,7 @@ export function buildContract(source) {
   }
   return {
     contractVersion: CONTRACT_VERSION,
-    source: { repo, path, commit, sha256 },
+    ...(commit === null ? {} : { source: { repo, path, commit, sha256 } }),
     defaultProvider: DEFAULTS.provider,
     providers: [...PROVIDERS],
     efforts: [...EFFORTS],
@@ -193,6 +193,12 @@ export function diffContracts(committed, regenerated) {
   const problems = [];
   walkDiff("", committed, regenerated, problems);
   return problems;
+}
+
+/** A contract without its `source` record: the fields that have one answer even when the commit does not. */
+function withoutSource(contract) {
+  const { source: _source, ...rest } = contract;
+  return rest;
 }
 
 function git(root, args) {
@@ -382,19 +388,31 @@ export function checkContract({ root = REPO_ROOT } = {}) {
     );
   }
   const repo = typeof recordedRepo === "string" && recordedRepo.trim() !== "" ? recordedRepo : null;
-  if (repo !== null && typeof commit === "string" && commit.trim() !== "") {
+  const commitIsUsable = typeof commit === "string" && commit.trim() !== "";
+  if (repo !== null) {
+    // Without a usable commit, the source record's own checks above already
+    // fail the check. The other fields still have one answer, so the
+    // regeneration omits the source record and the diff names their drift.
     const regenerated = buildContract({
       repo,
       path: SOURCE_PATH,
-      commit,
+      commit: commitIsUsable ? commit : null,
       sha256: currentDigest,
     });
-    const drift = diffContracts(committed, regenerated);
-    for (const problem of drift) problems.push(`${CONTRACT_FILE}: ${problem}`);
-    if (drift.length === 0 && serializeContract(regenerated) !== text) {
-      problems.push(
-        `${CONTRACT_FILE}: content matches the generator but the bytes do not — run npm run contract:emit (deterministic JSON: two-space indent, trailing newline)`
-      );
+    const reportDrift = (committedShape) => {
+      const drift = diffContracts(committedShape, regenerated);
+      for (const problem of drift) problems.push(`${CONTRACT_FILE}: ${problem}`);
+      return drift;
+    };
+    if (commitIsUsable) {
+      const drift = reportDrift(committed);
+      if (drift.length === 0 && serializeContract(regenerated) !== text) {
+        problems.push(
+          `${CONTRACT_FILE}: content matches the generator but the bytes do not — run npm run contract:emit (deterministic JSON: two-space indent, trailing newline)`
+        );
+      }
+    } else {
+      reportDrift(withoutSource(committed));
     }
   }
   return { ok: problems.length === 0, problems };
