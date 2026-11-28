@@ -335,12 +335,12 @@ function sourceCommitProblems(root, commit, currentSource) {
 }
 
 /**
- * The source record the check's regeneration carries: the recorded repo when
- * it is non-blank, else the `package.json` answer, and the recorded commit
+ * The usable source record the check's regeneration carries: the recorded repo
+ * when it is non-blank, else the `package.json` answer, and the recorded commit
  * only when the record is usable. `usable` is the block's one decision — the
- * regeneration carries a full source record exactly when the recorded repo
- * and commit are both usable. The caller reads the record's fields once and
- * passes them, so the check navigates `committed.source` nowhere else.
+ * regeneration carries a full artifact source record exactly when the recorded
+ * repo and commit are both usable. The caller reads the record's fields once
+ * and passes them, so the check navigates `committed.source` nowhere else.
  */
 function regenerationSource(recordedRepo, commit, commitIsUsable, repoFromPackage) {
   const usable = isNonBlankString(recordedRepo) && commitIsUsable;
@@ -409,15 +409,15 @@ export function checkContract({ root = REPO_ROOT } = {}) {
       `${CONTRACT_FILE}: source.repo ${formatForError(recordedRepo)} does not match package.json repository (${repoFromPackage}) — ${REGENERATE_ARTIFACT}`
     );
   }
-  const source = regenerationSource(recordedRepo, commit, commitIsUsable, repoFromPackage);
-  if (source.repo !== null) {
+  const usableSourceRecord = regenerationSource(recordedRepo, commit, commitIsUsable, repoFromPackage);
+  if (usableSourceRecord.repo !== null) {
     // Without a usable source record, the record's own checks above already
     // fail the check. The other fields still have one answer, so the
-    // regeneration omits the source record and the diff names their drift.
+    // regeneration omits the artifact's source record and the diff names their drift.
     const regenerated = buildContract({
-      repo: source.repo,
+      repo: usableSourceRecord.repo,
       path: SOURCE_PATH,
-      commit: source.commit,
+      commit: usableSourceRecord.commit,
       sha256: currentDigest,
     });
     const reportDrift = (committedShape) => {
@@ -425,7 +425,7 @@ export function checkContract({ root = REPO_ROOT } = {}) {
       for (const problem of drift) problems.push(`${CONTRACT_FILE}: ${problem}`);
       return drift;
     };
-    if (source.usable) {
+    if (usableSourceRecord.usable) {
       const drift = reportDrift(committed);
       if (drift.length === 0 && serializeContract(regenerated) !== text) {
         problems.push(

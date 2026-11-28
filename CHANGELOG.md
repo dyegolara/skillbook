@@ -29,6 +29,8 @@
   `reportDrift` path are unchanged (#218).
 - The contract check binds the full 40-hex commit SHA test once. The bad-commit
   problem and the usable-source decision share `commitIsUsable` (#229).
+- The contract check names its usable source record `usableSourceRecord`, apart
+  from the artifact's `source` field ({repo, path, commit, sha256}) (#230).
 
 ## 1.4.0
 
