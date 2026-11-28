@@ -23,6 +23,8 @@ const CONTRACT_PATH = join(ROOT, CONTRACT_FILE);
 const CLI = join(ROOT, "scripts", "emit-dev-env-contract.mjs");
 const TEMP_ROOTS = [];
 const identity = ["-c", "user.name=Contract Test", "-c", "user.email=contract@test.invalid"];
+/** The `repository` record every fixture `package.json` carries; `source.repo` reads it. */
+const REPOSITORY_FIXTURE = { type: "git", url: "https://github.com/dyegolara/skillbook.git" };
 
 after(() => {
   for (const root of TEMP_ROOTS) rmSync(root, { recursive: true, force: true });
@@ -60,18 +62,20 @@ function tempRoot() {
   return root;
 }
 
-/** An empty git repo whose package.json names this repo. The origin remote is not the source of `source.repo`. */
-function gitRoot() {
+/** An empty git repo with the given package.json, by default one naming this repo. The origin remote is not the source of `source.repo`. */
+function gitRoot(packageJson = `${JSON.stringify({ repository: REPOSITORY_FIXTURE })}\n`) {
   const root = tempRoot();
   const initialized = spawnSync("git", ["init"], { cwd: root, encoding: "utf8" });
   assert.equal(initialized.status, 0, initialized.stderr);
-  writeInto(
-    root,
-    "package.json",
-    `${JSON.stringify({
-      repository: { type: "git", url: "https://github.com/dyegolara/skillbook.git" },
-    })}\n`
-  );
+  writeInto(root, "package.json", packageJson);
+  return root;
+}
+
+/** A git root whose package.json and source are fixtures; the repository failure pair varies only the package.json line. */
+function packageJsonRoot(packageJson) {
+  const root = gitRoot(packageJson);
+  writeInto(root, SOURCE_PATH, "export const REPO = 1;\n");
+  commitPath(root, SOURCE_PATH, "source");
   return root;
 }
 
@@ -383,13 +387,6 @@ test("contract:emit reads source.repo from package.json, not from the origin rem
     { cwd: root, encoding: "utf8" }
   );
   assert.equal(remote.status, 0, remote.stderr);
-  writeInto(
-    root,
-    "package.json",
-    `${JSON.stringify({
-      repository: { type: "git", url: "https://github.com/dyegolara/skillbook.git" },
-    })}\n`
-  );
   writeInto(root, SOURCE_PATH, "export const REPO = 1;\n");
   commitPath(root, SOURCE_PATH, "source");
 
@@ -399,28 +396,21 @@ test("contract:emit reads source.repo from package.json, not from the origin rem
 });
 
 test("contract:emit fails when package.json has no repository field and writes nothing", () => {
-  const root = gitRoot();
-  writeInto(root, "package.json", "{}\n");
-  writeInto(root, SOURCE_PATH, "export const REPO = 1;\n");
-  commitPath(root, SOURCE_PATH, "source");
+  const root = packageJsonRoot("{}\n");
 
   assert.throws(() => generateContract({ root }), /repository/);
   assert.equal(existsSync(join(root, CONTRACT_FILE)), false);
 });
 
 test("contract:emit fails when package.json repository is malformed and writes nothing", () => {
-  const root = gitRoot();
-  writeInto(root, "package.json", `${JSON.stringify({ repository: { type: "git" } })}\n`);
-  writeInto(root, SOURCE_PATH, "export const REPO = 1;\n");
-  commitPath(root, SOURCE_PATH, "source");
+  const root = packageJsonRoot(`${JSON.stringify({ repository: { type: "git" } })}\n`);
 
   assert.throws(() => generateContract({ root }), /repository/);
   assert.equal(existsSync(join(root, CONTRACT_FILE)), false);
 });
 
 test("the check rebuilds from the recorded source.repo and names a bad repository field", () => {
-  const root = gitRoot();
-  writeInto(root, "package.json", "{}\n");
+  const root = gitRoot("{}\n");
   writeInto(root, SOURCE_PATH, readFileSync(join(ROOT, SOURCE_PATH), "utf8"));
   const artifact = readCommitted();
   artifact.providers = artifact.providers.filter((provider) => provider !== PROVIDERS[PROVIDERS.length - 1]);
