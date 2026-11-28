@@ -20,6 +20,9 @@
   heading form (#192).
 - `buildContract` takes one `source` object, and the check's problem
   strings share one remediation message (#193).
+- A test pins the check's silence on byte-only drift when a hand edit blanks
+  `source.repo` and the commit stays usable: the one problem is the repository
+  mismatch, not a false "content matches the generator" claim (#214).
 
 ## 1.4.0
 

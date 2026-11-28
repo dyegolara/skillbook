@@ -469,6 +469,24 @@ test("the check names package.json repository when the committed source.repo dis
   );
 });
 
+test("the check stays silent on byte-only drift when the committed source.repo is blank", () => {
+  const root = gitRoot();
+  writeInto(root, SOURCE_PATH, readFileSync(join(ROOT, SOURCE_PATH), "utf8"));
+  const artifact = readCommitted();
+  artifact.source.repo = "";
+  // Every value matches the generator; only the serialized bytes do not. With
+  // a blank source.repo the regeneration omits the source record, so the
+  // deterministic-bytes problem must not claim the content matches.
+  writeInto(root, CONTRACT_FILE, `${JSON.stringify(artifact, null, 4)}\n`);
+
+  assert.deepEqual(checkContract({ root }), {
+    ok: false,
+    problems: [
+      `${CONTRACT_FILE}: source.repo "" does not match package.json repository (${resolveSourceRepo(ROOT)}) — regenerate the artifact (npm run contract:emit)`,
+    ],
+  });
+});
+
 test("the --check CLI exits 0 on the committed tree without touching it", () => {
   const before = readFileSync(CONTRACT_PATH, "utf8");
   const result = spawnSync(process.execPath, [CLI, "--check"], {
