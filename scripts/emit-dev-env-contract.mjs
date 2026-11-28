@@ -32,8 +32,10 @@
  * Generation is offline and deterministic: `JSON.stringify(contract, null, 2)`
  * plus a trailing newline, fields in the order above. `--check` is what
  * `npm run verify:contract` runs. It regenerates in memory from the committed
- * artifact's recorded `source.commit` and recorded `source.repo`, compares
- * every field, and validates `source.repo` against package.json's
+ * artifact's recorded `source.commit` and recorded `source.repo` when that
+ * record is usable, otherwise from `package.json`'s repository without a
+ * `source` record and compares every other field, and validates `source.repo`
+ * against package.json's
  * `repository` field. It does not read `git remote`. It checks that
  * `source.commit` is a full 40-hex SHA, and it always checks that
  * `source.sha256` is the digest of today's `env-defaults.mjs`. The digest is
