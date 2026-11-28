@@ -20,10 +20,10 @@
   heading form (#192).
 - `buildContract` takes one `source` object, and the check's problem
   strings share one remediation message (#193).
-- `sourceCommitProblems` drops its unreachable `default:` throw: the switch's
-  three cases cover the frozen `SOURCE_AT_COMMIT_STATES` map, so an unhandled
-  state still fails loudly at the call site instead of being silently treated
-  as clean (#215).
+- `sourceCommitProblems` switches on the frozen `SOURCE_AT_COMMIT_STATES`
+  map. The switch has no `default` branch. `SAME` returns no problems.
+  `ABSENT` and `DIFFERENT` keep their `REGENERATE_ARTIFACT` strings. An
+  unhandled state fails when `checkContract` spreads the return (#215).
 
 ## 1.4.0
 
