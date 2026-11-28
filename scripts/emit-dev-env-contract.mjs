@@ -335,6 +335,23 @@ function sourceCommitProblems(root, commit, currentSource) {
 }
 
 /**
+ * The source record the check's regeneration carries: the recorded repo when
+ * it is non-blank, else the `package.json` answer, and the recorded commit
+ * only when the record is usable. `usable` is the block's one decision — the
+ * regeneration carries a full source record exactly when the recorded repo
+ * and commit are both usable. The caller reads the record's fields once and
+ * passes them, so the check navigates `committed.source` nowhere else.
+ */
+function regenerationSource(recordedRepo, commit, commitIsUsable, repoFromPackage) {
+  const usable = isNonBlankString(recordedRepo) && commitIsUsable;
+  return {
+    repo: isNonBlankString(recordedRepo) ? recordedRepo : repoFromPackage,
+    commit: usable ? commit : null,
+    usable,
+  };
+}
+
+/**
  * Check a checkout's committed artifact against a fresh in-memory
  * regeneration from its recorded source commit: `{ ok, problems }`, no write,
  * no network. Used by the CLI's `--check` and by the tests.
@@ -356,7 +373,9 @@ export function checkContract({ root = REPO_ROOT } = {}) {
   }
 
   const problems = [];
+  const recordedRepo = committed.source?.repo;
   const commit = committed.source?.commit;
+  const commitIsUsable = typeof commit === "string" && COMMIT_SHA.test(commit);
   const recordedDigest = committed.source?.sha256;
   const currentSource = readFileSync(join(root, SOURCE_PATH), "utf8");
   const currentDigest = digestOf(currentSource);
@@ -386,33 +405,36 @@ export function checkContract({ root = REPO_ROOT } = {}) {
   }
   // Rebuild from the recorded repo. package.json validates that field, and
   // the origin remote is not an input, so a fork checkout does not false-drift.
-  const recordedRepo = committed.source?.repo;
   if (repoFromPackage !== null && recordedRepo !== repoFromPackage) {
     problems.push(
       `${CONTRACT_FILE}: source.repo ${formatForError(recordedRepo)} does not match package.json repository (${repoFromPackage}) — ${REGENERATE_ARTIFACT}`
     );
   }
-  const repoIsUsable = isNonBlankString(recordedRepo);
-  const repo = repoIsUsable ? recordedRepo : repoFromPackage;
-  const commitIsUsable = typeof commit === "string" && COMMIT_SHA.test(commit);
-  if (repo !== null) {
+  const source = regenerationSource(recordedRepo, commit, commitIsUsable, repoFromPackage);
+  if (source.repo !== null) {
     // Without a usable source record, the record's own checks above already
     // fail the check. The other fields still have one answer, so the
     // regeneration omits the source record and the diff names their drift.
-    const sourceIsUsable = repoIsUsable && commitIsUsable;
     const regenerated = buildContract({
-      repo,
+      repo: source.repo,
       path: SOURCE_PATH,
-      commit: sourceIsUsable ? commit : null,
+      commit: source.commit,
       sha256: currentDigest,
     });
-    const committedShape = sourceIsUsable ? committed : withoutSource(committed);
-    const drift = diffContracts(committedShape, regenerated);
-    for (const problem of drift) problems.push(`${CONTRACT_FILE}: ${problem}`);
-    if (sourceIsUsable && drift.length === 0 && serializeContract(regenerated) !== text) {
-      problems.push(
-        `${CONTRACT_FILE}: content matches the generator but the bytes do not — run npm run contract:emit (deterministic JSON: two-space indent, trailing newline)`
-      );
+    const reportDrift = (committedShape) => {
+      const drift = diffContracts(committedShape, regenerated);
+      for (const problem of drift) problems.push(`${CONTRACT_FILE}: ${problem}`);
+      return drift;
+    };
+    if (source.usable) {
+      const drift = reportDrift(committed);
+      if (drift.length === 0 && serializeContract(regenerated) !== text) {
+        problems.push(
+          `${CONTRACT_FILE}: content matches the generator but the bytes do not — run npm run contract:emit (deterministic JSON: two-space indent, trailing newline)`
+        );
+      }
+    } else {
+      reportDrift(withoutSource(committed));
     }
   }
   return { ok: problems.length === 0, problems };
