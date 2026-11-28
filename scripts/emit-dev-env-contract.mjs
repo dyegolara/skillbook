@@ -384,8 +384,7 @@ export function checkContract({ root = REPO_ROOT } = {}) {
       `${CONTRACT_FILE}: source.sha256 ${formatForError(recordedDigest)} does not match today's ${SOURCE_PATH} (sha256 ${currentDigest}) — ${REGENERATE_ARTIFACT}`
     );
   }
-  const commitLooksValid = typeof commit === "string" && COMMIT_SHA.test(commit);
-  if (!commitLooksValid) {
+  if (!commitIsUsable) {
     problems.push(
       `${CONTRACT_FILE}: source.commit ${formatForError(commit)} is not a full 40-hex commit SHA — ${REGENERATE_ARTIFACT}`
     );

@@ -27,6 +27,8 @@
   decision, `regenerationSource`, so the repo fallback and the both-usable
   branch condition are answered once. Problems, branch conditions, and the
   `reportDrift` path are unchanged (#218).
+- The contract check binds the full 40-hex commit SHA test once. The bad-commit
+  problem and the usable-source decision share `commitIsUsable` (#229).
 
 ## 1.4.0
 
