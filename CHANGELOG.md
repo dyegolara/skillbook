@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.4.3
+
+- The contract tests' fixture-root helper is `sourceFixtureRoot`, naming the
+  `package.json` and committed source it builds. Assertions are unchanged
+  (#217).
+
 ## 1.4.2
 
 - The contract check reports drift on its rebuild path through one
@@ -26,9 +32,6 @@
   heading form (#192).
 - `buildContract` takes one `source` object, and the check's problem
   strings share one remediation message (#193).
-- The contract tests' fixture-root helper is `sourceFixtureRoot`, naming the
-  `package.json` and committed source it builds. Assertions are unchanged
-  (#217).
 
 ## 1.4.0
 
