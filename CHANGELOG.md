@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.4.3
+
+- The three `package.json` repository errors interpolate one shared
+  `REPOSITORY_REMEDIATION` constant, so the remediation message is spelled
+  once. Thrown strings are unchanged (#216).
+
 ## 1.4.2
 
 - The contract check reports drift on its rebuild path through one
@@ -26,9 +32,6 @@
   heading form (#192).
 - `buildContract` takes one `source` object, and the check's problem
   strings share one remediation message (#193).
-- The three `package.json` repository errors interpolate one shared
-  `REPOSITORY_REMEDIATION` constant, so the remediation message is spelled
-  once. Thrown strings are unchanged (#216).
 
 ## 1.4.0
 
