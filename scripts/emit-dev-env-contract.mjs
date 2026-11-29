@@ -394,8 +394,12 @@ export function checkContract({ root = REPO_ROOT } = {}) {
       commit,
       sha256: currentDigest,
     });
-    const drift = diffContracts(committed, regenerated);
-    for (const problem of drift) problems.push(`${CONTRACT_FILE}: ${problem}`);
+    const reportDrift = (committedShape) => {
+      const drift = diffContracts(committedShape, regenerated);
+      for (const problem of drift) problems.push(`${CONTRACT_FILE}: ${problem}`);
+      return drift;
+    };
+    const drift = reportDrift(committed);
     if (drift.length === 0 && serializeContract(regenerated) !== text) {
       problems.push(
         `${CONTRACT_FILE}: content matches the generator but the bytes do not — run npm run contract:emit (deterministic JSON: two-space indent, trailing newline)`
