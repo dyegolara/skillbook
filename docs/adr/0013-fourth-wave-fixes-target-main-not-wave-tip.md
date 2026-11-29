@@ -1,0 +1,9 @@
+# ADR 0013: Fourth-wave contract fixes target origin/main, not the unpublished wave tip
+
+**Status**: Accepted
+
+**Context**: Fix-wave tickets #210–#218 under parent #184 were drafted against the review of record at commit `57307a5` on branch `spec/184-fix-wave`. PR #194 squash-merged to `origin/main` as `600790ad` without those commits. Several tickets describe shapes that exist only on the wave tip — notably #212's two `commitIsUsable` rebuild branches and the unusable-commit test pin. Implementing those tickets literally on `origin/main` imports behavior that never shipped on main and voids "pure dedupe, no behavior change" against the merge-base fixed point.
+
+**Decision**: Each fourth-wave fix PR rebases onto `origin/main` and satisfies acceptance against the merge-base fixed point of that PR (`git merge-base HEAD origin/main`), not against wave tip `57307a5`. When a ticket's body assumes wave-only code, grill-with-spec re-entry rescopes the ticket on the original spec issue before implement-spec resumes. Dedupe refactors apply only to branch conditions that exist on the fixed point; behavior that wave tickets #208 and #213 will land later extends shared closures without re-opening the dedupe.
+
+**Consequences**: #212 ships closure extraction on main's single rebuild branch only. `commitIsUsable`, nullable `buildContract` commit for check comparison, and the unusable-commit drift test pin leave #212 scope until the prerequisite behavior is on main via their owning tickets. #213 remains blocked on #212 for reporting through the closure, not for porting wave-only predicates ahead of merge-base. Stale acceptance lines that say "rides PR #194" with no `VERSION` bump are treated as superseded by the post-merge versioning policy (see grill #210 pause note on the Dashboard task) unless the maintainer settles otherwise.
