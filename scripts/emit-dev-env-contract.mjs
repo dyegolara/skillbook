@@ -259,7 +259,7 @@ function normalizeRepoUrl(rawUrl) {
 function repoFromRepositoryField(field) {
   const url = typeof field === "string" ? field.trim() : isPlainObject(field) ? field.url : null;
   let repo = null;
-  if (typeof url === "string" && url.trim() !== "") {
+  if (isNonBlankString(url)) {
     try {
       repo = normalizeRepoUrl(url);
     } catch {
