@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.4.7
+
+- The contract tests' fixture-root helper is `sourceFixtureRoot`, naming the
+  `package.json` and committed source it builds. Assertions are unchanged
+  (#217).
+
 ## 1.4.6
 
 - The contract tests' `gitRoot` takes the `package.json` to write, defaulting to

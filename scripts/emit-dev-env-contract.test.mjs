@@ -71,8 +71,8 @@ function gitRoot(packageJson = `${JSON.stringify({ repository: REPOSITORY_FIXTUR
   return root;
 }
 
-/** A git root whose package.json and source are fixtures; the repository failure pair varies only the package.json line. */
-function packageJsonRoot(packageJson) {
+/** Build the fixture root's package.json and write and commit the source fixture; the repository failure pair varies only the package.json line. */
+function sourceFixtureRoot(packageJson) {
   const root = gitRoot(packageJson);
   writeInto(root, SOURCE_PATH, "export const REPO = 1;\n");
   commitPath(root, SOURCE_PATH, "source");
@@ -401,15 +401,14 @@ test("contract:emit refuses a source change that is not in the recorded commit",
 });
 
 test("contract:emit reads source.repo from package.json, not from the origin remote", () => {
-  const root = gitRoot();
+  const packageJson = `${JSON.stringify({ repository: REPOSITORY_FIXTURE })}\n`;
+  const root = sourceFixtureRoot(packageJson);
   const remote = spawnSync(
     "git",
     ["remote", "add", "origin", "https://github.com/a-forker/skillbook.git"],
     { cwd: root, encoding: "utf8" }
   );
   assert.equal(remote.status, 0, remote.stderr);
-  writeInto(root, SOURCE_PATH, "export const REPO = 1;\n");
-  commitPath(root, SOURCE_PATH, "source");
 
   generateContract({ root });
   const artifact = JSON.parse(readFileSync(join(root, CONTRACT_FILE), "utf8"));
@@ -417,14 +416,14 @@ test("contract:emit reads source.repo from package.json, not from the origin rem
 });
 
 test("contract:emit fails when package.json has no repository field and writes nothing", () => {
-  const root = packageJsonRoot("{}\n");
+  const root = sourceFixtureRoot("{}\n");
 
   assert.throws(() => generateContract({ root }), /repository/);
   assert.equal(existsSync(join(root, CONTRACT_FILE)), false);
 });
 
 test("contract:emit fails when package.json repository is malformed and writes nothing", () => {
-  const root = packageJsonRoot(`${JSON.stringify({ repository: { type: "git" } })}\n`);
+  const root = sourceFixtureRoot(`${JSON.stringify({ repository: { type: "git" } })}\n`);
 
   assert.throws(() => generateContract({ root }), /repository/);
   assert.equal(existsSync(join(root, CONTRACT_FILE)), false);
