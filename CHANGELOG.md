@@ -1,10 +1,16 @@
 # Changelog
 
-## 1.4.5
+## 1.4.6
 
 - The contract tests' fixture-root helper is `sourceFixtureRoot`, naming the
   `package.json` and committed source it builds. Assertions are unchanged
   (#217).
+
+## 1.4.5
+
+- A test pins the check's silence on byte-only drift when a hand edit blanks
+  `source.repo` and the commit stays usable: the one problem is the repository
+  mismatch, not a false "content matches the generator" claim (#214).
 
 ## 1.4.4
 
