@@ -1,10 +1,16 @@
 # Changelog
 
-## 1.4.5
+## 1.4.6
 
 - The three `package.json` repository errors interpolate one shared
   `REPOSITORY_REMEDIATION` constant, so the remediation message is spelled
   once. Thrown strings are unchanged (#216).
+
+## 1.4.5
+
+- A test pins the check's silence on byte-only drift when a hand edit blanks
+  `source.repo` and the commit stays usable: the one problem is the repository
+  mismatch, not a false "content matches the generator" claim (#214).
 
 ## 1.4.4
 
