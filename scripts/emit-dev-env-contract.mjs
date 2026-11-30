@@ -93,6 +93,11 @@ function isPlainObject(value) {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
+/** Whether a value is a string with non-blank content. */
+function isNonBlankString(value) {
+  return typeof value === "string" && value.trim() !== "";
+}
+
 /** A value as error text: `missing`, or the value's JSON form. */
 function formatForError(value) {
   return value === undefined ? "missing" : JSON.stringify(value);
@@ -117,10 +122,10 @@ function launchNameFor(stageKey) {
  */
 export function buildContract(source) {
   const { repo, path, commit, sha256 } = source;
-  if (typeof commit !== "string" || commit.trim() === "") {
+  if (commit !== null && !isNonBlankString(commit)) {
     throw new Error("the contract needs the source commit it was generated from");
   }
-  if (typeof repo !== "string" || repo.trim() === "") {
+  if (!isNonBlankString(repo)) {
     throw new Error("the contract needs the source repo (owner/name)");
   }
   if (typeof sha256 !== "string" || !SOURCE_SHA256.test(sha256)) {
@@ -128,7 +133,7 @@ export function buildContract(source) {
   }
   return {
     contractVersion: CONTRACT_VERSION,
-    source: { repo, path, commit, sha256 },
+    ...(commit === null ? {} : { source: { repo, path, commit, sha256 } }),
     defaultProvider: DEFAULTS.provider,
     providers: [...PROVIDERS],
     efforts: [...EFFORTS],
@@ -183,6 +188,12 @@ function walkDiff(path, committed, regenerated, problems) {
   if (JSON.stringify(committed) !== JSON.stringify(regenerated)) {
     problems.push(`${path}: committed ${formatForError(committed)} but the generator gives ${formatForError(regenerated)}`);
   }
+}
+
+/** A contract without its `source` record: the fields that have one answer even when the commit does not. */
+function withoutSource(contract) {
+  const { source: _source, ...rest } = contract;
+  return rest;
 }
 
 /**
@@ -324,6 +335,23 @@ function sourceCommitProblems(root, commit, currentSource) {
 }
 
 /**
+ * The usable source record the check's regeneration carries: the recorded repo
+ * when it is non-blank, else the `package.json` answer, and the recorded commit
+ * only when the record is usable. `usable` is the block's one decision — the
+ * regeneration carries a full artifact source record exactly when the recorded
+ * repo and commit are both usable. The caller reads the record's fields once
+ * and passes them, so the check navigates `committed.source` nowhere else.
+ */
+function regenerationSource(recordedRepo, commit, commitIsUsable, repoFromPackage) {
+  const usable = isNonBlankString(recordedRepo) && commitIsUsable;
+  return {
+    repo: isNonBlankString(recordedRepo) ? recordedRepo : repoFromPackage,
+    commit: usable ? commit : null,
+    usable,
+  };
+}
+
+/**
  * Check a checkout's committed artifact against a fresh in-memory
  * regeneration from its recorded source commit: `{ ok, problems }`, no write,
  * no network. Used by the CLI's `--check` and by the tests.
@@ -345,7 +373,9 @@ export function checkContract({ root = REPO_ROOT } = {}) {
   }
 
   const problems = [];
+  const recordedRepo = committed.source?.repo;
   const commit = committed.source?.commit;
+  const commitIsUsable = typeof commit === "string" && COMMIT_SHA.test(commit);
   const recordedDigest = committed.source?.sha256;
   const currentSource = readFileSync(join(root, SOURCE_PATH), "utf8");
   const currentDigest = digestOf(currentSource);
@@ -354,8 +384,7 @@ export function checkContract({ root = REPO_ROOT } = {}) {
       `${CONTRACT_FILE}: source.sha256 ${formatForError(recordedDigest)} does not match today's ${SOURCE_PATH} (sha256 ${currentDigest}) — ${REGENERATE_ARTIFACT}`
     );
   }
-  const commitLooksValid = typeof commit === "string" && COMMIT_SHA.test(commit);
-  if (!commitLooksValid) {
+  if (!commitIsUsable) {
     problems.push(
       `${CONTRACT_FILE}: source.commit ${formatForError(commit)} is not a full 40-hex commit SHA — ${REGENERATE_ARTIFACT}`
     );
@@ -375,18 +404,20 @@ export function checkContract({ root = REPO_ROOT } = {}) {
   }
   // Rebuild from the recorded repo. package.json validates that field, and
   // the origin remote is not an input, so a fork checkout does not false-drift.
-  const recordedRepo = committed.source?.repo;
   if (repoFromPackage !== null && recordedRepo !== repoFromPackage) {
     problems.push(
       `${CONTRACT_FILE}: source.repo ${formatForError(recordedRepo)} does not match package.json repository (${repoFromPackage}) — ${REGENERATE_ARTIFACT}`
     );
   }
-  const repo = typeof recordedRepo === "string" && recordedRepo.trim() !== "" ? recordedRepo : null;
-  if (repo !== null && typeof commit === "string" && commit.trim() !== "") {
+  const usableSourceRecord = regenerationSource(recordedRepo, commit, commitIsUsable, repoFromPackage);
+  if (usableSourceRecord.repo !== null) {
+    // Without a usable source record, the record's own checks above already
+    // fail the check. The other fields still have one answer, so the
+    // regeneration omits the artifact's source record and the diff names their drift.
     const regenerated = buildContract({
-      repo,
+      repo: usableSourceRecord.repo,
       path: SOURCE_PATH,
-      commit,
+      commit: usableSourceRecord.commit,
       sha256: currentDigest,
     });
     const reportDrift = (committedShape) => {
@@ -394,11 +425,15 @@ export function checkContract({ root = REPO_ROOT } = {}) {
       for (const problem of drift) problems.push(`${CONTRACT_FILE}: ${problem}`);
       return drift;
     };
-    const drift = reportDrift(committed);
-    if (drift.length === 0 && serializeContract(regenerated) !== text) {
-      problems.push(
-        `${CONTRACT_FILE}: content matches the generator but the bytes do not — run npm run contract:emit (deterministic JSON: two-space indent, trailing newline)`
-      );
+    if (usableSourceRecord.usable) {
+      const drift = reportDrift(committed);
+      if (drift.length === 0 && serializeContract(regenerated) !== text) {
+        problems.push(
+          `${CONTRACT_FILE}: content matches the generator but the bytes do not — run npm run contract:emit (deterministic JSON: two-space indent, trailing newline)`
+        );
+      }
+    } else {
+      reportDrift(withoutSource(committed));
     }
   }
   return { ok: problems.length === 0, problems };
