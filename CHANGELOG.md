@@ -1,10 +1,16 @@
 # Changelog
 
-## 1.4.7
+## 1.4.8
 
 - The three `package.json` repository errors interpolate one shared
   `REPOSITORY_REMEDIATION` constant, so the remediation message is spelled
   once. Thrown strings are unchanged (#216).
+
+## 1.4.7
+
+- The contract tests' fixture-root helper is `sourceFixtureRoot`, naming the
+  `package.json` and committed source it builds. Assertions are unchanged
+  (#217).
 
 ## 1.4.6
 
