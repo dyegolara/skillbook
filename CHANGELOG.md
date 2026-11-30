@@ -1,10 +1,17 @@
 # Changelog
 
-## 1.4.4
+## 1.4.5
 
 - The contract tests' fixture-root helper is `sourceFixtureRoot`, naming the
   `package.json` and committed source it builds. Assertions are unchanged
   (#217).
+
+## 1.4.4
+
+- `sourceCommitProblems` switches on the frozen `SOURCE_AT_COMMIT_STATES`
+  map. The switch has no `default` branch. `SAME` returns no problems.
+  `ABSENT` and `DIFFERENT` keep their `REGENERATE_ARTIFACT` strings. An
+  unhandled state fails when `checkContract` spreads the return (#215).
 
 ## 1.4.3
 
