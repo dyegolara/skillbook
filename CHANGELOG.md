@@ -1,10 +1,16 @@
 # Changelog
 
-## 1.4.6
+## 1.4.7
 
 - The three `package.json` repository errors interpolate one shared
   `REPOSITORY_REMEDIATION` constant, so the remediation message is spelled
   once. Thrown strings are unchanged (#216).
+
+## 1.4.6
+
+- The contract tests' `gitRoot` takes the `package.json` to write, defaulting to
+  the repository fixture, so `packageJsonRoot` passes its argument through and
+  each fixture root writes `package.json` once. Assertions are unchanged (#211).
 
 ## 1.4.5
 
