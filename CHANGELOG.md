@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.4.9
+
+- The three `package.json` repository errors interpolate one shared
+  `REPOSITORY_REMEDIATION` constant, so the remediation message is spelled
+  once. Thrown strings are unchanged (#216).
+
 ## 1.4.8
 
 - `repoFromRepositoryField` judges the repository url with `isNonBlankString`,

@@ -84,6 +84,9 @@ const SOURCE_SHA256 = /^[0-9a-f]{64}$/;
 /** Remediation shared by the check's problem strings that ask for a fresh artifact. */
 const REGENERATE_ARTIFACT = "regenerate the artifact (npm run contract:emit)";
 
+/** Remediation shared by the `package.json` repository errors: where `source.repo` comes from. */
+const REPOSITORY_REMEDIATION = "source.repo is read from that field";
+
 /**
  * The three states of the source-at-commit answer: `SAME` when the recorded
  * commit carries this tree's bytes, `ABSENT` when it has no such path, and
@@ -268,7 +271,7 @@ function repoFromRepositoryField(field) {
   }
   if (repo === null) {
     throw new Error(
-      `package.json repository is malformed — source.repo is read from that field, got ${formatForError(field)}`
+      `package.json repository is malformed — ${REPOSITORY_REMEDIATION}, got ${formatForError(field)}`
     );
   }
   return repo;
@@ -286,11 +289,11 @@ export function resolveSourceRepo(root = REPO_ROOT) {
     parsed = JSON.parse(readFileSync(path, "utf8"));
   } catch (error) {
     throw new Error(
-      `package.json repository is missing or malformed — source.repo is read from that field (${error.message})`
+      `package.json repository is missing or malformed — ${REPOSITORY_REMEDIATION} (${error.message})`
     );
   }
   if (!isPlainObject(parsed) || !Object.hasOwn(parsed, "repository")) {
-    throw new Error("package.json repository is missing — source.repo is read from that field");
+    throw new Error(`package.json repository is missing — ${REPOSITORY_REMEDIATION}`);
   }
   return repoFromRepositoryField(parsed.repository);
 }
