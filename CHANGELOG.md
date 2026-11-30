@@ -1,10 +1,17 @@
 # Changelog
 
-## 1.4.4
+## 1.4.5
 
 - A test pins the check's silence on byte-only drift when a hand edit blanks
   `source.repo` and the commit stays usable: the one problem is the repository
   mismatch, not a false "content matches the generator" claim (#214).
+
+## 1.4.4
+
+- `sourceCommitProblems` switches on the frozen `SOURCE_AT_COMMIT_STATES`
+  map. The switch has no `default` branch. `SAME` returns no problems.
+  `ABSENT` and `DIFFERENT` keep their `REGENERATE_ARTIFACT` strings. An
+  unhandled state fails when `checkContract` spreads the return (#215).
 
 ## 1.4.3
 
