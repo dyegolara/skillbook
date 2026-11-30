@@ -87,6 +87,18 @@ const REGENERATE_ARTIFACT = "regenerate the artifact (npm run contract:emit)";
 /** Remediation shared by the `package.json` repository errors: where `source.repo` comes from. */
 const REPOSITORY_REMEDIATION = "source.repo is read from that field";
 
+/**
+ * The three states of the source-at-commit answer: `SAME` when the recorded
+ * commit carries this tree's bytes, `ABSENT` when it has no such path, and
+ * `DIFFERENT` when it carries other bytes. One authority for the emit-side
+ * guard and the check's problem strings, so neither can misspell a state.
+ */
+const SOURCE_AT_COMMIT_STATES = Object.freeze({
+  SAME: "same",
+  ABSENT: "absent",
+  DIFFERENT: "different",
+});
+
 /** The hex SHA-256 of a source file's bytes — the artifact's source reference. */
 function digestOf(source) {
   return createHash("sha256").update(source).digest("hex");
@@ -301,13 +313,26 @@ function sourceTouchingCommit(root) {
   return sha;
 }
 
-function assertSourceMatchesCommit(root, commit, currentSource) {
+/**
+ * What a commit carries at the source path, as one `git show` and one byte
+ * comparison, in `SOURCE_AT_COMMIT_STATES` terms: `SAME` when the bytes are
+ * this tree's, `ABSENT` when the commit has no such path, `DIFFERENT` when it
+ * carries other bytes. The emit-side generation guard and the check's problem
+ * strings both read this, so the question has one answer.
+ */
+function sourceAtCommit(root, commit, currentSource) {
   const recorded = git(root, ["show", `${commit}:${SOURCE_PATH}`]);
-  if (recorded.status !== 0 || recorded.stdout !== currentSource) {
-    throw new Error(
-      `${SOURCE_PATH} does not match commit ${commit} — commit the source change, then run npm run contract:emit`
-    );
-  }
+  if (recorded.status !== 0) return SOURCE_AT_COMMIT_STATES.ABSENT;
+  return recorded.stdout === currentSource
+    ? SOURCE_AT_COMMIT_STATES.SAME
+    : SOURCE_AT_COMMIT_STATES.DIFFERENT;
+}
+
+function assertSourceMatchesCommit(root, commit, currentSource) {
+  if (sourceAtCommit(root, commit, currentSource) === SOURCE_AT_COMMIT_STATES.SAME) return;
+  throw new Error(
+    `${SOURCE_PATH} does not match commit ${commit} — commit the source change, then run npm run contract:emit`
+  );
 }
 
 /**
@@ -323,18 +348,18 @@ function assertSourceMatchesCommit(root, commit, currentSource) {
 function sourceCommitProblems(root, commit, currentSource) {
   const known = git(root, ["cat-file", "-e", `${commit}^{commit}`]);
   if (known.status !== 0) return [];
-  const problems = [];
-  const recorded = git(root, ["show", `${commit}:${SOURCE_PATH}`]);
-  if (recorded.status !== 0) {
-    problems.push(
-      `${CONTRACT_FILE}: source.commit ${commit} carries no ${SOURCE_PATH} — ${REGENERATE_ARTIFACT}`
-    );
-  } else if (recorded.stdout !== currentSource) {
-    problems.push(
-      `${CONTRACT_FILE}: source.commit ${commit} carries a different ${SOURCE_PATH} than this tree — the artifact no longer reflects the source; ${REGENERATE_ARTIFACT}`
-    );
+  switch (sourceAtCommit(root, commit, currentSource)) {
+    case SOURCE_AT_COMMIT_STATES.SAME:
+      return [];
+    case SOURCE_AT_COMMIT_STATES.ABSENT:
+      return [
+        `${CONTRACT_FILE}: source.commit ${commit} carries no ${SOURCE_PATH} — ${REGENERATE_ARTIFACT}`,
+      ];
+    case SOURCE_AT_COMMIT_STATES.DIFFERENT:
+      return [
+        `${CONTRACT_FILE}: source.commit ${commit} carries a different ${SOURCE_PATH} than this tree — the artifact no longer reflects the source; ${REGENERATE_ARTIFACT}`,
+      ];
   }
-  return problems;
 }
 
 /**
