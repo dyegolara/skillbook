@@ -1,10 +1,24 @@
 # Changelog
 
-## 1.4.3
+## 1.4.4
 
 - The contract tests' fixture-root helper is `sourceFixtureRoot`, naming the
   `package.json` and committed source it builds. Assertions are unchanged
   (#217).
+
+## 1.4.3
+
+- A hand edit that blanks `source.repo` now names the non-source drift beside
+  the repository mismatch: the check regenerates from the `package.json`
+  repository without a `source` record, like the unusable-commit path (#213).
+- The contract check's rebuild block carries one named usable-source-record
+  decision, `regenerationSource`, so the repo fallback and the both-usable
+  branch condition are answered once. Problems, branch conditions, and the
+  `reportDrift` path are unchanged (#218).
+- The contract check binds the full 40-hex commit SHA test once. The bad-commit
+  problem and the usable-source decision share `commitIsUsable` (#229).
+- The contract check names its usable source record `usableSourceRecord`, apart
+  from the artifact's `source` field ({repo, path, commit, sha256}) (#230).
 
 ## 1.4.2
 
