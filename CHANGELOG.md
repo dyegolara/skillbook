@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.4.4
+
+- `sourceCommitProblems` switches on the frozen `SOURCE_AT_COMMIT_STATES`
+  map. The switch has no `default` branch. `SAME` returns no problems.
+  `ABSENT` and `DIFFERENT` keep their `REGENERATE_ARTIFACT` strings. An
+  unhandled state fails when `checkContract` spreads the return (#215).
+
 ## 1.4.3
 
 - A hand edit that blanks `source.repo` now names the non-source drift beside
