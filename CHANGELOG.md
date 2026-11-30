@@ -1,9 +1,15 @@
 # Changelog
 
-## 1.4.7
+## 1.4.8
 
 - `repoFromRepositoryField` judges the repository url with `isNonBlankString`,
   the predicate the check already uses. The predicate's test is unchanged (#210).
+
+## 1.4.7
+
+- The contract tests' fixture-root helper is `sourceFixtureRoot`, naming the
+  `package.json` and committed source it builds. Assertions are unchanged
+  (#217).
 
 ## 1.4.6
 
