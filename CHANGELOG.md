@@ -1,9 +1,15 @@
 # Changelog
 
-## 1.4.6
+## 1.4.7
 
 - `repoFromRepositoryField` judges the repository url with `isNonBlankString`,
   the predicate the check already uses. The predicate's test is unchanged (#210).
+
+## 1.4.6
+
+- The contract tests' `gitRoot` takes the `package.json` to write, defaulting to
+  the repository fixture, so `packageJsonRoot` passes its argument through and
+  each fixture root writes `package.json` once. Assertions are unchanged (#211).
 
 ## 1.4.5
 
