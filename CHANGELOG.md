@@ -1,10 +1,16 @@
 # Changelog
 
-## 1.4.5
+## 1.4.6
 
 - The contract tests' `gitRoot` takes the `package.json` to write, defaulting to
   the repository fixture, so `packageJsonRoot` passes its argument through and
   each fixture root writes `package.json` once. Assertions are unchanged (#211).
+
+## 1.4.5
+
+- A test pins the check's silence on byte-only drift when a hand edit blanks
+  `source.repo` and the commit stays usable: the one problem is the repository
+  mismatch, not a false "content matches the generator" claim (#214).
 
 ## 1.4.4
 
