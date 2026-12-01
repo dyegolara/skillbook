@@ -103,19 +103,19 @@ Classify the findings, then take exactly one route:
 
 ### 5. Hand off
 
-Always call the Skill tool for `handoff` first, tailored to the chosen stage.
+Always call the Skill tool for `handoff-step` first, tailored to the chosen stage.
 It points at the review report, the spec issue, the tickets and the PR.
 
 - **dev-flow** — launch a new pi session:
 
   ```bash
-  node "<skill-dir>/scripts/launch-stage.mjs" dev-flow <spec> 'Run the dev-flow skill for spec #<n>: load the dev-flow skill and follow it. Read the handoff doc at <path> and the review report at <path>. Publish the findings as fix tickets.'
+  node "<skill-dir>/scripts/launch-stage.mjs" dev-flow <spec> 'Run the dev-flow skill for spec #<n>: read ~/.claude/skills/dev-flow/SKILL.md or ~/.agents/skills/dev-flow/SKILL.md and follow it. Do not call the Skill tool for dev-flow. Read the handoff doc at <path> and the review report at <path>. Publish the findings as fix tickets.'
   ```
 
 - **create-pr** — launch a new pi session:
 
   ```bash
-  node "<skill-dir>/scripts/launch-stage.mjs" create-pr <spec> 'Run the create-pr skill for spec #<n>: load the create-pr skill and follow it. Read the handoff doc at <path> and the review report at <path>.'
+  node "<skill-dir>/scripts/launch-stage.mjs" create-pr <spec> 'Run the create-pr skill for spec #<n>: read ~/.claude/skills/create-pr/SKILL.md or ~/.agents/skills/create-pr/SKILL.md and follow it. Do not call the Skill tool for create-pr. Read the handoff doc at <path> and the review report at <path>.'
   ```
 
 - **grill-with-spec** — actuate the pause instead of waiting to be noticed.
@@ -128,8 +128,12 @@ It points at the review report, the spec issue, the tickets and the PR.
   The helper creates the opencode session on the task, labels it `chain
   #<spec>: grill-with-spec`, pins its model and effort, and sends the re-entry
   prompt — so a fresh grilling session lands `unread` on the maintainer's
-  task. The re-entry prompt carries the pointers: the handoff doc path,
-  the review report path, the spec issue and the decision-forcing finding.
+  task. The re-entry prompt tells that session to read
+  ~/.claude/skills/grill-with-spec/SKILL.md or
+  ~/.agents/skills/grill-with-spec/SKILL.md and follow the Re-entry section.
+  It does not call the Skill tool for grill-with-spec. The prompt carries
+  the pointers: the handoff doc path, the review report path, the spec
+  issue and the decision-forcing finding.
   When the helper reports a connection-level failure it prints the pause — the
   manual re-entry route — with those pointers in the prompt; the maintainer
   re-enters with `/grill-with-spec` in Kepler. The pause ends when
@@ -145,8 +149,9 @@ printed notice waiting on a manual `/grill-with-spec` re-entry.
 
 The chain's rules apply at this stage and every later one:
 
-- The `handoff` skill writes the compacted doc to the OS temp directory; the
-  next session reads it by pointer.
+- Run `handoff-step` before launching the next stage. It follows the installed
+  `handoff` skill, which writes the compacted doc to the OS temp directory;
+  the next session reads it by pointer.
 - Context travels as pointers to durable artifacts — the spec issue, tickets,
   ADRs, `GLOSSARY.md`, the review report — never as conversation.
 - Every stage is a new session. No stage inherits this session's context.

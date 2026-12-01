@@ -69,6 +69,10 @@
     "./skills/software-factory/grill-with-spec",
     "./skills/software-factory/dev-flow",
     "./skills/software-factory/code-review-loop",
-    "./skills/software-factory/create-pr"
+    "./skills/software-factory/create-pr",
+    "./skills/software-factory/handoff-step",
+    "./skills/software-factory/to-tickets-step",
+    "./skills/software-factory/to-spec-step",
+    "./skills/software-factory/grill-with-docs-step"
   ]
 }

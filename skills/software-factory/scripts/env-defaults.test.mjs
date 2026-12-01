@@ -327,7 +327,7 @@ test("each external row builds its documented headless command from the pins", (
     "grok", "-p", "--model", "model-x", "--effort", "high", "p",
   ]);
   assert.deepEqual(buildAgentCommand("cursor-cli", pin), [
-    "agent", "-p", "--model", "model-x", "p",
+    "agent", "-p", "--trust", "--model", "model-x", "p",
   ]);
 });
 

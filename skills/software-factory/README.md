@@ -129,17 +129,21 @@ watched in three places:
 
 ## Runtime availability
 
-The four skills are registered in
+The four chain skills and the four agent steps are registered in
 [`.claude-plugin/plugin.json`](../../.claude-plugin/plugin.json), so a plugin
 install gets them. In local development they must also load through the Skill
 tool before that install path exists, so each skill folder is symlinked into
 the user-level skills directory:
 
 ```bash
-ln -s "$PWD/skills/software-factory/grill-with-spec"   ~/.agents/skills/grill-with-spec
-ln -s "$PWD/skills/software-factory/dev-flow"          ~/.agents/skills/dev-flow
-ln -s "$PWD/skills/software-factory/code-review-loop"  ~/.agents/skills/code-review-loop
-ln -s "$PWD/skills/software-factory/create-pr"         ~/.agents/skills/create-pr
+ln -s "$PWD/skills/software-factory/grill-with-spec"       ~/.agents/skills/grill-with-spec
+ln -s "$PWD/skills/software-factory/dev-flow"              ~/.agents/skills/dev-flow
+ln -s "$PWD/skills/software-factory/code-review-loop"      ~/.agents/skills/code-review-loop
+ln -s "$PWD/skills/software-factory/create-pr"             ~/.agents/skills/create-pr
+ln -s "$PWD/skills/software-factory/handoff-step"          ~/.agents/skills/handoff-step
+ln -s "$PWD/skills/software-factory/to-tickets-step"       ~/.agents/skills/to-tickets-step
+ln -s "$PWD/skills/software-factory/to-spec-step"          ~/.agents/skills/to-spec-step
+ln -s "$PWD/skills/software-factory/grill-with-docs-step"  ~/.agents/skills/grill-with-docs-step
 ```
 
 Point the links at the shared worktree's copy — per-ticket worktrees are
@@ -155,5 +159,15 @@ skills.sh and never copied: `grill-with-docs` (`grilling` + `domain-modeling`),
 and `pr`. The book's install command and publishing check cover the pack; see
 the referenced-skills rows in the [root README](../../README.md).
 
-What is own: the four chain skills in this folder. What is referenced:
-everything else the chain calls.
+`handoff`, `to-tickets`, `to-spec`, `grill-with-docs`, and `implement-spec`
+are **user-invoked skills**: Claude's Skill tool refuses them when an agent
+asks. The chain leaves those skills on their published channel. Four **agent
+steps** in this folder (`handoff-step`, `to-tickets-step`, `to-spec-step`,
+`grill-with-docs-step`) read the installed `SKILL.md` and follow it. A fresh
+stage session does the same for `implement-spec` and for the chain skills
+themselves, which stay user-invoked. `grilling`,
+`domain-modeling`, `code-review`, `pr`, `tdd`, and `codebase-design` allow
+the Skill tool, so the chain calls them directly.
+
+What is own: the four chain skills and the four agent steps in this folder.
+What is referenced: everything else the chain calls.
