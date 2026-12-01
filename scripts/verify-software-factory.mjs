@@ -37,8 +37,10 @@
  *      wrapper (buildRetryWrapper) around the resolved command (buildStageCommand),
  *      the wrapper's give-up path carries the FAILED marker and references the
  *      wake helper ADR-0006 names, the command builder goes through the
- *      resolved agent's AGENT_COMMANDS row, and the pi row still emits the
- *      explicit --provider/--model/--thinking flags;
+ *      resolved agent's AGENT_COMMANDS row, the pi row still emits the
+ *      explicit --provider/--model/--thinking flags, and the cursor-cli row
+ *      emits --trust so a headless stage does not stop on the workspace
+ *      trust prompt;
  *   9. the shared `## Handoff rules` block is byte-identical between the two
  *      block-carrying skills: dev-flow and code-review-loop close with the
  *      same block, and a drift between them is a pack-contract problem;
@@ -49,7 +51,14 @@
  *      table the frontmatter is checked against — one of the two verifier-side
  *      guards for the implement-spec pin, which has no SKILL.md frontmatter
  *      (item 3's README chain-map check is the other), so a missing row, a
- *      malformed row or a drift is a pack-contract problem.
+ *      malformed row or a drift is a pack-contract problem;
+ *  11. the agent steps (`handoff-step`, `to-tickets-step`, `to-spec-step`,
+ *      `grill-with-docs-step`) stay model-invokable, read the installed
+ *      referenced skill's SKILL.md, and are what the chain calls.
+ *      `verifyAgentSteps`
+ *      runs from this file's entry point. It stays out of
+ *      `verifySoftwareFactoryPack` so the fixture, which builds only the four
+ *      chain skills, keeps passing.
  */
 import { existsSync, readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
@@ -749,7 +758,10 @@ function checkWakeReference(problems, repoRoot, text, wrapper) {
  * (c) The resolved command is built through the resolved agent's
  * AGENT_COMMANDS row, and the `pi` row keeps its explicit pins: the provider,
  * model and thinking flags are emitted from env-defaults.mjs's table, not from
- * the helper. The wrapper's use of the builder is check (a)'s contract.
+ * the helper. The `cursor-cli` row emits `--trust`: `agent -p` cannot answer
+ * the workspace-trust prompt, and without the flag the stage exits and the
+ * retry loop parks the chain. The wrapper's use of the builder is check (a)'s
+ * contract.
  */
 function checkPinnedCommand(problems, text, defaultsText) {
   const body = functionBody(text, "buildStageCommand");
@@ -769,6 +781,14 @@ function checkPinnedCommand(problems, text, defaultsText) {
     if (!piRow.includes(flag)) {
       problems.push(`${DEFAULTS_FILE}: the pi row drops the explicit ${flag}`);
     }
+  }
+  const cursorRow = agentCommandRow(defaultsText, "cursor-cli");
+  if (cursorRow === null) {
+    problems.push(`${DEFAULTS_FILE}: cannot read the AGENT_COMMANDS cursor-cli row`);
+    return;
+  }
+  if (!cursorRow.includes("--trust")) {
+    problems.push(`${DEFAULTS_FILE}: the cursor-cli row drops --trust`);
   }
 }
 
@@ -991,10 +1011,116 @@ function readRegisteredSkills(repoRoot, problems) {
   }
 }
 
+// User-invoked skills the Skill tool refuses an agent. The step reads the
+// installed file. The chain calls the step, never the user-invoked skill.
+const AGENT_STEPS = [
+  { name: "handoff-step", referencedSkill: "handoff" },
+  { name: "to-tickets-step", referencedSkill: "to-tickets" },
+  { name: "to-spec-step", referencedSkill: "to-spec" },
+  { name: "grill-with-docs-step", referencedSkill: "grill-with-docs" },
+];
+
+const STEP_CALLERS = [
+  {
+    skill: "dev-flow",
+    calls: ["to-tickets-step", "handoff-step"],
+    reads: ["implement-spec/SKILL.md"],
+  },
+  {
+    skill: "code-review-loop",
+    calls: ["handoff-step"],
+    reads: ["dev-flow/SKILL.md", "create-pr/SKILL.md", "grill-with-spec/SKILL.md"],
+  },
+  {
+    skill: "grill-with-spec",
+    calls: ["grill-with-docs-step", "to-spec-step", "handoff-step"],
+    reads: ["dev-flow/SKILL.md"],
+  },
+  {
+    skill: "create-pr",
+    calls: [],
+    reads: [],
+  },
+];
+
+const USER_INVOKED_SKILL_TOOL_CALLS = [
+  "Call the Skill tool for `handoff`",
+  "Call the Skill tool for `to-tickets`",
+  "Call the Skill tool for `to-spec`",
+  "Call the Skill tool for `grill-with-docs`",
+  "Call the Skill tool for `implement-spec`",
+  "Skill tool as `implement-spec`",
+];
+
+export function verifyAgentSteps(packDir) {
+  const problems = [];
+  const repoRoot = resolve(packDir, "../..");
+  const registered = readRegisteredSkills(repoRoot, problems);
+
+  for (const step of AGENT_STEPS) {
+    const label = `skills/software-factory/${step.name}/SKILL.md`;
+    const file = join(packDir, step.name, "SKILL.md");
+    if (!existsSync(file)) {
+      problems.push(`${label}: missing`);
+      continue;
+    }
+    const text = readFileSync(file, "utf8");
+    const { data } = parseFrontmatter(text);
+    if (data.name !== step.name) {
+      problems.push(`${label}: name "${data.name ?? ""}" does not match folder "${step.name}"`);
+    }
+    if (typeof data.description !== "string" || data.description.trim() === "") {
+      problems.push(`${label}: missing description`);
+    }
+    if (data["disable-model-invocation"] === true) {
+      problems.push(`${label}: disable-model-invocation blocks the agent this step exists to admit`);
+    }
+    for (const path of [
+      `~/.claude/skills/${step.referencedSkill}/SKILL.md`,
+      `~/.agents/skills/${step.referencedSkill}/SKILL.md`,
+    ]) {
+      if (!text.includes(path)) problems.push(`${label}: does not read ${path}`);
+    }
+    const refusal = `Do not call the Skill tool for \`${step.referencedSkill}\``;
+    if (!text.includes(refusal)) {
+      problems.push(`${label}: missing the refusal of the user-invoked Skill tool call`);
+    }
+    if (!registered.has(`skills/software-factory/${step.name}`)) {
+      problems.push(`${label}: not registered in the plugin manifest`);
+    }
+    if (!text.includes("npx skills add mattpocock/skills")) {
+      problems.push(`${label}: missing the install command when the referenced skill is absent`);
+    }
+  }
+
+  for (const caller of STEP_CALLERS) {
+    const label = `skills/software-factory/${caller.skill}/SKILL.md`;
+    const file = join(packDir, caller.skill, "SKILL.md");
+    if (!existsSync(file)) {
+      problems.push(`${label}: missing`);
+      continue;
+    }
+    const text = readFileSync(file, "utf8");
+    for (const step of caller.calls) {
+      if (!text.includes(`Skill tool for \`${step}\``)) {
+        problems.push(`${label}: does not call the Skill tool for ${step}`);
+      }
+    }
+    for (const path of caller.reads) {
+      if (!text.includes(path)) problems.push(`${label}: launch prompt does not read ${path}`);
+    }
+    for (const phrase of USER_INVOKED_SKILL_TOOL_CALLS) {
+      if (text.includes(phrase)) problems.push(`${label}: still contains "${phrase}"`);
+    }
+  }
+
+  return problems;
+}
+
 function main() {
   const here = dirname(fileURLToPath(import.meta.url));
   const packDir = resolve(here, "../skills/software-factory");
-  const problems = verifySoftwareFactoryPack(packDir);
+  const problems = [...verifySoftwareFactoryPack(packDir), ...verifyAgentSteps(packDir)];
   for (const problem of problems) console.log(`[FAIL] ${problem}`);
   if (problems.length === 0) {
     console.log("[OK  ] software-factory pack contract holds");

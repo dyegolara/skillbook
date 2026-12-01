@@ -111,6 +111,14 @@ The grill stage runs as an interactive Kepler agent session on its own
 configured auth and runs no key preflight.
 _Avoid_: universal key, generic API key, opt-in pair.
 
+**User-invoked skill**:
+A skill a person starts.
+_Avoid_: locked skill, seguro, user-only skill
+
+**Agent step**:
+An own skill a chain stage names in order to run one user-invoked referenced skill. The referenced skill remains the procedure. It starts no session and carries no model pin.
+_Avoid_: clone, wrapper, copy, proxy, stage
+
 **Handoff doc**:
 The compacted-conversation document the `handoff` skill writes to the OS
 temp directory; the next chain stage's session reads it by pointer.

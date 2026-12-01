@@ -191,12 +191,14 @@ export const AGENT_COMMANDS = {
     modelIdFormat: "bare",
     args: ({ model, effort, pointers }) => ["-p", "--model", model, "--effort", effort, pointers],
   },
-  // `agent -p` prints non-interactively and `--model` picks the model. The
-  // official CLI reference documents no reasoning-effort/thinking flag
+  // `agent -p` prints non-interactively and `--model` picks the model.
+  // `--trust` is required: print mode cannot answer the workspace-trust
+  // prompt, and the CLI exits until the directory is trusted (`agent --help`,
+  // 2026-11-30). The official CLI reference documents no
+  // reasoning-effort/thinking flag
   // (https://cursor.com/docs/cli/reference/parameters, 2026-10-16), so this
-  // row carries no effort flag — v1 does not invent flags. Binary `agent`
-  // (legacy alias `cursor-agent` accepted) and print mode:
-  // https://cursor.com/docs/cli/headless.
+  // row carries no effort flag. Binary `agent` (legacy alias `cursor-agent`
+  // accepted) and print mode: https://cursor.com/docs/cli/headless.
   "cursor-cli": {
     binary: "agent",
     // `cursor` is the local `GET /agent/adapters` registry's adapter id
@@ -205,7 +207,7 @@ export const AGENT_COMMANDS = {
     docs: ["https://cursor.com/docs/cli/reference/parameters", "https://cursor.com/docs/cli/headless"],
     // ADR-0011: the model flag takes a bare model id or alias.
     modelIdFormat: "bare",
-    args: ({ model, pointers }) => ["-p", "--model", model, pointers],
+    args: ({ model, pointers }) => ["-p", "--trust", "--model", model, pointers],
   },
 };
 

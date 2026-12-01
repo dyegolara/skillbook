@@ -40,7 +40,7 @@ that resolves no ids stops instead of guessing.
    the spec, the ADRs and `GLOSSARY.md`; use the glossary's vocabulary in
    every ticket.
 
-2. Call the Skill tool for `to-tickets` on the spec, with one change: skip
+2. Call the Skill tool for `to-tickets-step` on the spec, with one change: skip
    step 4, "Quiz the user". Publish one ticket per vertical slice, in
    dependency order (blockers first), as a **sub-issue of the spec issue**.
    Set the tracker's native blocked-by edges and the `ready-for-agent` label,
@@ -53,13 +53,13 @@ that resolves no ids stops instead of guessing.
    blocking the fixes that follow. The spec keeps its scope; the report is the
    evidence.
 
-4. Call the Skill tool for `handoff` for the implement-spec stage. Pointers
+4. Call the Skill tool for `handoff-step` for the implement-spec stage. Pointers
    only: the spec issue, the tickets, the ADRs, the worktree.
 
 5. Launch implement-spec through the pack helper from the shared worktree:
 
    ```bash
-   node "<skill-dir>/scripts/launch-stage.mjs" implement-spec <spec> 'Run the implement-spec skill in this worktree for spec #<n>: load it with the Skill tool as `implement-spec`, or in this pi session read ~/.agents/skills/implement-spec/SKILL.md. Read the handoff doc at <path>. Work the ticket frontier. Run implement-spec through its complete process including its own inline review and the draft PR after the first merge. When it completes, run the handoff skill for code-review-loop, then launch code-review-loop as a fresh session per its chain rules.'
+   node "<skill-dir>/scripts/launch-stage.mjs" implement-spec <spec> 'Run the implement-spec skill in this worktree for spec #<n>: read ~/.claude/skills/implement-spec/SKILL.md or ~/.agents/skills/implement-spec/SKILL.md and follow it. Do not call the Skill tool for implement-spec. Read the handoff doc at <path>. Work the ticket frontier. Run implement-spec through its complete process including its own inline review and the draft PR after the first merge. When it completes, call the Skill tool for handoff-step for code-review-loop, or read ~/.claude/skills/handoff/SKILL.md or ~/.agents/skills/handoff/SKILL.md on a harness with no Skill tool, then read ~/.claude/skills/code-review-loop/SKILL.md or ~/.agents/skills/code-review-loop/SKILL.md and launch code-review-loop as a fresh session per its chain rules.'
    ```
 
 6. Report the ticket numbers and the launch line the helper printed, then stop.
@@ -72,8 +72,9 @@ that resolves no ids stops instead of guessing.
 
 The chain's rules apply at this stage and every later one:
 
-- The `handoff` skill writes the compacted doc to the OS temp directory; the
-  next session reads it by pointer.
+- Run `handoff-step` before launching the next stage. It follows the installed
+  `handoff` skill, which writes the compacted doc to the OS temp directory;
+  the next session reads it by pointer.
 - Context travels as pointers to durable artifacts — the spec issue, tickets,
   ADRs, `GLOSSARY.md`, the review report — never as conversation.
 - Every stage is a new session. No stage inherits this session's context.

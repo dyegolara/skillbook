@@ -133,14 +133,14 @@ fi
 
 ### 1. Grill
 
-Call the Skill tool for `grill-with-docs`. It runs `grilling` and
+Call the Skill tool for `grill-with-docs-step`. It runs `grilling` and
 `domain-modeling`, so glossary terms and ADRs are written down as decisions
 land, not after. Work the design tree in rounds until the frontier is empty
 and the user confirms shared understanding.
 
 ### 2. Spec
 
-Call the Skill tool for `to-spec`. The chain removes to-spec's seam
+Call the Skill tool for `to-spec-step`. The chain removes to-spec's seam
 confirmation question — grilling already settled it. Accept the seams and
 document them in the spec's Testing Decisions: prefer existing seams, test at
 the highest one that observes the behavior, and propose a new seam only when
@@ -158,7 +158,7 @@ once the spec is published; it is the live view of the headless stages.
 
 ### 4. Hand off
 
-Call the Skill tool for `handoff`, compacting this conversation for the
+Call the Skill tool for `handoff-step`, compacting this conversation for the
 dev-flow stage. The doc carries pointers only: the spec issue, the ADRs,
 `GLOSSARY.md`, the worktree.
 
@@ -170,7 +170,7 @@ substitute those echoed values for the placeholders and pass all three flags
 together after the pointers:
 
 ```bash
-node "<skill-dir>/scripts/launch-stage.mjs" dev-flow <spec> 'Run the dev-flow skill on spec issue #<spec> in this worktree: load the dev-flow skill and follow it. Read the handoff doc at <path> first.' --repo-id <repoId> --worktree-id <worktreeId> --task-id <taskId>
+node "<skill-dir>/scripts/launch-stage.mjs" dev-flow <spec> 'Run the dev-flow skill on spec issue #<spec> in this worktree: read ~/.claude/skills/dev-flow/SKILL.md or ~/.agents/skills/dev-flow/SKILL.md and follow it. Do not call the Skill tool for dev-flow. Read the handoff doc at <path> first.' --repo-id <repoId> --worktree-id <worktreeId> --task-id <taskId>
 ```
 
 ## Re-entry
@@ -200,7 +200,7 @@ starts one only if it has exited or is gone.
 
 ### 2. Grill the decision
 
-Call the Skill tool for `grill-with-docs` on the decision-forcing finding, not
+Call the Skill tool for `grill-with-docs-step` on the decision-forcing finding, not
 the whole design. Write new ADRs with `domain-modeling` as decisions land.
 
 ### 3. Refine scope
@@ -214,18 +214,22 @@ not run `to-spec` and do not write a new spec.
 
 ### 4. Resume
 
-Call the Skill tool for `handoff` for a fresh dev-flow session, then launch
+Call the Skill tool for `handoff-step` for a fresh dev-flow session, then launch
 dev-flow through the pack helper from the shared worktree like every
 mid-chain launch: no id flags — the stage launch anchors on the live
-`chain #<spec>: status` terminal that step 1 guarantees. The loop pause ends
-when this hands off to dev-flow.
+`chain #<spec>: status` terminal that step 1 guarantees. Use the same
+`launch-stage.mjs` dev-flow prompt as Fresh start step 4 — read
+`~/.claude/skills/dev-flow/SKILL.md` or `~/.agents/skills/dev-flow/SKILL.md`
+and do not call the Skill tool for dev-flow — with the handoff doc path
+filled in. The loop pause ends when this hands off to dev-flow.
 
 ## Handoff rules
 
 Both entries follow the same rules, and so does every later stage:
 
-- Run the `handoff` skill before launching the next stage. It writes the
-  compacted doc to the OS temp directory; the next session reads it by pointer.
+- Run `handoff-step` before launching the next stage. It follows the installed
+  `handoff` skill, which writes the compacted doc to the OS temp directory;
+  the next session reads it by pointer.
 - Context travels as pointers to durable artifacts — the spec issue, tickets,
   ADRs, `GLOSSARY.md`, the review report — never as conversation.
 - Every stage is a new session. No stage inherits this session's context.

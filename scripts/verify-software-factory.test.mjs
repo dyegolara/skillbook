@@ -1,11 +1,11 @@
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { after, test } from "node:test";
 import assert from "node:assert/strict";
-import { verifySoftwareFactoryPack } from "./verify-software-factory.mjs";
+import { verifyAgentSteps, verifySoftwareFactoryPack } from "./verify-software-factory.mjs";
 import { DEFAULTS, LAUNCH_STAGES } from "../skills/software-factory/scripts/env-defaults.mjs";
 
 // The four chain skills and the env-defaults stage key each one documents. The
@@ -405,6 +405,11 @@ after(() => {
 
 test("a conforming fixture pack has no problems", () => {
   assert.deepEqual(verify(makeRepo()), []);
+});
+
+test("agent step skills are model-invokable and the chain calls them", () => {
+  const packDir = resolve(dirname(fileURLToPath(import.meta.url)), "../skills/software-factory");
+  assert.deepEqual(verifyAgentSteps(packDir), []);
 });
 
 // The identity check compares the two block-carrying skills to each other,
@@ -1413,6 +1418,13 @@ test("rejects a retry wrapper whose give-up path drops the wake reference", () =
   );
   assert.deepEqual(problems, [
     "skills/software-factory/scripts/launch-stage.mjs: give-up path does not reference the wake helper open-wake-session.mjs",
+  ]);
+});
+
+test("rejects a cursor-cli AGENT_COMMANDS row that drops --trust", () => {
+  const problems = verify(makeRepo({ defaultsText: DEFAULTS_SOURCE.replace('"--trust", ', "") }));
+  assert.deepEqual(problems, [
+    "skills/software-factory/scripts/env-defaults.mjs: the cursor-cli row drops --trust",
   ]);
 });
 
