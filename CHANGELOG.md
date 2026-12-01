@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.5.0
+
+- A chain stage runs a user-invoked skill through an agent step
+  (`handoff-step`, `to-tickets-step`, `to-spec-step`,
+  `grill-with-docs-step`). The step reads the installed skill file, so a
+  harness that refuses the Skill tool can still follow `handoff` and the
+  other locked skills (ADR-0014, #233).
+- Headless `cursor-cli` stages pass `--trust`. The pack contract fails if
+  that flag is dropped, so a launch does not stop on the workspace-trust
+  prompt (#233).
+
 ## 1.4.9
 
 - The three `package.json` repository errors interpolate one shared

@@ -102,8 +102,8 @@ function commitPath(root, relativePath, message) {
 test("the committed artifact records the source-touching commit on this history", () => {
   const { source } = readCommitted();
   assert.equal(source.repo, "dyegolara/skillbook");
-  assert.equal(source.commit, "d83ae673ec08a63cd0d70b961e90eadb7174c817");
-  assert.equal(source.sha256, "fc8c1d17ab85c60751264c2e61587fe310b81663ae02809302e2ea81d8c9342e");
+  assert.equal(source.commit, "fc569b7b81d5bd76b9eff227f88c306c75bfacf6");
+  assert.equal(source.sha256, "d00d33191d20294bda7b05a853fef4bdf4f93cf7b5d8f81de4da66e0346d8055");
 
   const before = readFileSync(CONTRACT_PATH, "utf8");
   const emitted = spawnSync(process.execPath, [CLI], {
@@ -126,8 +126,8 @@ test("buildContract records the source object it was given", () => {
   const source = {
     repo: "dyegolara/skillbook",
     path: SOURCE_PATH,
-    commit: "d83ae673ec08a63cd0d70b961e90eadb7174c817",
-    sha256: "fc8c1d17ab85c60751264c2e61587fe310b81663ae02809302e2ea81d8c9342e",
+    commit: "fc569b7b81d5bd76b9eff227f88c306c75bfacf6",
+    sha256: "d00d33191d20294bda7b05a853fef4bdf4f93cf7b5d8f81de4da66e0346d8055",
   };
   const contract = buildContract(source);
   assert.deepEqual(contract.source, source);
@@ -216,7 +216,7 @@ test("the check shows a missing value as missing and any other value as JSON", (
   const result = checkContract({ root });
   assert.equal(result.ok, false);
   assert.deepEqual(result.problems, [
-    `${CONTRACT_FILE}: source.sha256 {"not":"a digest"} does not match today's ${SOURCE_PATH} (sha256 fc8c1d17ab85c60751264c2e61587fe310b81663ae02809302e2ea81d8c9342e) — regenerate the artifact (npm run contract:emit)`,
+    `${CONTRACT_FILE}: source.sha256 {"not":"a digest"} does not match today's ${SOURCE_PATH} (sha256 d00d33191d20294bda7b05a853fef4bdf4f93cf7b5d8f81de4da66e0346d8055) — regenerate the artifact (npm run contract:emit)`,
     `${CONTRACT_FILE}: source.commit missing is not a full 40-hex commit SHA — regenerate the artifact (npm run contract:emit)`,
   ]);
 });
