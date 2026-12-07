@@ -71,6 +71,10 @@ The exact `provider/model` string a stage runs on, resolved from
 `DEV_ENV_MODEL_<STAGE>` and emitted in the form the stage's agent accepts.
 _Avoid_: model name, model slug.
 
+**Agent**:
+The program one chain stage runs as. Each stage has its own.
+_Avoid_: adapter, harness, model, agent step
+
 **Stage**:
 One of the five chain positions — `GRILL`, `DEV_FLOW`, `IMPLEMENT_SPEC`,
 `CODE_REVIEW_LOOP`, `CREATE_PR` — each resolving its own model, effort and
@@ -160,9 +164,9 @@ stage launch anchors like every mid-chain launch: no id flags.
 _Avoid_: resume, decision form.
 
 **Wake**:
-A wake is an unread session on the task carrying the exhausted stage's exact
-resume command, actuated by the retry wrapper. A notice on the task, not a
-stage: it pins no model or effort.
+An unread session on the task, opened on the exhausted stage's agent, carrying
+that stage's exact resume command. A notice on the task, not a stage: it pins
+no model or effort. The retry wrapper actuates it.
 _Avoid_: alert, notification (the wake is a session on the task, not a ping).
 
 ### pstack pack

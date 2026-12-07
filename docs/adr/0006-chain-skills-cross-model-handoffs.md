@@ -165,9 +165,12 @@ context is not independent.
   maintainer resumes it with this exact command:` plus the resume command
   verbatim. The notice wording is deliberate: send-prompt starts an agent
   turn, so the prompt forbids tools and names the maintainer as the actor,
-  instead of inviting the wake session to resume the chain itself. It pins
+  instead of inviting the wake session to resume the chain itself.   It pins
   no model or effort: the wake is a notice on the task, not a stage, so
-  the pin-every-spawn rule does not reach it. Ids reuse the launch
+  the pin-every-spawn rule does not reach it. Amended 2026-12-07,
+  maintainer decision (ADR-0016): the wake opens on the exhausted stage's
+  agent. It no longer creates an opencode session by default. It still
+  pins no model or effort. Ids reuse the launch
   helper's anchor and bootstrap flags. A connection-level failure
   before a session exists is the only fallback, and it prints
   `error.message` plus the resume command so it is never lost; every

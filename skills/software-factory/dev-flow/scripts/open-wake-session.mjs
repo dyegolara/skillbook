@@ -8,12 +8,12 @@
  * and leaves a FAILED marker in the terminal buffer with the exact resume
  * command, then actuates a wake — an unread session on the task carrying that
  * resume command — the same no-waiting-on-notice principle as the pause path.
- * This helper is the wake half: it creates an opencode session on the current
- * worktree through Kepler's loopback agent API (the same server as the
- * terminal API), labels it `chain #<spec>: wake — <stage>` with the spec
- * number and stage taken from explicit arguments (never parsed from another
- * label), and sends the wake prompt carrying the stage, the spec and the
- * resume command verbatim. The session pins no model or effort: it is a
+ * This helper is the wake half: it creates a session on the exhausted stage's
+ * agent on the current worktree through Kepler's loopback agent API (the same
+ * server as the terminal API), labels it `chain #<spec>: wake — <stage>` with
+ * the spec number and stage taken from explicit arguments (never parsed from
+ * another label), and sends the wake prompt carrying the stage, the spec and
+ * the resume command verbatim. The session pins no model or effort: it is a
  * notice on the task, not an agent stage — the pin-every-spawn rule governs
  * `pi` spawns. The repo/worktree/task ids reuse the launch helper's id anchor
  * (`GET /terminal/list`, preferring a chain-labeled terminal) or its explicit
@@ -40,7 +40,9 @@ import {
   runSessionHelper,
   stageLabel,
 } from "./launch-stage.mjs";
-import { stageKey } from "./env-defaults.mjs";
+import { AGENT_COMMANDS, resolveAgent, stageKey } from "./env-defaults.mjs";
+
+/** @typedef {import("./launch-stage.mjs").TaskIds} TaskIds */
 
 /** The session label: the chain spec plus the failed stage, not another stage's name. */
 export function wakeLabel(spec, stage) {
@@ -59,11 +61,47 @@ export function buildWakePrompt({ stage, spec, resumeCommand }) {
 }
 
 /**
+ * The exhausted stage's Kepler adapter: `DEV_ENV_AGENT_<STAGE>` over
+ * `env-defaults.mjs`, mapped through `AGENT_COMMANDS` — the same resolution
+ * the launch command uses (ADR-0016).
+ */
+export function wakeAgentAdapter(stage, env = process.env) {
+  const agent = resolveAgent(stageKey(stage), env);
+  return AGENT_COMMANDS[agent].adapterId;
+}
+
+/**
+ * The wake's route-specific create step: the shared create orchestration with
+ * the stage's resolved adapter only — no model, effort, or pre-send pin step.
+ *
+ * @param {{ label: string, prompt: string, ids: TaskIds, worktreePath: string, apiBase: string, fetchImpl?: typeof fetch, env?: Object, stage: string }} options
+ */
+export async function createWakeSession({
+  label,
+  prompt,
+  ids,
+  worktreePath,
+  apiBase,
+  fetchImpl = fetch,
+  env = process.env,
+  stage,
+}) {
+  return createLabeledSession({
+    adapterId: wakeAgentAdapter(stage, env),
+    label,
+    prompt,
+    ids,
+    worktreePath,
+    apiBase,
+    fetchImpl,
+  });
+}
+
+/**
  * The wake's route shell: its label and prompt (the no-pin notice semantics —
  * a plain labeled session, no pre-send step), handed to the shared
- * `runSessionHelper`. `stageKey` is the stage guard, not a pin step: the wake
- * resolves no pins — it is a notice on the task, not an agent stage — and
- * creates its session through the shared default (the opencode adapter).
+ * `runSessionHelper`. `stageKey` is the stage guard. The wake resolves only
+ * the stage's agent adapter — it is a notice on the task, not an agent stage.
  *
  * @param {{ stage: string, spec: number|string, resumeCommand: string, flags?: Object, deps?: Object }} options
  */
@@ -75,7 +113,7 @@ export async function openWakeSession({ stage, spec, resumeCommand, flags, deps 
     flags,
     deps,
     fallbackExtra: { resumeCommand },
-    create: createLabeledSession,
+    create: (context) => createWakeSession({ ...context, env: deps.env, stage }),
     successLine: (result) => `open-wake-session: woke ${result.label} as Kepler session ${result.sessionId}`,
     fallbackLines: (result) => buildWakeFallbackLines({ reason: result.reason, resumeCommand }),
   });

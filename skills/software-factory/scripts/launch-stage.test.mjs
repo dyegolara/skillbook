@@ -965,6 +965,7 @@ test("createLabeledSession creates, renames, runs the route's pre-send step, the
   const { fetchImpl, calls } = mockAgentApi();
   const preSend = [];
   const result = await createLabeledSession({
+    adapterId: "opencode",
     label: "chain #55: grill-with-spec",
     prompt: "Re-enter the grill for spec #55.",
     ids: { repoId: "r", worktreeId: "w", taskId: "t" },
@@ -1001,6 +1002,7 @@ test("createLabeledSession hard-errors when the create response carries no sessi
   const { fetchImpl, calls } = mockAgentApi({ handlers: { sessions: () => okResponse({}) } });
   await assert.rejects(
     createLabeledSession({
+      adapterId: "pi",
       label: "chain #55: wake — dev-flow",
       prompt: "WAKE NOTICE",
       ids: { repoId: "r", worktreeId: "w", taskId: "t" },
@@ -1013,8 +1015,41 @@ test("createLabeledSession hard-errors when the create response carries no sessi
   assert.deepEqual(calls.map((call) => call.url), ["http://api.test/agent/sessions"]);
 });
 
+test("createLabeledSession hard-errors when adapterId is missing — no request", async () => {
+  let fetched = false;
+  await assert.rejects(
+    createLabeledSession({
+      label: "chain #55: wake — dev-flow",
+      prompt: "WAKE NOTICE",
+      ids: { repoId: "r", worktreeId: "w", taskId: "t" },
+      worktreePath: "/work/tree",
+      apiBase: "http://api.test",
+      fetchImpl: async () => {
+        fetched = true;
+      },
+    }),
+    /adapterId/
+  );
+  assert.equal(fetched, false);
+});
+
+test("createLabeledSession records the caller's adapter on the create request", async () => {
+  const { fetchImpl, calls } = mockAgentApi();
+  await createLabeledSession({
+    adapterId: "cursor",
+    label: "chain #55: wake — dev-flow",
+    prompt: "WAKE NOTICE",
+    ids: { repoId: "r", worktreeId: "w", taskId: "t" },
+    worktreePath: "/work/tree",
+    apiBase: "http://api.test",
+    fetchImpl,
+  });
+  assert.equal(calls[0].body.adapterId, "cursor");
+});
+
 test("createLabeledSession tags every failure after creation with the session id", async () => {
   const base = {
+    adapterId: "pi",
     label: "chain #55: wake — dev-flow",
     prompt: "WAKE NOTICE",
     ids: { repoId: "r", worktreeId: "w", taskId: "t" },
