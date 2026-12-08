@@ -7,6 +7,7 @@ import { join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import {
   ConnectionError,
+  INJECTED_LINE_LIMIT_BYTES,
   KEPLER_DATA_DIR,
   RETRY_ATTEMPTS,
   RETRY_SLEEPS_SECONDS,
@@ -15,6 +16,7 @@ import {
   VERIFY_POLL_INTERVAL_MS,
   VERIFY_TIMEOUT_MS,
   agentEnvironment,
+  buildLaunchScript,
   buildResumeCommand,
   buildRetryWrapper,
   buildSlotCommand,
@@ -43,6 +45,7 @@ import {
   stageSentinel,
   stripAnsi,
   wakeHelperPath,
+  writeLaunchScript,
 } from "./launch-stage.mjs";
 import {
   AGENTS,
@@ -135,6 +138,13 @@ const DEPRECATED_KEY_VARIABLE = "OPENCODE_GO_API_KEY";
 
 function resumeCommand(stage, spec, pointers, env = NO_ENV) {
   return buildResumeCommand({ stage, spec, pointers, worktreePath: WORKTREE_PATH, env });
+}
+
+/** The wrapper text the injected `bash '<file>'` line names. */
+function injectedScript(input) {
+  const match = /^bash '([^']+)'\n$/.exec(input);
+  assert.ok(match, `the injected input is not a bash <file> line: ${JSON.stringify(input)}`);
+  return readFileSync(match[1], "utf8");
 }
 
 // --- the pins: env-defaults plus DEV_ENV_* ---
@@ -444,6 +454,7 @@ test("a resolved, a missing and a whitespace-only provider key change nothing ab
     { ...slot, [DEPRECATED_KEY_VARIABLE]: "sk-legacy" },
   ];
   const inputs = [];
+  const scripts = [];
   for (const env of envs) {
     const { fetchImpl, inputs: inputBodies } = mockKeplerApi({
       terminals: [{ worktreePath: "/work/tree", label: "Terminal 1", repoId: "r", worktreeId: "w", taskId: "t" }],
@@ -458,12 +469,18 @@ test("a resolved, a missing and a whitespace-only provider key change nothing ab
     });
     assert.equal(result.path, "api");
     inputs.push(inputBodies()[0].input);
+    scripts.push(injectedScript(inputBodies()[0].input));
   }
   for (const input of inputs) {
-    assert.equal(input, inputs[0], "the resolved key never changes the injected input");
     assert.ok(!input.includes("PROVIDER-CREDENTIAL-CHECK"), "no guard header rides the input");
     assert.ok(!input.includes("PROVIDER-CREDENTIAL-MISMATCH"), "no mismatch marker rides the input");
     assert.ok(!input.includes("sk-resolved") && !input.includes("sk-legacy"), "no key value rides the input");
+  }
+  for (const script of scripts) {
+    assert.equal(script, scripts[0], "the resolved key never changes the launch script");
+    assert.ok(!script.includes("PROVIDER-CREDENTIAL-CHECK"), "no guard header rides the script");
+    assert.ok(!script.includes("PROVIDER-CREDENTIAL-MISMATCH"), "no mismatch marker rides the script");
+    assert.ok(!script.includes("sk-resolved") && !script.includes("sk-legacy"), "no key value rides the script");
   }
 });
 
@@ -502,10 +519,38 @@ test("a whitespace-only provider API key does not block the user-managed offline
   assert.equal(spawnCalls[0][2].env[keyVariable], undefined);
 });
 
-test("buildTerminalInput terminates the injected retry wrapper with a newline", () => {
-  assert.equal(
-    buildTerminalInput("dev-flow", "55", "pointers", WORKTREE_PATH, WRAPPER_ENV),
-    `${buildRetryWrapper("dev-flow", "55", "pointers", WORKTREE_PATH, WRAPPER_ENV)}\n`
+test("the injected terminal input fits the terminal's per-line buffer", async () => {
+  // This round's failure: the wrapper for a real launch rode one input line of
+  // 9.1 KB, and the terminal's input path silently dropped the tail. A long
+  // pointers string stands in for that round's script.
+  const pointers = `read the review report at ${"a/long/path/".repeat(600)}`;
+  const wrapper = buildRetryWrapper("code-review-loop", "55", pointers, WORKTREE_PATH, CODE_REVIEW_WRAPPER_ENV);
+  assert.ok(Buffer.byteLength(wrapper) > INJECTED_LINE_LIMIT_BYTES, "the wrapper as one line overflows the buffer");
+  assert.equal(INJECTED_LINE_LIMIT_BYTES, 4096);
+
+  const { fetchImpl, inputs } = mockKeplerApi({ terminals: [] });
+  const result = await main(
+    ["code-review-loop", "55", pointers, "--repo-id", "r", "--worktree-id", "w", "--task-id", "t"],
+    {
+      env: CODE_REVIEW_WRAPPER_ENV,
+      apiBase: "http://api.test",
+      fetchImpl,
+      worktreePath: WORKTREE_PATH,
+      write: () => {},
+    }
+  );
+
+  assert.equal(result.path, "api");
+  const input = inputs()[0].input;
+  const longest = Math.max(...input.split("\n").map((line) => Buffer.byteLength(line)));
+  assert.ok(longest <= INJECTED_LINE_LIMIT_BYTES, `longest injected line is ${longest} bytes`);
+  assert.equal(input.split("\n").filter(Boolean).length, 1, "one injected input line");
+  assert.match(input, /^bash '\/.*\/launch\.sh'\n$/, "the injected line runs the script file");
+  assert.equal(injectedScript(input), `${wrapper}\n`, "the temp file holds the byte-identical wrapper");
+  assert.throws(
+    () => buildTerminalInput(`/${"x".repeat(INJECTED_LINE_LIMIT_BYTES)}`),
+    /per-line buffer/,
+    "a path too long for one terminal line is a hard error, never a truncated injection"
   );
 });
 
@@ -549,7 +594,7 @@ test("the wrapper prints the sentinel as its first action, before attempt 1", ()
 
 test("sentinelSeen counts only a standalone sentinel line, never the echoed injection", () => {
   const sentinel = stageSentinel("55", "dev-flow");
-  const echoed = `user@host:~/worktree$ ${buildTerminalInput("dev-flow", "55", "pointers", WORKTREE_PATH, WRAPPER_ENV)}`;
+  const echoed = `user@host:~/worktree$ ${buildTerminalInput("/tmp/skillbook-chain-test/launch.sh")}`;
   assert.equal(sentinelSeen(echoed, sentinel), false);
   assert.equal(sentinelSeen(`user@host:~/worktree$ \r\n${sentinel}\r\n`, sentinel), true);
   assert.equal(stripAnsi(`\u001b[32m${sentinel}\u001b[0m\r\n`), `${sentinel}\r\n`);
@@ -1557,16 +1602,12 @@ test("the spec argument builds the label — never the anchor terminal's label",
     label: "chain #77: code-review-loop",
   });
   assert.equal(input.url, "http://api.test/terminal/input");
-  assert.deepEqual(input.body, {
-    terminalId: "term-new",
-    input: buildTerminalInput(
-      "code-review-loop",
-      "77",
-      "the maintainer's pointers",
-      worktreePath,
-      LAUNCH_ENV
-    ),
-  });
+  assert.equal(input.body.terminalId, "term-new");
+  assert.match(input.body.input, /^bash '\/.*\/launch\.sh'\n$/);
+  assert.equal(
+    injectedScript(input.body.input),
+    buildLaunchScript("code-review-loop", "77", "the maintainer's pointers", worktreePath, LAUNCH_ENV)
+  );
 });
 
 test("caller API keys never ride the API request or launched input", async () => {
@@ -1590,17 +1631,19 @@ test("caller API keys never ride the API request or launched input", async () =>
 
   assert.equal(result.path, "api");
   const input = calls.find((call) => call.url.endsWith("/terminal/input")).body.input;
+  const script = injectedScript(input);
   assert.ok(
-    input.includes("claude -p --model opus --effort high"),
+    script.includes("claude -p --model opus --effort high"),
     "the launched command carries the resolved provider's bare model id"
   );
-  assert.ok(!input.includes("PROVIDER-CREDENTIAL-CHECK"), "no credential preflight rides the input");
-  assert.ok(!input.includes("sk-ant"), "the key value never reaches the injected command");
+  assert.ok(!input.includes("sk-ant"), "the key value never reaches the injected line");
+  assert.ok(!script.includes("PROVIDER-CREDENTIAL-CHECK"), "no credential preflight rides the script");
+  assert.ok(!script.includes("sk-ant"), "the key value never reaches the launch script");
   const requests = JSON.stringify(calls);
   assert.ok(!requests.includes("sk-ant"), "the key value is not sent to Kepler");
   const resume = buildResumeCommand({ stage: "dev-flow", spec: "55", pointers: "pointers", worktreePath, env });
   assert.ok(
-    input.includes(shellQuote(`FAILED: resume with: ${resume}`)),
+    script.includes(shellQuote(`FAILED: resume with: ${resume}`)),
     "the resume command re-enters the launch helper"
   );
 });
@@ -1621,8 +1664,10 @@ test("an alias-only caller key never rides the API request or launched input", a
 
   assert.equal(result.path, "api");
   const input = inputs()[0].input;
-  assert.ok(!input.includes(DEPRECATED_KEY_VARIABLE), "no key variable rides the input");
-  assert.ok(!input.includes("sk-legacy"), "the key value never reaches the injected command");
+  const script = injectedScript(input);
+  assert.ok(!input.includes(DEPRECATED_KEY_VARIABLE), "no key variable rides the injected line");
+  assert.ok(!script.includes(DEPRECATED_KEY_VARIABLE), "no key variable rides the launch script");
+  assert.ok(!script.includes("sk-legacy"), "the key value never reaches the launch script");
   assert.ok(!JSON.stringify(calls).includes("sk-legacy"), "the key value is not sent to Kepler");
 });
 
@@ -1649,9 +1694,12 @@ test("an API terminal with a different provider key still launches and sends no 
 
   assert.equal(result.path, "api");
   assert.equal(inputs().length, 1);
+  const script = injectedScript(inputs()[0].input);
   assert.ok(!inputs()[0].input.includes("caller-key"));
   assert.ok(!inputs()[0].input.includes("server-key"));
-  assert.ok(!inputs()[0].input.includes("PROVIDER-CREDENTIAL-CHECK"));
+  assert.ok(!script.includes("caller-key"));
+  assert.ok(!script.includes("server-key"));
+  assert.ok(!script.includes("PROVIDER-CREDENTIAL-CHECK"));
   assert.ok(sentinelSeen(bufferText(), stageSentinel("55", "dev-flow")));
   assert.equal(calls.filter((call) => call.url.endsWith("/terminal/close")).length, 0);
   assert.equal(spawnCalls.length, 0);
@@ -1881,7 +1929,7 @@ test("an empty order fails before any fetch or spawn and names the missing provi
 
 test("a set DEV_ENV_AGENT_<STAGE> changes nothing at the launch seam and errors nothing", async () => {
   const slot = openRouterSlotEnv("dev-flow");
-  const inputs = [];
+  const scripts = [];
   for (const agent of [undefined, "", "gemini", "cursor-cli"]) {
     const { fetchImpl, inputs: inputBodies } = mockKeplerApi({
       terminals: [{ worktreePath: "/work/tree", label: "Terminal 1", repoId: "r", worktreeId: "w", taskId: "t" }],
@@ -1894,9 +1942,9 @@ test("a set DEV_ENV_AGENT_<STAGE> changes nothing at the launch seam and errors 
       write: () => {},
     });
     assert.equal(result.path, "api", String(agent));
-    inputs.push(inputBodies()[0].input);
+    scripts.push(injectedScript(inputBodies()[0].input));
   }
-  for (const input of inputs) assert.equal(input, inputs[0]);
+  for (const script of scripts) assert.equal(script, scripts[0]);
 });
 
 test("an invalid spec argument fails hard before any launch path is taken", async () => {
@@ -2330,6 +2378,48 @@ function runWrapper(stage, spec, pointers, env, options = { workBegunSeconds: 0 
   });
 }
 
+test("the injected `bash <file>` line executes the byte-identical wrapper", () => {
+  const { dir, log, env } = stubEnvironment();
+  const scriptPath = writeLaunchScript("dev-flow", "55", "pointers", WORKTREE_PATH, WRAPPER_ENV, { dir });
+  try {
+    const input = buildTerminalInput(scriptPath);
+    assert.equal(
+      readFileSync(scriptPath, "utf8"),
+      `${buildRetryWrapper("dev-flow", "55", "pointers", WORKTREE_PATH, WRAPPER_ENV)}\n`,
+      "the temp file holds the wrapper byte-identically"
+    );
+    const result = spawnSync("bash", ["-c", input], { encoding: "utf8", env });
+    assert.equal(result.status, 0);
+    assert.equal(result.stdout, `${stageSentinel("55", "dev-flow")}\n`);
+    assert.deepEqual(readFileSync(log, "utf8").trim().split("\n"), ["pi attempt 1"]);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("the injected `bash <file>` line keeps the give-up markers and the wake", () => {
+  const { dir, log, env } = stubEnvironment({ failTimes: 5 });
+  const scriptPath = writeLaunchScript("dev-flow", "55", "pointers", WORKTREE_PATH, WRAPPER_ENV, {
+    dir,
+    workBegunSeconds: 0,
+  });
+  try {
+    const result = spawnSync("bash", ["-c", buildTerminalInput(scriptPath)], { encoding: "utf8", env });
+    const resume = resumeCommand("dev-flow", "55", "pointers", WRAPPER_ENV);
+    assert.equal(result.status, 0);
+    assert.equal(
+      result.stdout,
+      `${stageSentinel("55", "dev-flow")}\n` +
+        `FAILED: chain #55 dev-flow gave up on provider 'openrouter'\n` +
+        `FAILED: launch error: exited 1 after 5 attempts\n` +
+        `FAILED: resume with: ${resume}\n`
+    );
+    assert.match(readFileSync(log, "utf8"), /wake .*open-wake-session\.mjs dev-flow 55/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test("after 5 failed attempts the wrapper prints the marker and actuates the wake", () => {
   const { dir, log, env } = stubEnvironment({ failTimes: 5 });
   try {
@@ -2429,8 +2519,12 @@ function mockKeplerApi({ terminals, terminalId = "term-new", terminalEnv = LAUNC
     if (method === "POST" && url.endsWith("/terminal/input")) {
       inputBodies.push(call.body);
       buffer += call.body.input;
-      // A working launch executes the wrapper; its sentinel is a standalone line.
-      const sentinel = /CHAIN-STAGE-START: chain #\d+ [\w-]+/.exec(call.body.input)?.[0];
+      // A working launch executes the wrapper file; its sentinel is a standalone line.
+      const scriptPath = /^bash '([^']+)'\n$/.exec(call.body.input)?.[1];
+      const sentinel =
+        scriptPath && existsSync(scriptPath)
+          ? /CHAIN-STAGE-START: chain #\d+ [\w-]+/.exec(readFileSync(scriptPath, "utf8"))?.[0]
+          : null;
       if (sentinel) buffer += `\r\n${sentinel}\r\n`;
       return handlers.input ? handlers.input(call) : okResponse(null);
     }

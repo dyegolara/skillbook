@@ -6,18 +6,20 @@
  * `runLaunchFixture` calls the launch helper's public `launchStage` seam with
  * an explicit `deps.env` (never the ambient environment), the fake API's
  * `apiBase` and a recording `spawnImpl` — so the terminal command's pins are
- * observed in the fake's captured `/terminal/input` body, and a silent
- * `nohup` fallback (which would run a real CLI) cannot hide. An injectable
- * `fetchImpl` lets a scenario reject at the connection level without touching
- * the network, so the detached fallback path is driven too. `runGrillFixture`
- * does the same for `openGrillSession`, observing the fake's captured agent
- * calls. The real helpers use global `fetch`; only `127.0.0.1` is contacted.
+ * observed in the fake's captured `/terminal/input` body and the temp script
+ * it names, and a silent `nohup` fallback (which would run a real CLI) cannot
+ * hide. An injectable `fetchImpl` lets a scenario reject at the connection
+ * level without touching the network, so the detached fallback path is driven
+ * too. `runGrillFixture` does the same for `openGrillSession`, observing the
+ * fake's captured agent calls. The real helpers use global `fetch`; only
+ * `127.0.0.1` is contacted.
  *
  * Run it as a CLI to print every scenario's injected command or hard error:
  *   node skills/software-factory/harness/run_fixture.mjs
  *
  * Plain ESM per ADR-0002, zero dependencies beyond Node.
  */
+import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { openGrillSession } from "../scripts/open-grill-session.mjs";
 import { launchStage } from "../scripts/launch-stage.mjs";
@@ -32,14 +34,20 @@ import {
   launchRuns,
 } from "./fixture_data.mjs";
 
+/** The script file an injected `bash '<path>'` line names, shell-unquoted. */
+export function injectedScriptPath(input) {
+  const match = /^bash '((?:[^']|'\\'')*)'\n?$/.exec(String(input ?? ""));
+  return match ? match[1].replaceAll("'\\''", "'") : null;
+}
+
 /**
  * The stage's command as the retry wrapper embeds it: the shell-quoted
  * `chain_command` of the first filled slot's case arm, decoded back to the
- * command text. Reporting and assertions read this, so "the injected command"
- * is exact.
+ * command text. Reporting and assertions read this from the injected script,
+ * so "the injected command" is exact.
  */
-export function injectedCommand(input) {
-  const quoted = /chain_command=('(?:[^']|'\\'')*'); chain_problem=/.exec(input)?.[1];
+export function injectedCommand(script) {
+  const quoted = /chain_command=('(?:[^']|'\\'')*'); chain_problem=/.exec(script)?.[1];
   if (quoted === undefined) return null;
   return quoted.slice(1, -1).replaceAll("'\\''", "'");
 }
@@ -59,7 +67,7 @@ export function rejectingFetch(message) {
  * Run one real stage launch against the fake API.
  *
  * @param {{ stage: string, env: Object, spec?: string, pointers?: string, ids?: Object, worktreePath?: string, fetchImpl?: typeof fetch }} options
- * @returns {Promise<{ apiBase: string, calls: Array<Object>, inputs: Array<Object>, input: string|null, spawnCalls: Array<Array<unknown>>, result: Object|null, error: Error|null }>}
+ * @returns {Promise<{ apiBase: string, calls: Array<Object>, inputs: Array<Object>, input: string|null, script: string|null, spawnCalls: Array<Array<unknown>>, result: Object|null, error: Error|null }>}
  */
 export async function runLaunchFixture({
   stage,
@@ -100,11 +108,14 @@ export async function runLaunchFixture({
     } catch (cause) {
       error = cause;
     }
+    const input = api.inputs.at(-1)?.input ?? null;
+    const scriptPath = input === null ? null : injectedScriptPath(input);
     return {
       apiBase: api.apiBase,
       calls: api.calls,
       inputs: api.inputs,
-      input: api.inputs.at(-1)?.input ?? null,
+      input,
+      script: scriptPath === null ? null : readFileSync(scriptPath, "utf8"),
       spawnCalls,
       result,
       error,
@@ -152,7 +163,7 @@ async function main() {
         process.exitCode = 1;
         continue;
       }
-      console.log(`injected command: ${injectedCommand(out.input)}`);
+      console.log(`injected command: ${injectedCommand(out.script)}`);
       console.log(`api path: ${out.result.path} (${out.calls.map((call) => `${call.method} ${call.path}`).join(", ")})`);
     }
   }

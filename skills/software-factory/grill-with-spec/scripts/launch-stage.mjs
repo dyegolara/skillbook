@@ -9,15 +9,17 @@
  * `--repo-id/--worktree-id/--task-id` flags — the fresh-run bootstrap, where
  * grill-with-spec is the one stage holding the ids. It creates a terminal
  * labeled `chain #<spec>: <stage>` with the spec number taken from the
- * explicit argument (never parsed from another label), injects the stage's
+ * explicit argument (never parsed from another label), writes the stage's
  * pinned command under the retry wrapper — 5 attempts with doubling backoff
  * (40s/80s/160s/320s, a 10-minute give-up window), the pinned command
- * unchanged inside — and prints the terminal id. The wrapper's first action
- * is a stable sentinel line, `CHAIN-STAGE-START: chain #<spec> <stage>`;
- * the helper's post-injection check polls `GET /terminal/buffer` for it (the
- * bare JSON string, ANSI escapes stripped, on its own line — the PTY echo of
- * the injected command carries the same text mid-line and is not proof of
- * execution)
+ * unchanged inside — byte-identically to a temp file, injects `bash <file>`
+ * (one short line: the terminal's input path drops bytes past its per-line
+ * buffer, and the wrapper is ~9 KB on one line), and prints the terminal id.
+ * The wrapper's first action is a stable sentinel line,
+ * `CHAIN-STAGE-START: chain #<spec> <stage>`; the helper's post-injection
+ * check polls `GET /terminal/buffer` for it (the bare JSON string, ANSI
+ * escapes stripped, on its own line — a buffer that merely mentions the text
+ * is not proof of execution)
  * every 250 ms for up to 5000 ms. A timed-out wait is a wedge: the helper
  * closes the wedged terminal, relaunches it with the same ids/worktree/label
  * and injects the same input into the new terminal, then re-verifies; a
@@ -46,8 +48,8 @@
  *     [--repo-id <id> --worktree-id <id> --task-id <id>]
  */
 import { spawn } from "node:child_process";
-import { readFileSync, realpathSync } from "node:fs";
-import { homedir } from "node:os";
+import { mkdtempSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
@@ -206,20 +208,21 @@ export function chainLabel(spec, stage) {
 
 /**
  * The execution sentinel the wrapper prints before attempt 1. It is the
- * stable string the helper greps the terminal buffer for; the PTY's echo of
- * the injected command contains it too, so only a standalone line counts as
- * execution (see `sentinelSeen`).
+ * stable string the helper greps the terminal buffer for; text that merely
+ * contains it (a pasted resume command, an earlier transcript) is not
+ * execution, so only a standalone line counts as execution (see
+ * `sentinelSeen`).
  */
 export function stageSentinel(spec, stage) {
   return `${SENTINEL_PREFIX} ${chainCore(spec, stage)}`;
 }
 
 /**
- * The sentinel line, as the wrapper prints it. The injected command itself
- * carries the sentinel text mid-line and the PTY echoes it, so a substring
- * match would read a wedged injection as a started stage; only a line that is
- * exactly the sentinel (after ANSI stripping and carriage-return trimming)
- * proves the wrapper executed.
+ * The sentinel line, as the wrapper prints it. A substring match would read a
+ * buffer that merely mentions the sentinel — a pasted command, an echoed
+ * transcript — as a started stage; only a line that is exactly the sentinel
+ * (after ANSI stripping and carriage-return trimming) proves the wrapper
+ * executed.
  */
 export function sentinelSeen(buffer, sentinel) {
   return String(buffer)
@@ -446,8 +449,56 @@ export function buildRetryWrapper(
   );
 }
 
-export function buildTerminalInput(stage, spec, pointers, worktreePath, env = process.env) {
-  return `${buildRetryWrapper(stage, spec, pointers, worktreePath, env)}\n`;
+/**
+ * The terminal's per-line input budget. The input path drops bytes past its
+ * per-line buffer (measured 2026-12-08: 5,593 bytes arrived whole, 9,157 lost
+ * its tail mid-quote), so the wrapper never rides an input line: the helper
+ * writes its byte-identical script to a temp file and injects `bash <file>`.
+ */
+export const INJECTED_LINE_LIMIT_BYTES = 4096;
+
+/** The launch script's bytes: the retry wrapper plus its terminating newline. */
+export function buildLaunchScript(
+  stage,
+  spec,
+  pointers,
+  worktreePath,
+  env = process.env,
+  { workBegunSeconds = WORK_BEGUN_SECONDS } = {}
+) {
+  return `${buildRetryWrapper(stage, spec, pointers, worktreePath, env, { workBegunSeconds })}\n`;
+}
+
+/**
+ * Write the launch script to a fresh temp directory and return its path. The
+ * terminal runs the file, so the wrapper's 9 KB never reach a terminal input
+ * line; the file stays in place while the running wrapper reads it.
+ */
+export function writeLaunchScript(
+  stage,
+  spec,
+  pointers,
+  worktreePath,
+  env = process.env,
+  { dir = tmpdir(), ...wrapperOptions } = {}
+) {
+  const scriptDir = mkdtempSync(join(dir, "skillbook-chain-"));
+  const scriptPath = join(scriptDir, "launch.sh");
+  writeFileSync(scriptPath, buildLaunchScript(stage, spec, pointers, worktreePath, env, wrapperOptions), {
+    mode: 0o700,
+  });
+  return scriptPath;
+}
+
+export function buildTerminalInput(scriptPath) {
+  const input = `bash ${shellQuote(scriptPath)}\n`;
+  const longest = Math.max(...input.split("\n").map((line) => Buffer.byteLength(line)));
+  if (longest > INJECTED_LINE_LIMIT_BYTES) {
+    throw new Error(
+      `the injected terminal input line is ${longest} bytes — over the ${INJECTED_LINE_LIMIT_BYTES}-byte per-line buffer`
+    );
+  }
+  return input;
 }
 
 /** The packaged helpers' name for the label shape; delegates to `chainLabel`. */
@@ -811,7 +862,8 @@ export function runSessionCli({ toolName, moduleUrl, main }) {
 
 /**
  * The reachable-API path: start the labeled terminal with the resolved ids,
- * then inject the pinned command. Any failure here is a hard error — once
+ * write the retry wrapper byte-identically to a temp file, then inject the
+ * one short `bash <file>` line. Any failure here is a hard error — once
  * `POST /terminal/start` may have created a terminal, the caller must never
  * fall back to `nohup` (that would double-launch the stage).
  *
@@ -841,7 +893,8 @@ export async function launchInTerminal({
   };
 
   const sentinel = stageSentinel(spec, stage);
-  const input = buildTerminalInput(stage, spec, pointers, worktreePath, env);
+  const scriptPath = writeLaunchScript(stage, spec, pointers, worktreePath, env);
+  const input = buildTerminalInput(scriptPath);
   let terminalId = await startTerminal();
   const postInput = () =>
     requestJson(fetchImpl, `${apiBase}/terminal/input`, {

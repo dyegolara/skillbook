@@ -25,6 +25,11 @@
   (2.4.6) has no `--variant` flag. A missing effort drops the suffix; a
   missing model passes neither, since the id is the effort's only carrier
   (ADR-0011, #269).
+- A stage launch writes the retry wrapper byte-identically to a temp file and
+  injects one short `bash <file>` line instead of the ~9 KB wrapper line the
+  terminal's input path silently truncated, leaving the shell at a
+  continuation prompt. The sentinel check, stepping, retries, FAILED markers
+  and the `resume with:` command are unchanged (#257, #268).
 
 ## 1.5.1
 
