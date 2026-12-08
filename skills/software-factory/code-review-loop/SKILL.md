@@ -19,8 +19,8 @@ the implementer's reasoning from the handoff doc.
 
 **Model pin**: `opencode-go/mimo-v2.6-pro`, `--thinking high` — the model's
 highest available effort (`max` clamps to it). It runs headless as a
-session on the stage's agent that the pack helper launches into a visible
-Kepler terminal from the shared worktree, started at the end of the
+session on the Agent of the first filled Provider slot that the pack helper
+launches into a visible Kepler terminal from the shared worktree, started at the end of the
 implement-spec session or standalone with `/code-review-loop`.
 
 **Standalone entry**: `/code-review-loop` without a task or a spec asks the
@@ -106,13 +106,13 @@ Classify the findings, then take exactly one route:
 Always call the Skill tool for `handoff-step` first, tailored to the chosen stage.
 It points at the review report, the spec issue, the tickets and the PR.
 
-- **dev-flow** — launch a new session on the stage's agent:
+- **dev-flow** — launch a new session on the first filled Provider slot's Agent:
 
   ```bash
   node "<skill-dir>/scripts/launch-stage.mjs" dev-flow <spec> 'Run the dev-flow skill for spec #<n>: read ~/.claude/skills/dev-flow/SKILL.md or ~/.agents/skills/dev-flow/SKILL.md and follow it. Do not call the Skill tool for dev-flow. Read the handoff doc at <path> and the review report at <path>. Publish the findings as fix tickets.'
   ```
 
-- **create-pr** — launch a new session on the stage's agent:
+- **create-pr** — launch a new session on the first filled Provider slot's Agent:
 
   ```bash
   node "<skill-dir>/scripts/launch-stage.mjs" create-pr <spec> 'Run the create-pr skill for spec #<n>: read ~/.claude/skills/create-pr/SKILL.md or ~/.agents/skills/create-pr/SKILL.md and follow it. Do not call the Skill tool for create-pr. Read the handoff doc at <path> and the review report at <path>.'
@@ -125,7 +125,7 @@ It points at the review report, the spec issue, the tickets and the PR.
   node "<skill-dir>/scripts/open-grill-session.mjs" <spec> '<re-entry prompt>'
   ```
 
-  The helper creates, on the task, a session on the grill's agent, labels it
+  The helper creates, on the task, a session on that Provider slot's Agent, labels it
   `chain #<spec>: grill-with-spec`, pins its model and effort, and sends the re-entry
   prompt — so a fresh grilling session lands `unread` on the maintainer's
   task. The re-entry prompt tells that session to read
@@ -155,30 +155,32 @@ The chain's rules apply at this stage and every later one:
 - Context travels as pointers to durable artifacts — the spec issue, tickets,
   ADRs, `GLOSSARY.md`, the review report — never as conversation.
 - Every stage is a new session. No stage inherits this session's context.
-- Each launch stage runs as the stage's agent and launches through the pack
-  helper from the shared worktree:
+- Each launch stage runs as the first filled Provider slot's Agent and
+  launches through the pack helper from the shared worktree:
   `node "<skill-dir>/scripts/launch-stage.mjs" <stage> <spec> '<pointers>'`.
   The helper starts a visible `chain #<spec>: <stage>` Kepler terminal, injects
-  the stage's pinned command under a retry wrapper and prints the terminal id.
-  The wrapper is harness-agnostic — whatever the harness, `pi` is not
-  load-bearing — and gives the pinned command 5 attempts with exponential
-  backoff (a ~10-minute window). On exhaustion it leaves a loud FAILED marker
-  in the terminal buffer (stage, spec, the exact resume command) and actuates a
-  wake — an unread session on the task carrying that resume command. A launch
-  that never executes is caught by the helper's post-injection check, which
-  confirms the wrapper started after injection and recovers. The detached
-  `nohup pi` fallback fires only on a connection-level failure to the terminal
-  API and never after
+  the slot's command under a retry wrapper and prints the terminal id. The
+  wrapper is Agent-agnostic — no binary is load-bearing — and walks the filled
+  slots in order. A program that fails before the stage has begun its work
+  (its first minute) steps to the next filled slot; a program that fails after
+  that stays on its Provider for 5 attempts with exponential backoff (a
+  ~10-minute window). On the last failure it leaves a loud FAILED marker in
+  the terminal buffer (Provider, launch error, stage, spec, the exact resume
+  command) and actuates a wake on that slot's Agent — an unread session on the
+  task carrying that resume command. A launch that never executes is caught by
+  the helper's post-injection check, which confirms the wrapper started after
+  injection and recovers. The detached `nohup` fallback fires only on a
+  connection-level failure to the terminal API and never after
   `POST /terminal/start` succeeded — a reachable API never silently degrades —
   and it preserves `error.message` while reporting which path it took.
-- When the stage's agent is pi, every spawned `pi` command — the stage launch
-  and each sub-agent — carries
-  an explicit `--provider`, `--model` and `--thinking`; never rely on pi's
-  ambient default (the kimi-k3 incident: three un-pinned spawns burned the
-  most expensive model in the account — the ambient default is an environment
-  fact, not a chain decision).
-- Sub-agents run headless inside their stage's terminal — one terminal per
-  stage, none per sub-agent — carrying the stage's pin.
+- Every spawned command — the launch and each sub-agent — passes the launched
+  Agent's explicit pin flags; for `pi` that is `--provider`, `--model` and
+  `--thinking`. Never rely on a program's ambient default (the kimi-k3
+  incident: three un-pinned spawns burned the most expensive model in the
+  account — the ambient default is an environment fact, not a chain decision).
+- Sub-agents run headless inside their stage's terminal, on the Agent of the
+  slot their stage launched with and carrying that slot's pin — one terminal
+  per stage, none per sub-agent.
 - Every stage shares one git worktree.
 
 [ADR-0006](../../../docs/adr/0006-chain-skills-cross-model-handoffs.md) is the

@@ -1,5 +1,18 @@
 # Changelog
 
+## Unreleased
+
+- A Provider runs as one Agent (`openrouter`/`pi`, `opencode-go`/`opencode`,
+  `openai`/`codex`, `xai`/`grok-build`, `anthropic`/`claude-code`,
+  `copilot`/`copilot`, `nousresearch/portal`/`hermes`). The launch reads the
+  three Provider slots and walks them in order; a set `DEV_ENV_AGENT_<STAGE>`
+  is ignored, and there is no default Provider. The grill and the wake open on
+  the slot's Agent, the wake receives it from the retry wrapper, and a program
+  that fails before the stage began its work steps to the next filled slot
+  (ADR-0019, ADR-0020, #257). The contract is version 2 and publishes the
+  pairs and the slot names; `cursor-cli` leaves the roster and the launch no
+  longer preflights the provider account (ADR-0017, ADR-0018).
+
 ## 1.5.1
 
 - A failed chain stage opens its wake on that stage's agent. An empty

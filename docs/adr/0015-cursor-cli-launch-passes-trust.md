@@ -24,3 +24,5 @@ Open gaps, for the implementer to close in a ticket and record in this ADR:
 - A directory already trusted in Cursor might proceed without the flag.
 - `agent --help` does not say whether `--trust` lasts past that process.
 - `codex` was not installed here, so that row was not checked for a workspace-trust flag.
+
+Superseded 2026-12-08 by ADR-0017 and ADR-0019: `cursor-cli` leaves the roster, and no Agent row carries a trust or approval flag. The pack contract now fails if a row carries one. The decision above stays as the history of the earlier rule.

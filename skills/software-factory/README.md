@@ -1,10 +1,12 @@
 # software-factory pack
 
 Four own chain skills that wrap the referenced Matt Pocock skill pack into one
-path from a rough idea to a ready PR. Every stage is a new session on its
-pinned agent and model — the pins are defaults, overridable per run (see
-Configuration); the chain pauses on the maintainer only for decision-forcing
-findings.
+path from a rough idea to a ready PR. Every stage is a new session on the
+Agent its Provider slot pairs with and on that slot's model and effort. The
+definition pairs one Agent with each Provider (ADR-0019); the dashboard stores
+the three Provider slots, and a slot's stage assignment is overridable per run
+(see Configuration). The chain pauses on the maintainer only for
+decision-forcing findings.
 
 Start with `grill-with-spec` and follow the map. The chain mechanism is
 recorded in
@@ -22,19 +24,26 @@ grill-with-spec ──► dev-flow ──► implement-spec ──► code-revie
                                                            └──► create-pr ──► ready PR
 ```
 
-| Stage | Skill | Harness | Model pin (default) | Effort (default) |
+| Stage | Skill | Runtime | Model pin (default) | Effort (default) |
 |---|---|---|---|---|
-| Grill and spec | `grill-with-spec` | Kepler (interactive) | `opencode-go/glm-5.3` | max |
-| Tickets | `dev-flow` | pi (Kepler terminal) | `opencode-go/glm-5.3` | max |
-| Implement | `implement-spec` (referenced) | pi (Kepler terminal) | `opencode-go/deepseek-v4.1-flash` | max |
-| Review | `code-review-loop` | pi (Kepler terminal) | `opencode-go/mimo-v2.6-pro` | high |
-| PR | `create-pr` | pi (Kepler terminal) | `opencode-go/muse-spark-1.3-contributor` | xhigh |
+| Grill and spec | `grill-with-spec` | Provider's Agent (Kepler session) | `opencode-go/glm-5.3` | max |
+| Tickets | `dev-flow` | Provider's Agent (Kepler terminal) | `opencode-go/glm-5.3` | max |
+| Implement | `implement-spec` (referenced) | Provider's Agent (Kepler terminal) | `opencode-go/deepseek-v4.1-flash` | max |
+| Review | `code-review-loop` | Provider's Agent (Kepler terminal) | `opencode-go/mimo-v2.6-pro` | high |
+| PR | `create-pr` | Provider's Agent (Kepler terminal) | `opencode-go/muse-spark-1.3-contributor` | xhigh |
 
-Each `Model pin`/`Effort` above is the stage's default from
-[`scripts/env-defaults.mjs`](scripts/env-defaults.mjs) — the pins are no
-longer fixed in code. `DEV_ENV_MODEL_<STAGE>` and `DEV_ENV_EFFORT_<STAGE>`
-retune one stage per run; `DEV_ENV_AGENT_<STAGE>` switches its agent.
-The harness column documents the default agent's runtime.
+The definition pairs one Agent with each Provider: `openrouter` runs as `pi`,
+`opencode-go` as `opencode`, `openai` as `codex`, `xai` as `grok-build`,
+`anthropic` as `claude-code`, `copilot` as `copilot`, and
+`nousresearch/portal` as `hermes`. Every stage on a Provider uses that Agent.
+There is no per-stage agent variable: a set `DEV_ENV_AGENT_<STAGE>` is
+ignored.
+
+Each `Model pin`/`Effort` above is the stage's default suggestion from
+[`scripts/env-defaults.mjs`](scripts/env-defaults.mjs). The launch reads the
+slot's own `DEV_ENV_MODEL[_FALLBACK_N]_<STAGE>` and
+`DEV_ENV_EFFORT[_FALLBACK_N]_<STAGE>`; when the slot omits one, the launch
+passes no flag and the program uses its own default.
 
 Routes out of `code-review-loop`:
 
@@ -46,29 +55,32 @@ Routes out of `code-review-loop`:
 
 ## Configuration
 
-Every pin resolves from the environment; unset variables fall back to the
-defaults in [`scripts/env-defaults.mjs`](scripts/env-defaults.mjs), so an
-unset environment runs the chain with today's pins. Authentication is
-user-managed: log in to each provider for each agent before running the chain.
-The launch helper selects the provider/model but does not transmit API keys to
-Kepler or the launched agent. When the caller supplies the selected provider's
-key, the Kepler terminal verifies its inherited value with a one-use HMAC
-challenge before the stage runs; a mismatch closes the terminal and stops the
-launch. The detached fallback removes the known provider API-key and
-credential-like variables from the child environment. The repo root's
-[`.env.example`](../../.env.example) lists pin variables only and remains
-commented and source-safe.
+The Provider order is three slots, in order: `DEV_ENV_PROVIDER`,
+`DEV_ENV_PROVIDER_FALLBACK_1`, `DEV_ENV_PROVIDER_FALLBACK_2`. An empty or
+blank slot is absent. The launch runs the first filled slot's Agent with that
+slot's stage model and effort; there is no default Provider, and an order with
+no filled slot does not launch. A program that fails before the stage has
+begun its work steps to the next filled slot; the last failure names the
+Provider and wakes on that slot's Agent.
 
-| Scope | Variables | Default |
-|---|---|---|
-| Per-docker provider — one provider per docker and run; the CLI-launched stages resolve their provider from it | `DEV_ENV_PROVIDER` | `opencode-go` |
-| Stage pins — retune one stage at a time | `DEV_ENV_MODEL_<STAGE>`, `DEV_ENV_EFFORT_<STAGE>`, `DEV_ENV_AGENT_<STAGE>` | the chain map above |
+Each slot has its own stage variables. The Provider slot keeps
+`DEV_ENV_MODEL_<STAGE>` and `DEV_ENV_EFFORT_<STAGE>`; fallback 1 uses
+`DEV_ENV_MODEL_FALLBACK_1_<STAGE>` and `DEV_ENV_EFFORT_FALLBACK_1_<STAGE>`;
+fallback 2 spells the same with `FALLBACK_2`. The slot's model id must carry
+its Provider's prefix; a crossed id fails that slot before the program starts.
 
-An off-list provider, effort or agent value is a hard error naming the
-variable and listing the allowed values. The model is a free non-empty
-string, not cross-validated against the provider, so switching
-`DEV_ENV_PROVIDER` also means setting that provider's models — the shipped
-per-stage models name `opencode-go` ids.
+Authentication is user-managed: log in to each provider for its Agent before
+running the chain. The launch does not check a key and does not check that a
+login exists — a missing account shows up as the program failing or asking you
+to sign in, and a login prompt stays on screen. The launch helper does not
+transmit API keys to Kepler or the launched agent, and the detached fallback
+removes the known provider API-key and credential-like variables from the
+child environment. The repo root's [`.env.example`](../../.env.example) lists
+pin variables only and remains commented and source-safe.
+
+An off-list provider or effort is a hard error naming the variable and listing
+the allowed values. A model id whose prefix is not the slot's Provider fails
+that slot and names the model and the Provider.
 
 ## How context travels between stages
 
@@ -84,26 +96,29 @@ per-stage models name `opencode-go` ids.
 - An actuated grill re-entry carries the allowlisted, non-secret run-pin
   environment in its prompt. Its first launch applies that exact configuration;
   later stages and resumes preserve it without carrying credentials.
-- Each launch stage runs as the stage's agent and launches through the pack
-  helper from the shared worktree:
+- Each launch stage runs as the first filled Provider slot's Agent and
+  launches through the pack helper from the shared worktree:
   `node "<skill-dir>/scripts/launch-stage.mjs" <stage> <spec> '<pointers>'`.
   `<skill-dir>` is the absolute directory of the loaded skill, not the shared
   worktree. Each launching skill ships its own standalone helper; the copies
   match the shared sources in `scripts/`, enforced by the pack verifier.
   The helper starts a visible `chain #<spec>: <stage>` Kepler terminal,
-  injects the stage's pinned command under a retry wrapper and prints the
-  terminal id. The wrapper is harness-agnostic — whatever the harness, `pi` is
-  not load-bearing — and gives the pinned command 5 attempts with exponential
-  backoff (a ~10-minute window). On exhaustion it leaves a loud FAILED marker
-  in the terminal buffer (stage, spec, the exact resume command) and actuates
-  a wake — an unread session on the task carrying that resume command. A
-  launch that never executes is caught by the helper's post-injection check,
-  which confirms the wrapper started after injection and recovers. The detached
-  `nohup pi` fallback fires only on a connection-level failure to the terminal
-  API and never after `POST /terminal/start` succeeded — a reachable API never
-  silently degrades —
+  injects the slot's command under a retry wrapper and prints the terminal id.
+  The wrapper is Agent-agnostic — no binary is load-bearing — and walks the
+  filled slots in order. A program that fails before the stage has begun its
+  work (its first minute) steps to the next filled slot; a program that fails
+  after that stays on its Provider for 5 attempts with exponential backoff (a
+  ~10-minute window). On the last failure it leaves a loud FAILED marker in
+  the terminal buffer (Provider, launch error, stage, spec, the exact resume
+  command) and actuates a wake on that slot's Agent — an unread session on the
+  task carrying that resume command. A launch that never executes is caught by
+  the helper's post-injection check, which confirms the wrapper started after
+  injection and recovers. The detached `nohup` fallback fires only on a
+  connection-level failure to the terminal API and never after
+  `POST /terminal/start` succeeded — a reachable API never silently degrades —
   and it preserves `error.message` while reporting which path it took.
-  `grill-with-spec` is the one interactive stage and runs as a Kepler session.
+  `grill-with-spec` is the one interactive stage and runs as a Kepler session
+  on that same slot's Agent.
   [ADR-0006](../../docs/adr/0006-chain-skills-cross-model-handoffs.md) is the
   canonical record of the shared chain rules and the pins they carry; this copy
   stays for self-containment.
@@ -115,13 +130,13 @@ per-stage models name `opencode-go` ids.
 
 ## Where to watch a chain run
 
-A `pi --print` stage prints nothing until it finishes, so a running chain is
+A headless stage prints nothing until it finishes, so a running chain is
 watched in three places:
 
 - **The terminal buffer.** A stage terminal stays open after the stage exits:
   its buffer holds the launch command plus the stage's final response.
-- **The transcripts.** Each stage's full transcript lives in the pi session
-  files under `~/.pi/agent/sessions/<worktree>`.
+- **The transcripts.** Each stage's full transcript lives in its Agent's own
+  session store — for `pi`, `~/.pi/agent/sessions/<worktree>`.
 - **The live view.** Live progress is the artifacts — commits on the shared
   worktree and the spec's tickets — plus a status terminal
   `chain #<spec>: status`. `grill-with-spec` launches it once the spec is
