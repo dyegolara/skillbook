@@ -3,8 +3,8 @@
   "source": {
     "repo": "dyegolara/skillbook",
     "path": "skills/software-factory/scripts/env-defaults.mjs",
-    "commit": "5e5fe7c19b03f0ee1ebaf4ba73c0aec3f2e15192",
-    "sha256": "d00d33191d20294bda7b05a853fef4bdf4f93cf7b5d8f81de4da66e0346d8055"
+    "commit": "a3c5c4dd687992e369983001f729f7cea19ba276",
+    "sha256": "73b3fa8ae9ac12b2d18f65382f4cbd1427e20d075bc1ad4cb33208105399cb52"
   },
   "defaultProvider": "opencode-go",
   "providers": [
@@ -12,8 +12,19 @@
     "opencode-go",
     "openai",
     "xai",
-    "anthropic"
+    "anthropic",
+    "copilot",
+    "nousresearch/portal"
   ],
+  "providerAgents": {
+    "openrouter": "pi",
+    "opencode-go": "opencode",
+    "openai": "codex",
+    "xai": "grok-build",
+    "anthropic": "claude-code",
+    "copilot": "copilot",
+    "nousresearch/portal": "hermes"
+  },
   "efforts": [
     "max",
     "xhigh",
@@ -23,24 +34,26 @@
     "pi",
     "opencode",
     "codex",
+    "grok-build",
     "claude-code",
-    "grok",
-    "cursor-cli"
+    "copilot",
+    "hermes"
   ],
   "providerKeyVars": {
     "openrouter": "OPENROUTER_API_KEY",
     "opencode-go": "OPENCODE_API_KEY",
     "openai": "OPENAI_API_KEY",
     "xai": "XAI_API_KEY",
-    "anthropic": "ANTHROPIC_API_KEY"
+    "anthropic": "ANTHROPIC_API_KEY",
+    "copilot": "COPILOT_GITHUB_TOKEN"
   },
   "agentAdapters": {
     "pi": "pi",
     "opencode": "opencode",
     "codex": "codex",
+    "grok-build": "grok",
     "claude-code": "claude-code",
-    "grok": "grok",
-    "cursor-cli": "cursor"
+    "copilot": "copilot"
   },
   "launchStages": {
     "dev-flow": "DEV_FLOW",

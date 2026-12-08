@@ -221,7 +221,7 @@ test("the check shows a missing value as missing and any other value as JSON", (
   const result = checkContract({ root });
   assert.equal(result.ok, false);
   assert.deepEqual(result.problems, [
-    `${CONTRACT_FILE}: source.sha256 {"not":"a digest"} does not match today's ${SOURCE_PATH} (sha256 d00d33191d20294bda7b05a853fef4bdf4f93cf7b5d8f81de4da66e0346d8055) — regenerate the artifact (npm run contract:emit)`,
+    `${CONTRACT_FILE}: source.sha256 {"not":"a digest"} does not match today's ${SOURCE_PATH} (sha256 ${sourceDigest(readFileSync(join(ROOT, SOURCE_PATH), "utf8"))}) — regenerate the artifact (npm run contract:emit)`,
     `${CONTRACT_FILE}: source.commit missing is not a full 40-hex commit SHA — regenerate the artifact (npm run contract:emit)`,
   ]);
 });
