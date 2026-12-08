@@ -25,6 +25,7 @@ import {
   commandWithPointer,
   createLabeledSession,
   failureLines,
+  firstUsableSlot,
   isConnectionError,
   launchHelperPath,
   main,
@@ -38,8 +39,7 @@ import {
   sentinelSeen,
   shellQuote,
   stageLabel,
-  stagePin,
-  stagePins,
+  stageSlots,
   stageSentinel,
   stripAnsi,
   wakeHelperPath,
@@ -73,10 +73,15 @@ const LAUNCH_STAGES = Object.keys(STAGE_KEY_BY_NAME);
  */
 const DEFAULT_PROVIDER = DEFAULTS.stages.DEV_FLOW.model.split("/")[0];
 
-/** The first slot's pin for a stage, in `stagePin`'s shape, read from the defaults module. */
+/** The first slot's launch fields for a stage, read from the defaults module. */
 function defaultPin(stage) {
   const pin = DEFAULTS.stages[STAGE_KEY_BY_NAME[stage]];
   return { provider: DEFAULT_PROVIDER, model: pin.model, effort: pin.effort, agent: providerAgent(DEFAULT_PROVIDER) };
+}
+
+/** A slot descriptor's four launch fields, the shape these tests assert. */
+function slotFields({ provider, model, effort, agent }) {
+  return { provider, model, effort, agent };
 }
 
 /** A filled first slot for the stage, from the definition's own values. */
@@ -154,7 +159,7 @@ test("the launch guard rejects the grill stage while the grill helper's grillPin
     /unknown stage "grill" — expected one of dev-flow, implement-spec, code-review-loop, create-pr/
   );
   assert.throws(() => stageKey("GRILL"), /unknown stage/i);
-  assert.throws(() => stagePin("grill", NO_ENV), /unknown stage/i);
+  assert.throws(() => firstUsableSlot("grill", NO_ENV), /unknown stage/i);
   assert.throws(() => buildStageCommand("grill", "pointers", NO_ENV), /unknown stage/i);
 
   // The split guard: the grill helper resolves GRILL through the same
@@ -168,31 +173,35 @@ test("the launch guard rejects the grill stage while the grill helper's grillPin
 
 test("an order with no filled slot does not launch: the error names the missing provider", () => {
   for (const stage of LAUNCH_STAGES) {
-    assert.throws(() => stagePin(stage, NO_ENV), /no provider slot is filled .*DEV_ENV_PROVIDER/);
+    assert.throws(() => firstUsableSlot(stage, NO_ENV), /no provider slot is filled .*DEV_ENV_PROVIDER/);
     assert.throws(() => buildStageCommand(stage, "pointers", NO_ENV), /no provider slot is filled/);
   }
 });
 
-test("stagePin resolves the first filled slot's Provider, its stage assignment and its Agent", () => {
-  for (const stage of LAUNCH_STAGES) assert.deepEqual(stagePin(stage, slotEnv(stage)), defaultPin(stage));
+test("the first usable slot carries the first filled slot's Provider, its stage assignment and its Agent", () => {
+  for (const stage of LAUNCH_STAGES) {
+    assert.deepEqual(slotFields(firstUsableSlot(stage, slotEnv(stage))), defaultPin(stage));
+  }
 });
 
 test("a filled slot resolves its own stage model and effort", () => {
   assert.deepEqual(
-    stagePin("dev-flow", {
-      DEV_ENV_PROVIDER: "anthropic",
-      DEV_ENV_MODEL_DEV_FLOW: "anthropic/claude-opus-5",
-      DEV_ENV_EFFORT_DEV_FLOW: "high",
-    }),
+    slotFields(
+      firstUsableSlot("dev-flow", {
+        DEV_ENV_PROVIDER: "anthropic",
+        DEV_ENV_MODEL_DEV_FLOW: "anthropic/claude-opus-5",
+        DEV_ENV_EFFORT_DEV_FLOW: "high",
+      })
+    ),
     { provider: "anthropic", model: "anthropic/claude-opus-5", effort: "high", agent: "claude-code" }
   );
 });
 
 test("a set DEV_ENV_AGENT_<STAGE> changes nothing and errors nothing", () => {
   const slot = slotEnv("dev-flow");
-  const expected = stagePin("dev-flow", slot);
+  const expected = slotFields(firstUsableSlot("dev-flow", slot));
   for (const agent of [undefined, "", "gemini", "cursor-cli", "claude-code"]) {
-    assert.deepEqual(stagePin("dev-flow", { ...slot, DEV_ENV_AGENT_DEV_FLOW: agent }), expected, String(agent));
+    assert.deepEqual(slotFields(firstUsableSlot("dev-flow", { ...slot, DEV_ENV_AGENT_DEV_FLOW: agent })), expected, String(agent));
     assert.equal(
       buildStageCommand("dev-flow", "pointers", { ...slot, DEV_ENV_AGENT_DEV_FLOW: agent }),
       buildStageCommand("dev-flow", "pointers", slot),
@@ -203,7 +212,7 @@ test("a set DEV_ENV_AGENT_<STAGE> changes nothing and errors nothing", () => {
 
 test("a slot that omits its model launches with no model flag; its effort still rides", () => {
   const env = { DEV_ENV_PROVIDER: "openrouter", DEV_ENV_EFFORT_DEV_FLOW: "high" };
-  assert.equal(stagePin("dev-flow", env).model, null);
+  assert.equal(firstUsableSlot("dev-flow", env).model, null);
   assert.equal(
     buildStageCommand("dev-flow", "pointers", env),
     `pi --print --provider openrouter --thinking high 'pointers'`
@@ -212,7 +221,7 @@ test("a slot that omits its model launches with no model flag; its effort still 
 
 test("a slot that omits its effort launches with no effort flag; the per-stage default is not substituted", () => {
   const env = { DEV_ENV_PROVIDER: "openrouter", DEV_ENV_MODEL_DEV_FLOW: "openrouter/glm-5.3" };
-  assert.equal(stagePin("dev-flow", env).effort, null);
+  assert.equal(firstUsableSlot("dev-flow", env).effort, null);
   assert.equal(
     buildStageCommand("dev-flow", "pointers", env),
     `pi --print --provider openrouter --model openrouter/glm-5.3 'pointers'`
@@ -228,7 +237,7 @@ test("an empty slot is skipped and the next filled slot launches", () => {
     DEV_ENV_MODEL_FALLBACK_2_DEV_FLOW: "anthropic/claude-opus-5",
     DEV_ENV_EFFORT_FALLBACK_2_DEV_FLOW: "xhigh",
   };
-  assert.deepEqual(stagePin("dev-flow", env), {
+  assert.deepEqual(slotFields(firstUsableSlot("dev-flow", env)), {
     provider: "anthropic",
     model: "anthropic/claude-opus-5",
     effort: "xhigh",
@@ -246,8 +255,8 @@ test("each slot reads its own model and effort variables", () => {
     DEV_ENV_EFFORT_FALLBACK_1_DEV_FLOW: "xhigh",
   };
   assert.equal(buildStageCommand("dev-flow", "pointers", env), `pi --print --provider openrouter --model openrouter/first --thinking high 'pointers'`);
-  assert.equal(stagePins("dev-flow", env)[1].model, "anthropic/second");
-  assert.equal(stagePins("dev-flow", env)[1].effort, "xhigh");
+  assert.equal(stageSlots("dev-flow", env)[1].model, "anthropic/second");
+  assert.equal(stageSlots("dev-flow", env)[1].effort, "xhigh");
 });
 
 test("a crossed model id fails that slot before the program starts and names the model and Provider", () => {
@@ -256,7 +265,7 @@ test("a crossed model id fails that slot before the program starts and names the
     () => buildStageCommand("dev-flow", "pointers", env),
     /model id "anthropic\/claude-opus-5" does not belong to provider "openrouter"/
   );
-  assert.equal(stagePins("dev-flow", env)[0].problem, 'model id "anthropic/claude-opus-5" does not belong to provider "openrouter"');
+  assert.equal(stageSlots("dev-flow", env)[0].problem, 'model id "anthropic/claude-opus-5" does not belong to provider "openrouter"');
 });
 
 test("an all-crossed order stops on the last slot's problem, naming its model id and Provider", () => {
@@ -270,7 +279,7 @@ test("an all-crossed order stops on the last slot's problem, naming its model id
   };
   const lastProblem = 'model id "openrouter/glm-5.3" does not belong to provider "openai"';
   assert.throws(() => buildStageCommand("dev-flow", "pointers", env), { message: lastProblem });
-  assert.throws(() => stagePin("dev-flow", env), { message: lastProblem });
+  assert.throws(() => firstUsableSlot("dev-flow", env), { message: lastProblem });
 });
 
 test("an order that repeats a Provider across slots is accepted and runs the filled slots in order", () => {
@@ -280,7 +289,7 @@ test("an order that repeats a Provider across slots is accepted and runs the fil
     DEV_ENV_PROVIDER_FALLBACK_2: "openrouter",
   };
   assert.deepEqual(
-    stagePins("dev-flow", env).map((slot) => slot.provider),
+    stageSlots("dev-flow", env).map((slot) => slot.provider),
     ["openrouter", "openrouter", "openrouter"]
   );
 });
@@ -298,7 +307,7 @@ test("an off-list provider or effort is a hard error naming its variable", () =>
 });
 
 test("an unknown stage is a hard error before any environment is read", () => {
-  assert.throws(() => stagePin("grill-with-spec", { DEV_ENV_PROVIDER: "wat" }), /unknown stage/i);
+  assert.throws(() => firstUsableSlot("grill-with-spec", { DEV_ENV_PROVIDER: "wat" }), /unknown stage/i);
   assert.throws(() => buildStageCommand("made-up", "pointers", NO_ENV), /unknown stage/i);
 });
 

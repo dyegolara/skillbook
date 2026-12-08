@@ -162,6 +162,25 @@ export const PROVIDER_KEY_ALIASES = {
 };
 
 /**
+ * Whether a slot omits a pin field: `null` and `undefined` are absent, so the
+ * flag or the model-id emission is skipped. The one spelling of that rule;
+ * `flag` (what the rows call) and `buildAgentCommand` both read it.
+ */
+function isAbsent(value) {
+  return value === null || value === undefined;
+}
+
+/**
+ * One launch flag built from a slot field: `[name, value]` when the slot
+ * carries the value, no elements when it omits it. Every `AGENT_COMMANDS` row
+ * calls this for its model and effort flags and keeps its literal flag name;
+ * `format` shapes a compound flag value (codex's `-c key=value`).
+ */
+function flag(name, value, format) {
+  return isAbsent(value) ? [] : [name, format ? format(value) : value];
+}
+
+/**
  * The agent→launch table: each row names the CLI binary, Kepler's adapter id,
  * the doc that verifies its flags, its model-id emission format (ADR-0011)
  * and builds the argv after the binary from the stage pins (`provider`,
@@ -194,8 +213,8 @@ export const AGENT_COMMANDS = {
       "--print",
       "--provider",
       provider,
-      ...(model === null || model === undefined ? [] : ["--model", model]),
-      ...(effort === null || effort === undefined ? [] : ["--thinking", effort]),
+      ...flag("--model", model),
+      ...flag("--thinking", effort),
       pointers,
     ],
   },
@@ -212,8 +231,8 @@ export const AGENT_COMMANDS = {
     modelIdFormat: "provider/model",
     args: ({ model, effort, pointers }) => [
       "run",
-      ...(model === null || model === undefined ? [] : ["--model", model]),
-      ...(effort === null || effort === undefined ? [] : ["--variant", effort]),
+      ...flag("--model", model),
+      ...flag("--variant", effort),
       pointers,
     ],
   },
@@ -234,8 +253,8 @@ export const AGENT_COMMANDS = {
     modelIdFormat: "bare",
     args: ({ model, effort, pointers }) => [
       "exec",
-      ...(model === null || model === undefined ? [] : ["--model", model]),
-      ...(effort === null || effort === undefined ? [] : ["-c", `model_reasoning_effort=${effort}`]),
+      ...flag("--model", model),
+      ...flag("-c", effort, (value) => `model_reasoning_effort=${value}`),
       pointers,
     ],
   },
@@ -250,8 +269,8 @@ export const AGENT_COMMANDS = {
     modelIdFormat: "bare",
     args: ({ model, effort, pointers }) => [
       "-p",
-      ...(model === null || model === undefined ? [] : ["--model", model]),
-      ...(effort === null || effort === undefined ? [] : ["--effort", effort]),
+      ...flag("--model", model),
+      ...flag("--effort", effort),
       pointers,
     ],
   },
@@ -273,8 +292,8 @@ export const AGENT_COMMANDS = {
     modelIdFormat: "bare",
     args: ({ model, effort, pointers }) => [
       "-p",
-      ...(model === null || model === undefined ? [] : ["--model", model]),
-      ...(effort === null || effort === undefined ? [] : ["--effort", effort]),
+      ...flag("--model", model),
+      ...flag("--effort", effort),
       pointers,
     ],
   },
@@ -290,8 +309,8 @@ export const AGENT_COMMANDS = {
     // ADR-0011: the model flag takes a bare model id or alias.
     modelIdFormat: "bare",
     args: ({ model, effort, pointers }) => [
-      ...(model === null || model === undefined ? [] : ["--model", model]),
-      ...(effort === null || effort === undefined ? [] : ["--reasoning-effort", effort]),
+      ...flag("--model", model),
+      ...flag("--reasoning-effort", effort),
       "-p",
       pointers,
     ],
@@ -310,7 +329,7 @@ export const AGENT_COMMANDS = {
       "chat",
       "--provider",
       "nous",
-      ...(model === null || model === undefined ? [] : ["--model", model]),
+      ...flag("--model", model),
       "-q",
       pointers,
     ],
@@ -476,11 +495,6 @@ export function resolveProviderSlots(stage, env = process.env) {
   return slots;
 }
 
-/** The first filled slot's Provider, or null when no slot is filled. */
-export function resolveProvider(env = process.env) {
-  return resolveProviderSlots("GRILL", env)[0]?.provider ?? null;
-}
-
 /**
  * The two per-stage pin fields in one table: each row is keyed by the field it
  * resolves in `DEFAULTS.stages[<STAGE>]` and carries that field's
@@ -537,6 +551,6 @@ export function buildAgentCommand(agent, pin) {
       `unknown model-id format "${row.modelIdFormat}" for agent "${agent}" — expected one of ${Object.keys(MODEL_ID_FORMATS).join(", ")}`
     );
   }
-  const model = pin.model === null || pin.model === undefined ? pin.model : format(pin.model, pin.provider);
+  const model = isAbsent(pin.model) ? pin.model : format(pin.model, pin.provider);
   return [row.binary, ...row.args({ ...pin, model })];
 }

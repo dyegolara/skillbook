@@ -15,6 +15,11 @@
 - When every filled Provider slot carries a crossed model id, the one-command
   form stops on the last slot's problem — its model id and Provider — matching
   the retry wrapper and ADR-0019 (#266).
+- The review's derivable maintenance, with no behavior change: the Agent
+  launch table's "an absent model id or effort drops its flag" shape lives
+  once, in a helper the rows call; the launch helper's slot resolvers are
+  named for what they return (`stageSlots`, `firstUsableSlot`); and the
+  test-only `resolveProvider` middle man is gone (#267).
 
 ## 1.5.1
 

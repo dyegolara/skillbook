@@ -15,7 +15,6 @@ import {
   providerKeyNames,
   resolveEffort,
   resolveModel,
-  resolveProvider,
   resolveProviderKey,
   resolveProviderSlots,
   resolveValue,
@@ -179,11 +178,11 @@ test("a value outside the allowed list is a hard error naming the variable and t
   );
 });
 
-test("resolveProvider has no default; a set value is checked and off-list is a hard error", () => {
-  assert.equal(resolveProvider({}), null, "an empty order is not filled with a default Provider");
-  assert.equal(resolveProvider({ DEV_ENV_PROVIDER: "anthropic" }), "anthropic");
+test("an empty order is not filled with a default Provider; a set value is checked and off-list is a hard error", () => {
+  assert.deepEqual(resolveProviderSlots("GRILL", {}), [], "an empty order is not filled with a default Provider");
+  assert.equal(resolveProviderSlots("GRILL", { DEV_ENV_PROVIDER: "anthropic" })[0].provider, "anthropic");
   assert.throws(
-    () => resolveProvider({ DEV_ENV_PROVIDER: "wat" }),
+    () => resolveProviderSlots("GRILL", { DEV_ENV_PROVIDER: "wat" }),
     (error) => {
       assert.match(error.message, /DEV_ENV_PROVIDER/);
       assert.match(error.message, /wat/);
@@ -466,6 +465,24 @@ test("each external row builds its documented headless command from the pins", (
   assert.deepEqual(buildAgentCommand("hermes", pin), [
     "hermes", "chat", "--provider", "nous", "--model", "model-x", "-q", "p",
   ]);
+});
+
+test("an absent model or effort drops its flag in every row", () => {
+  for (const agent of AGENTS) {
+    const argv = buildAgentCommand(agent, {
+      provider: "opencode-go",
+      model: null,
+      effort: null,
+      pointers: "p",
+    });
+    assert.ok(!argv.includes("--model"), `${agent}: the model flag drops`);
+    assert.ok(!argv.includes("--variant"), `${agent}: the variant flag drops`);
+    assert.ok(!argv.includes("--effort"), `${agent}: the effort flag drops`);
+    assert.ok(!argv.includes("--thinking"), `${agent}: the thinking flag drops`);
+    assert.ok(!argv.includes("--reasoning-effort"), `${agent}: the reasoning-effort flag drops`);
+    assert.ok(!argv.join(" ").includes("model_reasoning_effort"), `${agent}: the codex config drops`);
+    assert.equal(argv.at(-1), "p", `${agent}: the pointers still close the argv`);
+  }
 });
 
 test("no AGENT_COMMANDS row carries a trust or approval flag", () => {

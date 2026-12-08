@@ -69,7 +69,7 @@ export const KEPLER_DATA_DIR = join(homedir(), ".kepler-server", "data");
  * the launch treats that as a hard error before a terminal starts. An unknown
  * stage is a hard error before any environment is read.
  */
-export function stagePins(stage, env = process.env) {
+export function stageSlots(stage, env = process.env) {
   return resolveProviderSlots(stageKey(stage), env);
 }
 
@@ -81,22 +81,11 @@ export function missingProviderError(stage) {
 }
 
 /**
- * The first usable filled slot's pin, in the shape `buildStageCommand`
- * takes: a crossed model id is skipped like the retry wrapper skips it. Only
- * when every filled slot is crossed does this throw, naming the last slot's
- * problem.
- */
-export function stagePin(stage, env = process.env) {
-  const slot = firstUsableSlot(stage, env);
-  return { provider: slot.provider, model: slot.model, effort: slot.effort, agent: slot.agent };
-}
-
-/**
  * The first filled slot without a problem; an empty order throws the missing
  * provider, and an all-crossed order throws the last slot's problem.
  */
-function firstUsableSlot(stage, env) {
-  const slots = stagePins(stage, env);
+export function firstUsableSlot(stage, env = process.env) {
+  const slots = stageSlots(stage, env);
   if (slots.length === 0) throw missingProviderError(stage);
   const slot = slots.find((candidate) => !candidate.problem);
   if (!slot) throw new Error(slots.at(-1).problem);
@@ -399,7 +388,7 @@ export function buildRetryWrapper(
   env = process.env,
   { workBegunSeconds = WORK_BEGUN_SECONDS } = {}
 ) {
-  const slots = stagePins(stage, env);
+  const slots = stageSlots(stage, env);
   if (slots.length === 0) throw missingProviderError(stage);
   const sentinel = stageSentinel(spec, stage); // the first action, before any attempt
   const resumeCommand = buildResumeCommand({ stage, spec, pointers, worktreePath, env });
@@ -903,7 +892,7 @@ export async function launchInTerminal({
  */
 export function launchDetached({ stage, pointers, spawnImpl = spawn, env = process.env }) {
   const command = buildStageCommand(stage, pointers, env);
-  const log = `/tmp/skillbook-${stage}-${stagePin(stage, env).agent}.log`;
+  const log = `/tmp/skillbook-${stage}-${firstUsableSlot(stage, env).agent}.log`;
   const child = spawnImpl("sh", ["-c", `nohup ${command} > ${log} 2>&1 &`], {
     detached: true,
     stdio: "ignore",
@@ -926,7 +915,7 @@ export function agentEnvironment(env = process.env) {
 export async function launchStage({ stage, spec, pointers, flags, deps = {} }) {
   const { fetchImpl = fetch, spawnImpl = spawn, worktreePath = process.cwd(), env = process.env } = deps;
   stageKey(stage); // unknown stage is a hard error, before any launch path
-  if (stagePins(stage, env).length === 0) throw missingProviderError(stage); // an empty order never reaches a launch path
+  if (stageSlots(stage, env).length === 0) throw missingProviderError(stage); // an empty order never reaches a launch path
   const label = stageLabel(spec, stage); // spec comes from the argument, never a label
   // API-launched terminals use the server's user-configured agent login. This
   // helper never sends provider credentials to the server or the agent.
