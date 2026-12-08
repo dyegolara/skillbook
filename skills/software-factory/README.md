@@ -84,7 +84,8 @@ per-stage models name `opencode-go` ids.
 - An actuated grill re-entry carries the allowlisted, non-secret run-pin
   environment in its prompt. Its first launch applies that exact configuration;
   later stages and resumes preserve it without carrying credentials.
-- The pi stages launch through the pack helper from the shared worktree:
+- Each launch stage runs as the stage's agent and launches through the pack
+  helper from the shared worktree:
   `node "<skill-dir>/scripts/launch-stage.mjs" <stage> <spec> '<pointers>'`.
   `<skill-dir>` is the absolute directory of the loaded skill, not the shared
   worktree. Each launching skill ships its own standalone helper; the copies
