@@ -1,0 +1,29 @@
+# ADR 0019: A provider runs as one agent
+
+**Status**: Accepted
+
+**Context**: Each stage resolved its own agent. Grill defaulted to `opencode` and the four launch stages defaulted to `pi`, both against `opencode-go`. A provider had no single program. The dashboard stores three provider slots per dev-server and does not send `DEV_ENV_AGENT_*`.
+
+**Decision**: The definition binds one agent to each provider. Every stage that runs a provider uses that agent. A set `DEV_ENV_AGENT_<STAGE>` is ignored.
+
+| Provider | Agent |
+| --- | --- |
+| `openrouter` | `pi` |
+| `opencode-go` | `opencode` |
+| `openai` | `codex` |
+| `xai` | `grok-build` |
+| `anthropic` | `claude-code` |
+| `copilot` | `copilot` |
+| `nousresearch/portal` | `hermes` |
+
+`grok-build` launches the `grok` binary on the unified 2.x line (ADR-0017). `hermes` is pointed at Nous Portal with `--provider nous`; the Provider id stays `nousresearch/portal`, the one the dashboard stores. `cursor-cli` is not an agent. The contract publishes this map and the slot variable names. Those names are the ones the dashboard stores (its ADR-0011): `DEV_ENV_PROVIDER`, `DEV_ENV_PROVIDER_FALLBACK_1`, `DEV_ENV_PROVIDER_FALLBACK_2`. The Provider slot keeps `DEV_ENV_MODEL_<STAGE>` and `DEV_ENV_EFFORT_<STAGE>`. Fallback 1 uses `DEV_ENV_MODEL_FALLBACK_1_<STAGE>` and `DEV_ENV_EFFORT_FALLBACK_1_<STAGE>`. Fallback 2 uses the same pattern with `FALLBACK_2`. An empty slot omits its provider variable and every model and effort variable. A filled slot launches even when its model or effort variable is absent: the command passes no model and no effort, so the program uses its own defaults. The per-stage defaults are not substituted.
+
+An order with no filled slot does not launch and names the missing provider. There is no default provider. A model id that arrives with another provider's prefix does not start that slot: the error names the model id and the provider, and the chain tries the next filled slot. The last slot stops the launch with that error. A slot that omits the model variable still launches, and the program uses its own default model. A slot that omits the effort variable still launches, and the command passes no effort. The launch does not fill either gap from the old per-stage defaults. The wake opens on the agent of the slot the stage was on (ADR-0016).
+
+## Considered options
+
+- Keep a per-stage agent pin. Rejected. The dashboard no longer sends it, and two stages on one provider would still be two programs.
+- Fill an empty order with `opencode-go`. Rejected. Each dev-server chooses its own slots.
+- Bind `opencode-go` to `pi` so the launch stages stay on `pi`. Rejected. `opencode-go` runs as `opencode`.
+- Keep `cursor-cli` beside `grok`. Rejected. Both are Grok Build (ADR-0017).
+- Skip a slot whose model variable is absent, or fill a missing effort from the stage default. Rejected. The program starts on its own default model, and a missing effort is omitted.

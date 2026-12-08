@@ -39,24 +39,23 @@ skill only.
 _Avoid_: pipeline, workflow.
 
 **Effort**:
-A per-stage variable of the model pin — its reasoning effort:
-`DEV_ENV_EFFORT_<STAGE>`, with defaults in `env-defaults.mjs`, overridable
-per run, allowed values `max`, `xhigh` and `high`. Renamed from `thinking`
-(spec #160, ticket #168); only the pi command's `--thinking` flag keeps the
-flag's own name. Not fixed at the model's highest available effort.
+The reasoning effort of one stage on one slot. When that slot sends it, the
+launch passes it. When the slot omits it, the launch passes no effort. A sent
+value is `max`, `xhigh`, or `high`.
 _Avoid_: thinking level, effort level.
 
 **Model pin**:
-The model a chain stage is invoked with, plus the stage's effort; both are
-per-stage variables with defaults in `env-defaults.mjs`, overridable per run
-(`DEV_ENV_MODEL_<STAGE>`, `DEV_ENV_EFFORT_<STAGE>`). The effort is no longer
-fixed at the model's highest available effort.
+The model id and effort a stage runs with on one slot. A missing model id
+leaves the program on its own default model. A missing effort is not passed.
 _Avoid_: model config, model setting.
 
 **Provider**:
-The service a chain stage runs models against — `openrouter`, `opencode-go`,
-`openai`, `xai`, `anthropic`. `DEV_ENV_PROVIDER` names it once per docker and
-the model id carries it per stage.
+The service a chain stage runs models against. The definition binds one Agent
+to each Provider: `openrouter` runs as `pi`, `opencode-go` as `opencode`,
+`openai` as `codex`, `xai` as `grok-build`, `anthropic` as `claude-code`,
+`copilot` as `copilot`, and `nousresearch/portal` as `hermes`. The first slot
+is `DEV_ENV_PROVIDER`. An empty slot is absent. An order with no filled slot
+does not launch.
 _Avoid_: model vendor, engine.
 
 **Provider key**:
@@ -67,23 +66,26 @@ the key to kepler-server or to a launched agent.
 _Avoid_: api secret, key file.
 
 **Model id**:
-The exact `provider/model` string a stage runs on, resolved from
-`DEV_ENV_MODEL_<STAGE>` and emitted in the form the stage's agent accepts.
+The exact `provider/model` string a stage runs on for one slot of the provider
+order. It belongs to the Provider in its prefix. When a Provider's catalog
+lists an id under another prefix, that id belongs to the Provider that listed
+it. It is emitted in the form that Provider's Agent accepts.
 _Avoid_: model name, model slug.
 
 **Agent**:
-The program one chain stage runs as. Each stage has its own.
-_Avoid_: adapter, harness, model, agent step
+The program a Provider runs as. Every Stage that runs that Provider uses the
+same program.
+_Avoid_: adapter, harness, model, agent step, per-stage agent
 
 **Stage**:
 One of the five chain positions — `GRILL`, `DEV_FLOW`, `IMPLEMENT_SPEC`,
-`CODE_REVIEW_LOOP`, `CREATE_PR` — each resolving its own model, effort and
-agent.
+`CODE_REVIEW_LOOP`, `CREATE_PR`. Each filled slot has a model id and an
+effort for that stage. The agent is the Provider's.
 _Avoid_: pipeline stage, phase.
 
 **Stage assignment**:
-The binding of one stage to a provider, model id, effort and agent. The unit a
-settings surface edits and the chain resolves at launch.
+The binding of one stage on one slot to a model id and an effort. The
+provider and the agent are not part of it.
 _Avoid_: preset, mapping.
 
 **Definition**:
@@ -95,10 +97,10 @@ and keeps no copy of it.
 _Avoid_: pin, vendored copy.
 
 **Values**:
-The dashboard owns the values. They are the provider, model id, effort, and
-agent an operator chooses for each stage, and the provider keys. Those choices
-are rows in the dashboard's database. The dashboard's UI edits the rows.
-skillbook's files do not store them.
+The dashboard owns the values. They are the provider order, the model id and
+effort of each stage, and the provider keys. The operator does not choose an
+agent. Those choices are rows in the dashboard's database. The dashboard's UI
+edits the rows. skillbook's files do not store them.
 _Avoid_: defaults, env file.
 
 **Provider-environment pattern**:
@@ -109,10 +111,9 @@ names live in `PROVIDER_KEY_VARS` in
 `skills/software-factory/scripts/env-defaults.mjs`. A deprecated alias of the
 same provider's variable lives in `PROVIDER_KEY_ALIASES` in that file and is
 still read during the transition. The provider's variable is the only key
-mechanism — no generic key and no fallback to another Provider's variable.
-A missing key is a hard error naming the provider and the variable to set.
-The grill stage runs as an interactive Kepler agent session on its own
-configured auth and runs no key preflight.
+mechanism — no generic key and no use of another Provider's variable.
+The chain does not check that key before launch. A failed launch, or a
+program that asks for login, is how a missing account shows up.
 _Avoid_: universal key, generic API key, opt-in pair.
 
 **User-invoked skill**:
@@ -164,9 +165,10 @@ stage launch anchors like every mid-chain launch: no id flags.
 _Avoid_: resume, decision form.
 
 **Wake**:
-An unread session on the task, opened on the exhausted stage's agent, carrying
-that stage's exact resume command. A notice on the task, not a stage: it pins
-no model or effort. The retry wrapper actuates it.
+An unread session on the task, opened on the Agent of the Provider slot the
+stage was on when it gave up, carrying that stage's exact resume command. A
+notice on the task, not a stage: it pins no model or effort. The retry wrapper
+actuates it.
 _Avoid_: alert, notification (the wake is a session on the task, not a ping).
 
 ### pstack pack
