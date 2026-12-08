@@ -20,6 +20,8 @@
 
 An order with no filled slot does not launch and names the missing provider. There is no default provider. A model id that arrives with another provider's prefix does not start that slot: the error names the model id and the provider, and the chain tries the next filled slot. The last slot stops the launch with that error. A slot that omits the model variable still launches, and the program uses its own default model. A slot that omits the effort variable still launches, and the command passes no effort. The launch does not fill either gap from the old per-stage defaults. The wake opens on the agent of the slot the stage was on (ADR-0016).
 
+**Consequences**: Every Stage on a Provider runs that Provider's one program. A dev-server that puts two Stages on one Provider uses one account for both, and a stage assignment is a model and an effort, not a program. `DEV_ENV_AGENT_<STAGE>` picks nothing: a set value is ignored without an error, so a dev-server that still sets it silently runs the Provider's Agent instead. The contract publishes the Provider-to-Agent map and the slot variable names at version 2. That version is the breaking edge the dashboard reads, because `defaultProvider` is gone and the Agent roster changed. The grill and the wake open on that same program. A Provider whose Agent has no Kepler adapter stops the grill and the wake before a session exists; `hermes` is that Agent.
+
 ## Considered options
 
 - Keep a per-stage agent pin. Rejected. The dashboard no longer sends it, and two stages on one provider would still be two programs.
