@@ -13,3 +13,5 @@
 - Give the wake the stage's model and effort. Rejected. The wake is a notice. Those pins would send the notice through the account that just failed the stage.
 
 **Consequences**: ADR-0006's wake sentence is amended by this decision. The grill still resolves its own agent. The glossary entries **Agent** and **Wake** record the same terms. Tests of the wake and of `createLabeledSession` cover the adapter the stage resolved. The packaged copies of the launch scripts stay identical.
+
+Amended 2026-12-08, after the review of `9d1de83`: the historical sentence in ADR-0006 stays. It is edited so that it cites this ADR as the current rule for the wake's agent. The 2026-12-07 amendment stays. Neither sentence is deleted. The extra spaces before "It pins" are a typo, not a second rule. The edited historical sentence reads: «It creates an opencode session on the task (ADR-0016 is the current rule for the wake's agent), labels it `chain #<spec>: wake — <stage>` (spec and stage are explicit arguments, never parsed from another label), and sends the wake prompt» — the wake-prompt and pinning sentences that follow are unchanged.

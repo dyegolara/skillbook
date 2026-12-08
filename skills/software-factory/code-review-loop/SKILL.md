@@ -125,8 +125,8 @@ It points at the review report, the spec issue, the tickets and the PR.
   node "<skill-dir>/scripts/open-grill-session.mjs" <spec> '<re-entry prompt>'
   ```
 
-  The helper creates, on the task, a session on the grill's agent, labels it `chain``
-  #<spec>: grill-with-spec`, pins its model and effort, and sends the re-entry
+  The helper creates, on the task, a session on the grill's agent, labels it
+  `chain #<spec>: grill-with-spec`, pins its model and effort, and sends the re-entry
   prompt — so a fresh grilling session lands `unread` on the maintainer's
   task. The re-entry prompt tells that session to read
   ~/.claude/skills/grill-with-spec/SKILL.md or

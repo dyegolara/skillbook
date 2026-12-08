@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { readFileSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { buildWakePrompt, main, wakeLabel, wakeAgentAdapter } from "./open-wake-session.mjs";
+import { buildWakePrompt, main, wakeLabel } from "./open-wake-session.mjs";
 import { AGENT_COMMANDS, DEFAULTS } from "./env-defaults.mjs";
 import { failureLines } from "./launch-stage.mjs";
 
@@ -45,8 +45,6 @@ test("the wake-session helper delegates to the shared runSessionHelper and pins 
   assert.match(source, /import\s*{[^}]*\brunSessionHelper\b[^}]*}\s*from\s*"\.\/launch-stage\.mjs"/); // the shared route shell stays shared
   assert.doesNotMatch(source, /import\s*{[^}]*\bstageKey\b[^}]*}\s*from\s*"\.\/launch-stage\.mjs"/); // no pass-through route
   assert.match(source, /\bresolveAgent\b/); // the wake resolves the stage's agent only (ADR-0016)
-  assert.match(source, /\bwakeAgentAdapter\b/);
-  assert.match(source, /\bcreateWakeSession\b/);
   assert.doesNotMatch(source, /\bresolve(?:Provider|Model|Effort|Key)\b/); // not model, effort, or provider
   assert.doesNotMatch(source, /\bsession-config-option\b/); // the wake pins nothing, by decision
   assert.doesNotMatch(source, /\breachApi\b/); // the shared shell owns the reach step now
@@ -194,6 +192,8 @@ test("with no DEV_ENV_AGENT_<STAGE> the session create names the stage default a
   });
   const create = calls.find((call) => call.url.endsWith("/agent/sessions"));
   assert.equal(create.body.adapterId, AGENT_COMMANDS.pi.adapterId);
+  assert.equal(create.body.model, undefined);
+  assert.equal(create.body.effort, undefined);
   assert.equal(calls.some((call) => call.url.endsWith("/agent/session-config-option")), false);
 });
 
@@ -214,14 +214,11 @@ for (const { agent, stage, envKey } of [
     });
     const create = calls.find((call) => call.url.endsWith("/agent/sessions"));
     assert.equal(create.body.adapterId, AGENT_COMMANDS[agent].adapterId);
+    assert.equal(create.body.model, undefined);
+    assert.equal(create.body.effort, undefined);
     assert.equal(calls.some((call) => call.url.endsWith("/agent/session-config-option")), false);
   });
 }
-
-test("cursor-cli maps to the cursor adapter on session create", async () => {
-  assert.equal(AGENT_COMMANDS["cursor-cli"].adapterId, "cursor");
-  assert.equal(wakeAgentAdapter("dev-flow", { DEV_ENV_AGENT_DEV_FLOW: "cursor-cli" }), "cursor");
-});
 
 test("explicit id flags bootstrap a fresh run with no terminal/list call", async () => {
   const { fetchImpl, calls } = mockAgentApi({

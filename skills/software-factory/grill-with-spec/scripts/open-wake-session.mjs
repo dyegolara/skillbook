@@ -60,41 +60,10 @@ export function buildWakePrompt({ stage, spec, resumeCommand }) {
   ].join("\n");
 }
 
-/**
- * The exhausted stage's Kepler adapter: `DEV_ENV_AGENT_<STAGE>` over
- * `env-defaults.mjs`, mapped through `AGENT_COMMANDS` — the same resolution
- * the launch command uses (ADR-0016).
- */
-export function wakeAgentAdapter(stage, env = process.env) {
+/** The exhausted stage's Kepler adapter — same resolution as the launch command (ADR-0016). */
+function stageAgentAdapter(stage, env) {
   const agent = resolveAgent(stageKey(stage), env);
   return AGENT_COMMANDS[agent].adapterId;
-}
-
-/**
- * The wake's route-specific create step: the shared create orchestration with
- * the stage's resolved adapter only — no model, effort, or pre-send pin step.
- *
- * @param {{ label: string, prompt: string, ids: TaskIds, worktreePath: string, apiBase: string, fetchImpl?: typeof fetch, env?: Object, stage: string }} options
- */
-export async function createWakeSession({
-  label,
-  prompt,
-  ids,
-  worktreePath,
-  apiBase,
-  fetchImpl = fetch,
-  env = process.env,
-  stage,
-}) {
-  return createLabeledSession({
-    adapterId: wakeAgentAdapter(stage, env),
-    label,
-    prompt,
-    ids,
-    worktreePath,
-    apiBase,
-    fetchImpl,
-  });
 }
 
 /**
@@ -113,7 +82,13 @@ export async function openWakeSession({ stage, spec, resumeCommand, flags, deps 
     flags,
     deps,
     fallbackExtra: { resumeCommand },
-    create: (context) => createWakeSession({ ...context, env: deps.env, stage }),
+    create: (context) => {
+      const env = deps.env ?? process.env;
+      return createLabeledSession({
+        adapterId: stageAgentAdapter(stage, env),
+        ...context,
+      });
+    },
     successLine: (result) => `open-wake-session: woke ${result.label} as Kepler session ${result.sessionId}`,
     fallbackLines: (result) => buildWakeFallbackLines({ reason: result.reason, resumeCommand }),
   });
