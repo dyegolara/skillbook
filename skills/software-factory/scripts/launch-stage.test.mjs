@@ -1,6 +1,5 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { createHmac } from "node:crypto";
 import { chmodSync, cpSync, existsSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { homedir, tmpdir } from "node:os";
@@ -30,7 +29,6 @@ import {
   main,
   parseIdFlags,
   pickAnchor,
-  providerCredentialGuard,
   reachApi,
   readKeplerApiBase,
   resolveIds,
@@ -50,7 +48,6 @@ import {
   DEFAULTS,
   PROVIDER_KEY_VARS,
   buildAgentCommand,
-  providerKeyNames,
   stageKey,
 } from "./env-defaults.mjs";
 import { grillPin } from "./open-grill-session.mjs";
@@ -297,107 +294,36 @@ test("agentEnvironment drops both the documented and the deprecated provider key
   assert.deepEqual(agentEnvironment(env), { PATH: "/bin" });
 });
 
-test("the provider credential guard verifies the API child's exact environment without embedding the key", () => {
-  const callerEnv = { DEV_ENV_PROVIDER: "anthropic", ANTHROPIC_API_KEY: "caller-key" };
-  const guard = providerCredentialGuard("dev-flow", callerEnv);
-  assert.ok(!guard.command.includes("caller-key"));
-  assert.ok(!guard.header.includes("caller-key"));
-
-  const matches = spawnSync("bash", ["-c", `${guard.command} printf MATCH`], {
-    encoding: "utf8",
-    env: { ...process.env, ANTHROPIC_API_KEY: "caller-key" },
-  });
-  assert.equal(matches.status, 0, matches.stderr);
-  assert.equal(matches.stdout, "MATCH");
-
-  const differs = spawnSync("bash", ["-c", `${guard.command} printf MATCH`], {
-    encoding: "utf8",
-    env: { ...process.env, ANTHROPIC_API_KEY: "server-key" },
-  });
-  assert.equal(differs.status, 1);
-  assert.equal(differs.stdout, `${guard.mismatchMarker}\n`);
-  assert.ok(!differs.stdout.includes("server-key"));
-});
-
-test("the provider credential guard compares the trimmed key on both sides", () => {
+test("a resolved, a missing and a whitespace-only provider key change nothing about the launch input", async () => {
   const keyVariable = PROVIDER_KEY_VARS[DEFAULTS.provider];
-  const padded = "  padded-key  ";
-  const guard = providerCredentialGuard("dev-flow", { [keyVariable]: padded });
-  assert.ok(guard, "a padded, non-empty key resolves and gets the guard");
-  assert.ok(!guard.command.includes("padded-key"), "neither the padded nor the trimmed key is embedded");
-  assert.ok(!guard.header.includes("padded-key"));
-
-  // The caller resolves the trimmed key; a terminal carrying the same padded
-  // value must trim to the same key, not report a false mismatch.
-  const matches = spawnSync("bash", ["--norc", "-c", `${guard.command} printf MATCH`], {
-    encoding: "utf8",
-    env: { ...process.env, [keyVariable]: padded },
-  });
-  assert.equal(matches.status, 0, matches.stderr);
-  assert.equal(matches.stdout, "MATCH");
-});
-
-test("an alias-only provider key still gets the guard, naming the variable that carries it", () => {
-  const guard = providerCredentialGuard("dev-flow", { [DEPRECATED_KEY_VARIABLE]: "alias-key" });
-  assert.ok(guard, "the deprecated spelling still resolves, so the guard runs");
-  assert.ok(guard.header.includes(`PROVIDER-CREDENTIAL-CHECK ${DEPRECATED_KEY_VARIABLE}`));
-  assert.ok(!guard.command.includes("alias-key"));
-  assert.ok(!guard.header.includes("alias-key"));
-
-  // `--norc` keeps a dev-server's own shell profile from overriding the
-  // explicit environment this guard must be verified against.
-  const matches = spawnSync("bash", ["--norc", "-c", `${guard.command} printf MATCH`], {
-    encoding: "utf8",
-    env: { ...process.env, [DEPRECATED_KEY_VARIABLE]: "alias-key" },
-  });
-  assert.equal(matches.status, 0, matches.stderr);
-  assert.equal(matches.stdout, "MATCH");
-});
-
-test("the terminal guard resolves the documented key before a matching alias", () => {
-  const documented = PROVIDER_KEY_VARS[DEFAULTS.provider];
-  const guard = providerCredentialGuard("dev-flow", { [DEPRECATED_KEY_VARIABLE]: "shared-key" });
-  const matches = spawnSync("bash", ["--norc", "-c", `${guard.command} printf MATCH`], {
-    encoding: "utf8",
-    env: { PATH: process.env.PATH, [documented]: "shared-key", [DEPRECATED_KEY_VARIABLE]: "other-key" },
-  });
-  assert.equal(matches.status, 0, matches.stderr);
-  assert.equal(matches.stdout, "MATCH");
-});
-
-test("a blank documented terminal key falls back to the matching alias", () => {
-  const documented = PROVIDER_KEY_VARS[DEFAULTS.provider];
-  const guard = providerCredentialGuard("dev-flow", { [DEPRECATED_KEY_VARIABLE]: "shared-key" });
-  const matches = spawnSync("bash", ["--norc", "-c", `${guard.command} printf MATCH`], {
-    encoding: "utf8",
-    env: { PATH: process.env.PATH, [documented]: "   ", [DEPRECATED_KEY_VARIABLE]: "shared-key" },
-  });
-  assert.equal(matches.status, 0, matches.stderr);
-  assert.equal(matches.stdout, "MATCH");
-});
-
-test("a different nonblank documented terminal key takes precedence over a matching alias", () => {
-  const documented = PROVIDER_KEY_VARS[DEFAULTS.provider];
-  const guard = providerCredentialGuard("dev-flow", { [DEPRECATED_KEY_VARIABLE]: "shared-key" });
-  const differs = spawnSync("bash", ["--norc", "-c", guard.command], {
-    encoding: "utf8",
-    env: { PATH: process.env.PATH, [documented]: "different-key", [DEPRECATED_KEY_VARIABLE]: "shared-key" },
-  });
-  assert.equal(differs.status, 1);
-  assert.equal(differs.stdout, `${guard.mismatchMarker}\n`);
-});
-
-test("with both key spellings set the documented name wins the guard header", () => {
-  const documented = PROVIDER_KEY_VARS[DEFAULTS.provider];
-  const guard = providerCredentialGuard("dev-flow", {
-    [documented]: "sk-documented",
-    [DEPRECATED_KEY_VARIABLE]: "sk-legacy",
-  });
-  assert.ok(guard.header.includes(`PROVIDER-CREDENTIAL-CHECK ${documented}`));
-  assert.ok(!guard.header.includes(DEPRECATED_KEY_VARIABLE));
-  assert.ok(guard.command.includes(DEPRECATED_KEY_VARIABLE));
-  assert.ok(!guard.command.includes("sk-documented"));
-  assert.ok(!guard.command.includes("sk-legacy"));
+  const envs = [
+    { [keyVariable]: "sk-resolved" },
+    {},
+    { [keyVariable]: "   " },
+    { [DEPRECATED_KEY_VARIABLE]: "sk-legacy" },
+  ];
+  const inputs = [];
+  for (const env of envs) {
+    const { fetchImpl, inputs: inputBodies } = mockKeplerApi({
+      terminals: [{ worktreePath: "/work/tree", label: "Terminal 1", repoId: "r", worktreeId: "w", taskId: "t" }],
+      terminalEnv: env,
+    });
+    const result = await main(["dev-flow", "55", "pointers"], {
+      env,
+      apiBase: "http://api.test",
+      fetchImpl,
+      worktreePath: "/work/tree",
+      write: () => {},
+    });
+    assert.equal(result.path, "api");
+    inputs.push(inputBodies()[0].input);
+  }
+  for (const input of inputs) {
+    assert.equal(input, inputs[0], "the resolved key never changes the injected input");
+    assert.ok(!input.includes("PROVIDER-CREDENTIAL-CHECK"), "no guard header rides the input");
+    assert.ok(!input.includes("PROVIDER-CREDENTIAL-MISMATCH"), "no mismatch marker rides the input");
+    assert.ok(!input.includes("sk-resolved") && !input.includes("sk-legacy"), "no key value rides the input");
+  }
 });
 
 test("an API launch does not require the caller's API key; authentication is user-managed by Kepler", async () => {
@@ -1300,10 +1226,9 @@ test("caller API keys never ride the API request or launched input", async () =>
     input.includes("claude -p --model opus --effort high 'pointers'"),
     "the launched command carries the resolved provider's bare model id"
   );
-  assert.ok(input.includes("PROVIDER-CREDENTIAL-CHECK ANTHROPIC_API_KEY"), "the API child credential is checked");
+  assert.ok(!input.includes("PROVIDER-CREDENTIAL-CHECK"), "no credential preflight rides the input");
   assert.ok(!input.includes("sk-ant"), "the key value never reaches the injected command");
   const requests = JSON.stringify(calls);
-  assert.ok(requests.includes("PROVIDER-CREDENTIAL-CHECK ANTHROPIC_API_KEY"));
   assert.ok(!requests.includes("sk-ant"), "the key value is not sent to Kepler");
   const resume = buildResumeCommand({ stage: "dev-flow", spec: "55", pointers: "pointers", worktreePath, env });
   assert.ok(
@@ -1312,7 +1237,7 @@ test("caller API keys never ride the API request or launched input", async () =>
   );
 });
 
-test("an alias-only caller key is guarded without reaching the API request or injected input", async () => {
+test("an alias-only caller key never rides the API request or launched input", async () => {
   const worktreePath = "/work/tree";
   const terminals = [{ worktreePath, label: "Terminal 1", repoId: "r", worktreeId: "w", taskId: "t" }];
   const env = { [DEPRECATED_KEY_VARIABLE]: "sk-legacy" };
@@ -1328,12 +1253,12 @@ test("an alias-only caller key is guarded without reaching the API request or in
 
   assert.equal(result.path, "api");
   const input = inputs()[0].input;
-  assert.ok(input.includes(`PROVIDER-CREDENTIAL-CHECK ${DEPRECATED_KEY_VARIABLE}`));
+  assert.ok(!input.includes(DEPRECATED_KEY_VARIABLE), "no key variable rides the input");
   assert.ok(!input.includes("sk-legacy"), "the key value never reaches the injected command");
   assert.ok(!JSON.stringify(calls).includes("sk-legacy"), "the key value is not sent to Kepler");
 });
 
-test("an API terminal with a different provider key is closed before the stage executes", async () => {
+test("an API terminal with a different provider key still launches and sends no key", async () => {
   const env = {
     DEV_ENV_PROVIDER: "anthropic",
     ANTHROPIC_API_KEY: "caller-key",
@@ -1344,24 +1269,23 @@ test("an API terminal with a different provider key is closed before the stage e
   });
   const { spawnImpl, calls: spawnCalls } = spawnRecorder();
 
-  await assert.rejects(
-    main(["dev-flow", "55", "pointers"], {
-      env,
-      apiBase: "http://api.test",
-      fetchImpl,
-      worktreePath: "/work/tree",
-      spawnImpl,
-      write: () => {},
-      sleepImpl: async () => {},
-    }),
-    /matching ANTHROPIC_API_KEY environment/
-  );
+  const result = await main(["dev-flow", "55", "pointers"], {
+    env,
+    apiBase: "http://api.test",
+    fetchImpl,
+    worktreePath: "/work/tree",
+    spawnImpl,
+    write: () => {},
+    sleepImpl: async () => {},
+  });
 
+  assert.equal(result.path, "api");
   assert.equal(inputs().length, 1);
   assert.ok(!inputs()[0].input.includes("caller-key"));
   assert.ok(!inputs()[0].input.includes("server-key"));
-  assert.ok(!sentinelSeen(bufferText(), stageSentinel("55", "dev-flow")));
-  assert.equal(calls.filter((call) => call.url.endsWith("/terminal/close")).length, 1);
+  assert.ok(!inputs()[0].input.includes("PROVIDER-CREDENTIAL-CHECK"));
+  assert.ok(sentinelSeen(bufferText(), stageSentinel("55", "dev-flow")));
+  assert.equal(calls.filter((call) => call.url.endsWith("/terminal/close")).length, 0);
   assert.equal(spawnCalls.length, 0);
 });
 
@@ -2087,24 +2011,6 @@ function mockKeplerApi({ terminals, terminalId = "term-new", terminalEnv = LAUNC
     if (method === "POST" && url.endsWith("/terminal/input")) {
       inputBodies.push(call.body);
       buffer += call.body.input;
-      const credentialCheck =
-        /^# PROVIDER-CREDENTIAL-CHECK (\w+) ([a-f0-9]+) ([a-f0-9]+) (\S+)$/m.exec(call.body.input);
-      if (credentialCheck) {
-        const [, keyVariable, nonce, expected, mismatchMarker] = credentialCheck;
-        const provider = Object.keys(PROVIDER_KEY_VARS).find((candidate) =>
-          providerKeyNames(candidate).includes(keyVariable)
-        );
-        const key = providerKeyNames(provider)
-          .map((name) => terminalEnv?.[name])
-          .find((value) => value != null && String(value).trim() !== "");
-        const actual = key
-          ? createHmac("sha256", String(key).trim()).update(nonce).digest("hex")
-          : "";
-        if (actual !== expected) {
-          buffer += `\r\n${mismatchMarker}\r\n`;
-          return handlers.input ? handlers.input(call) : okResponse(null);
-        }
-      }
       // A working launch executes the wrapper; its sentinel is a standalone line.
       const sentinel = /CHAIN-STAGE-START: chain #\d+ [\w-]+/.exec(call.body.input)?.[0];
       if (sentinel) buffer += `\r\n${sentinel}\r\n`;

@@ -42,7 +42,6 @@
  *     [--repo-id <id> --worktree-id <id> --task-id <id>]
  */
 import { spawn } from "node:child_process";
-import { createHmac, randomBytes } from "node:crypto";
 import { readFileSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
@@ -51,12 +50,10 @@ import {
   allProviderKeyNames,
   buildAgentCommand,
   DEFAULTS,
-  providerKeyNames,
   resolveAgent,
   resolveEffort,
   resolveModel,
   resolveProvider,
-  resolveProviderKey,
   stageKey,
 } from "./env-defaults.mjs";
 
@@ -120,9 +117,11 @@ export function commandWithPointer(argv, pointers) {
  * rows destructure the fields they build with (`pointers` above all) and
  * ignore a field they do not name (`agent`). With no `DEV_ENV_*` set the
  * resolved pins are today's defaults, so the string is byte-identical to the
- * old fixed-pin command. The command never carries a key or a variable
- * prefix. Provider authentication is configured by the user for the agent
- * runtime.
+ * old fixed-pin command. The launch never checks the Provider key and never
+ * inspects the terminal for a login prompt (ADR-0018): a missing account shows
+ * up as the program failing, or as a prompt that stays on screen. The command
+ * never carries a key; the child environment strips every Provider key
+ * variable.
  */
 export function buildStageCommand(stage, pointers, env = process.env) {
   const pin = { ...stagePin(stage, env), pointers };
@@ -255,20 +254,11 @@ export async function waitForSentinel({
   pollIntervalMs = VERIFY_POLL_INTERVAL_MS,
   sleepImpl = sleep,
   relaunched = false,
-  credentialMismatchMarker,
-  credentialKeyVariable,
 }) {
   const polls = Math.max(1, Math.ceil(timeoutMs / pollIntervalMs));
   for (let poll = 0; poll < polls; poll += 1) {
     if (poll > 0) await sleepImpl(pollIntervalMs);
     const buffer = await readTerminalBuffer({ apiBase, fetchImpl, terminalId });
-    if (credentialMismatchMarker && sentinelSeen(buffer, credentialMismatchMarker)) {
-      const error = new Error(
-        `Kepler terminal ${terminalId} does not have the caller's matching ${credentialKeyVariable} environment`
-      );
-      error.code = "PROVIDER_CREDENTIAL_ENV_MISMATCH";
-      throw error;
-    }
     if (sentinelSeen(buffer, sentinel)) return buffer;
   }
   throw new SentinelTimeoutError({ terminalId, sentinel, timeoutMs, relaunched });
@@ -358,18 +348,8 @@ export function buildRetryWrapper(stage, spec, pointers, worktreePath, env = pro
   );
 }
 
-export function buildTerminalInput(
-  stage,
-  spec,
-  pointers,
-  worktreePath,
-  env = process.env,
-  credentialGuard = providerCredentialGuard(stage, env)
-) {
-  const guard = credentialGuard
-    ? `${credentialGuard.header}\n${credentialGuard.command}\n`
-    : "";
-  return `${guard}${buildRetryWrapper(stage, spec, pointers, worktreePath, env)}\n`;
+export function buildTerminalInput(stage, spec, pointers, worktreePath, env = process.env) {
+  return `${buildRetryWrapper(stage, spec, pointers, worktreePath, env)}\n`;
 }
 
 /** The packaged helpers' name for the label shape; delegates to `chainLabel`. */
@@ -763,8 +743,7 @@ export async function launchInTerminal({
   };
 
   const sentinel = stageSentinel(spec, stage);
-  const credentialGuard = providerCredentialGuard(stage, env);
-  const input = buildTerminalInput(stage, spec, pointers, worktreePath, env, credentialGuard);
+  const input = buildTerminalInput(stage, spec, pointers, worktreePath, env);
   let terminalId = await startTerminal();
   const postInput = () =>
     requestJson(fetchImpl, `${apiBase}/terminal/input`, {
@@ -785,19 +764,9 @@ export async function launchInTerminal({
         sentinel,
         sleepImpl,
         relaunched: relaunches > 0,
-        credentialMismatchMarker: credentialGuard?.mismatchMarker,
-        credentialKeyVariable: credentialGuard?.keyVariable,
       });
       return { terminalId, label };
     } catch (error) {
-      if (error?.code === "PROVIDER_CREDENTIAL_ENV_MISMATCH") {
-        await requestJson(fetchImpl, `${apiBase}/terminal/close`, {
-          method: "POST",
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify({ terminalId }),
-        });
-        throw error;
-      }
       // A non-wedge failure (buffer read HTTP error, connection failure,
       // malformed body) is a hard error, never a silent pass. A second
       // timeout after the relaunch is a hard error too.
@@ -843,37 +812,6 @@ export function agentEnvironment(env = process.env) {
   return Object.fromEntries(
     Object.entries(env).filter(([name]) => !keyNames.has(name) && !sensitiveVariable.test(name))
   );
-}
-
-/**
- * Compare the caller's resolved provider key with the API terminal's inherited
- * key using a one-use HMAC challenge. The caller resolves its key through
- * `resolveProviderKey`; the terminal independently searches
- * `providerKeyNames` in documented-name-first order, treating blank values as
- * absent. Both sides trim the resolved key before hashing. The key itself
- * never enters the command or API request; only the nonce-scoped proof does.
- */
-export function providerCredentialGuard(stage, env = process.env) {
-  const provider = stagePin(stage, env).provider;
-  const resolved = resolveProviderKey(provider, env);
-  if (!resolved) return null;
-  const { name: keyVariable, value: key } = resolved;
-  const keyNames = JSON.stringify(providerKeyNames(provider));
-
-  const nonce = randomBytes(32).toString("hex");
-  const digest = createHmac("sha256", key).update(nonce).digest("hex");
-  const mismatchMarker = `PROVIDER-CREDENTIAL-MISMATCH-${nonce}`;
-  const script =
-    `const c=require("node:crypto");` +
-    `const k=${keyNames}.map(n=>process.env[n]).find(v=>v!=null&&String(v).trim()!=="");` +
-    `const actual=k?c.createHmac("sha256",String(k).trim()).update(${JSON.stringify(nonce)}).digest("hex"):"";` +
-    `process.exit(actual===${JSON.stringify(digest)}?0:1)`;
-  return {
-    keyVariable,
-    mismatchMarker,
-    header: `# PROVIDER-CREDENTIAL-CHECK ${keyVariable} ${nonce} ${digest} ${mismatchMarker}`,
-    command: `if ! node -e ${shellQuote(script)}; then printf '%s\\n' ${shellQuote(mismatchMarker)}; exit 1; fi;`,
-  };
 }
 
 export async function launchStage({ stage, spec, pointers, flags, deps = {} }) {

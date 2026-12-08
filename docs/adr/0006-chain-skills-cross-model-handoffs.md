@@ -359,6 +359,12 @@ context is not independent.
   the key text. A terminal that holds the same padded value makes the
   guard exit 0 and print nothing. The test appends `printf MATCH` and
   reads that sentinel from stdout.
+  Amended 2026-12-08, ticket #258: the credential guard is deleted (ADR-0018).
+  The launch sends no guard header, waits for no mismatch marker and closes no
+  terminal on one. A resolved, missing or whitespace-only provider key changes
+  nothing about the launch. The command still carries no key, and the child
+  environment still strips every provider key variable, aliases included. The
+  paragraphs above stay as the history of the earlier rule.
 - `GLOSSARY.md` replaces `CONTEXT.md`, adopting the referenced pack's glossary
   convention; ADRs keep living in `docs/adr/`.
 
