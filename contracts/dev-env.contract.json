@@ -3,8 +3,8 @@
   "source": {
     "repo": "dyegolara/skillbook",
     "path": "skills/software-factory/scripts/env-defaults.mjs",
-    "commit": "25b249b18f297d4d7686c1a36815dd44f2658667",
-    "sha256": "4e8531ce38c27e805f3aec1c54fdb0524177ba37934c7aa4f34a7b286df09c1e"
+    "commit": "b52dfc59a9a0e9cf045b2b79ca6192aeef451ebf",
+    "sha256": "a830b49c7bf24cd1a2d5c8fc3312434a2b401c7e8ddd386a7d77a37de4c4fdf3"
   },
   "providers": [
     "openrouter",
@@ -87,8 +87,7 @@
       "interactive": true,
       "defaults": {
         "model": "opencode-go/glm-5.3",
-        "effort": "max",
-        "agent": "opencode"
+        "effort": "max"
       }
     },
     {
@@ -97,8 +96,7 @@
       "interactive": false,
       "defaults": {
         "model": "opencode-go/glm-5.3",
-        "effort": "max",
-        "agent": "pi"
+        "effort": "max"
       }
     },
     {
@@ -107,8 +105,7 @@
       "interactive": false,
       "defaults": {
         "model": "opencode-go/deepseek-v4.1-flash",
-        "effort": "max",
-        "agent": "pi"
+        "effort": "max"
       }
     },
     {
@@ -117,8 +114,7 @@
       "interactive": false,
       "defaults": {
         "model": "opencode-go/mimo-v2.6-pro",
-        "effort": "high",
-        "agent": "pi"
+        "effort": "high"
       }
     },
     {
@@ -127,8 +123,7 @@
       "interactive": false,
       "defaults": {
         "model": "opencode-go/muse-spark-1.3-contributor",
-        "effort": "xhigh",
-        "agent": "pi"
+        "effort": "xhigh"
       }
     }
   ]
