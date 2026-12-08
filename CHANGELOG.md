@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.5.1
+
+- A failed chain stage opens its wake on that stage's agent. An empty
+  `DEV_ENV_AGENT_<STAGE>` still launches the default agent. The wake pins
+  no model and no effort (ADR-0016, #246).
+- The DEV_ENV contract records the commit that last touched
+  `env-defaults.mjs` on this history. The previous stamp named the
+  pre-squash commit, so a fresh emit rewrote the artifact.
+
 ## 1.5.0
 
 - A chain stage runs a user-invoked skill through an agent step

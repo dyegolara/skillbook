@@ -3,7 +3,7 @@
   "source": {
     "repo": "dyegolara/skillbook",
     "path": "skills/software-factory/scripts/env-defaults.mjs",
-    "commit": "fc569b7b81d5bd76b9eff227f88c306c75bfacf6",
+    "commit": "5e5fe7c19b03f0ee1ebaf4ba73c0aec3f2e15192",
     "sha256": "d00d33191d20294bda7b05a853fef4bdf4f93cf7b5d8f81de4da66e0346d8055"
   },
   "defaultProvider": "opencode-go",
