@@ -45,7 +45,9 @@ test("the wake-session helper delegates to the shared runSessionHelper and pins 
   assert.match(source, /import\s*{[^}]*\bstageKey\b[^}]*}\s*from\s*"\.\/env-defaults\.mjs"/); // the stage guard, from its real target
   assert.match(source, /import\s*{[^}]*\brunSessionHelper\b[^}]*}\s*from\s*"\.\/launch-stage\.mjs"/); // the shared route shell stays shared
   assert.doesNotMatch(source, /import\s*{[^}]*\bstageKey\b[^}]*}\s*from\s*"\.\/launch-stage\.mjs"/); // no pass-through route
-  assert.match(source, /\bresolveAgent\b/); // the wake resolves the stage's agent only (ADR-0016)
+  assert.doesNotMatch(source, /\bresolveAgent\b/); // the wake resolves no agent (ADR-0019)
+  assert.doesNotMatch(source.replace(/\/\*[\s\S]*?\*\//g, ""), /DEV_ENV_AGENT_/); // and reads no per-stage agent variable
+  assert.match(source, /\bparseAgentFlag\b/); // the wrapper hands it the slot's Agent
   assert.doesNotMatch(source, /\bresolve(?:Provider|Model|Effort|Key)\b/); // not model, effort, or provider
   assert.doesNotMatch(source, /\bsession-config-option\b/); // the wake pins nothing, by decision
   assert.doesNotMatch(source, /\breachApi\b/); // the shared shell owns the reach step now
@@ -59,7 +61,7 @@ test("the full flow creates, renames, and sends the wake prompt verbatim", async
   const lines = [];
 
   const result = await main(
-    ["code-review-loop", "55", RESUME_COMMAND, "--repo-id", "r", "--worktree-id", "w", "--task-id", "t"],
+    ["code-review-loop", "55", RESUME_COMMAND, "--agent", "pi", "--repo-id", "r", "--worktree-id", "w", "--task-id", "t"],
     { apiBase: "http://api.test", fetchImpl, worktreePath: "/work/tree", write: (line) => lines.push(line) }
   );
 
@@ -100,7 +102,7 @@ test("an unknown stage — including the grill stage — is a hard error before 
   for (const stage of ["grill-with-spec", "grill"]) {
     let fetched = false;
     await assert.rejects(
-      main([stage, "55", RESUME_COMMAND], {
+      main([stage, "55", RESUME_COMMAND, "--agent", "pi"], {
         apiBase: "http://api.test",
         fetchImpl: async () => {
           fetched = true;
@@ -116,7 +118,7 @@ test("an unknown stage — including the grill stage — is a hard error before 
 test("an invalid spec argument is a hard error before any fetch", async () => {
   let fetched = false;
   await assert.rejects(
-    main(["dev-flow", "spec-55", RESUME_COMMAND], {
+    main(["dev-flow", "spec-55", RESUME_COMMAND, "--agent", "pi"], {
       apiBase: "http://api.test",
       fetchImpl: async () => {
         fetched = true;
@@ -131,7 +133,7 @@ test("an invalid spec argument is a hard error before any fetch", async () => {
 test("a partial id set is a hard usage error before any fetch", async () => {
   let fetched = false;
   await assert.rejects(
-    main(["dev-flow", "55", RESUME_COMMAND, "--repo-id", "r"], {
+    main(["dev-flow", "55", RESUME_COMMAND, "--agent", "pi", "--repo-id", "r"], {
       apiBase: "http://api.test",
       fetchImpl: async () => {
         fetched = true;
@@ -163,7 +165,7 @@ test("with no id flags the create body reuses the chain-labeled anchor terminal'
   ];
   const { fetchImpl, calls } = mockAgentApi({ terminals, sessionId: "sess-anchor" });
 
-  const result = await main(["dev-flow", "55", RESUME_COMMAND], {
+  const result = await main(["dev-flow", "55", RESUME_COMMAND, "--agent", "pi"], {
     apiBase: "http://api.test",
     fetchImpl,
     worktreePath,
@@ -183,14 +185,17 @@ test("with no id flags the create body reuses the chain-labeled anchor terminal'
   });
 });
 
-test("with no DEV_ENV_AGENT_<STAGE> the session create names the stage default agent (pi)", async () => {
+test("the session create names the adapter of the --agent the wrapper hands the wake", async () => {
   const { fetchImpl, calls } = mockAgentApi({ sessionId: "sess-pi" });
-  await main(["dev-flow", "55", RESUME_COMMAND, "--repo-id", "r", "--worktree-id", "w", "--task-id", "t"], {
-    env: {},
-    apiBase: "http://api.test",
-    fetchImpl,
-    write: () => {},
-  });
+  await main(
+    ["dev-flow", "55", RESUME_COMMAND, "--agent", "pi", "--repo-id", "r", "--worktree-id", "w", "--task-id", "t"],
+    {
+      env: {},
+      apiBase: "http://api.test",
+      fetchImpl,
+      write: () => {},
+    }
+  );
   const create = calls.find((call) => call.url.endsWith("/agent/sessions"));
   assert.equal(create.body.adapterId, AGENT_COMMANDS.pi.adapterId);
   assert.equal(create.body.model, undefined);
@@ -198,21 +203,18 @@ test("with no DEV_ENV_AGENT_<STAGE> the session create names the stage default a
   assert.equal(calls.some((call) => call.url.endsWith("/agent/session-config-option")), false);
 });
 
-for (const { agent, stage, envKey } of [
-  { agent: "copilot", stage: "dev-flow", envKey: "DEV_ENV_AGENT_DEV_FLOW" },
-  { agent: "codex", stage: "code-review-loop", envKey: "DEV_ENV_AGENT_CODE_REVIEW_LOOP" },
-  { agent: "claude-code", stage: "implement-spec", envKey: "DEV_ENV_AGENT_IMPLEMENT_SPEC" },
-  { agent: "grok-build", stage: "create-pr", envKey: "DEV_ENV_AGENT_CREATE_PR" },
-  { agent: "opencode", stage: "dev-flow", envKey: "DEV_ENV_AGENT_DEV_FLOW" },
-]) {
-  test(`with ${envKey}=${agent} the session create names the ${agent} adapter`, async () => {
+for (const agent of ["codex", "claude-code", "grok-build", "opencode", "copilot"]) {
+  test(`--agent ${agent} names the ${agent} adapter and no model or effort`, async () => {
     const { fetchImpl, calls } = mockAgentApi({ sessionId: "sess-agent" });
-    await main([stage, "55", RESUME_COMMAND, "--repo-id", "r", "--worktree-id", "w", "--task-id", "t"], {
-      env: { [envKey]: agent },
-      apiBase: "http://api.test",
-      fetchImpl,
-      write: () => {},
-    });
+    await main(
+      ["dev-flow", "55", RESUME_COMMAND, "--agent", agent, "--repo-id", "r", "--worktree-id", "w", "--task-id", "t"],
+      {
+        env: {},
+        apiBase: "http://api.test",
+        fetchImpl,
+        write: () => {},
+      }
+    );
     const create = calls.find((call) => call.url.endsWith("/agent/sessions"));
     assert.equal(create.body.adapterId, AGENT_COMMANDS[agent].adapterId);
     assert.equal(create.body.model, undefined);
@@ -220,6 +222,39 @@ for (const { agent, stage, envKey } of [
     assert.equal(calls.some((call) => call.url.endsWith("/agent/session-config-option")), false);
   });
 }
+
+test("hermes has no Kepler adapter: the wake fails before any session, naming hermes", async () => {
+  let fetched = false;
+  await assert.rejects(
+    main(
+      ["dev-flow", "55", RESUME_COMMAND, "--agent", "hermes", "--repo-id", "r", "--worktree-id", "w", "--task-id", "t"],
+      {
+        apiBase: "http://api.test",
+        fetchImpl: async () => {
+          fetched = true;
+        },
+        write: () => {},
+      }
+    ),
+    /hermes has no Kepler adapter/
+  );
+  assert.equal(fetched, false);
+});
+
+test("a missing --agent is a hard usage error before any fetch", async () => {
+  let fetched = false;
+  await assert.rejects(
+    main(["dev-flow", "55", RESUME_COMMAND], {
+      apiBase: "http://api.test",
+      fetchImpl: async () => {
+        fetched = true;
+      },
+      write: () => {},
+    }),
+    /--agent/
+  );
+  assert.equal(fetched, false);
+});
 
 test("explicit id flags bootstrap a fresh run with no terminal/list call", async () => {
   const { fetchImpl, calls } = mockAgentApi({
@@ -230,7 +265,7 @@ test("explicit id flags bootstrap a fresh run with no terminal/list call", async
     },
   });
 
-  await main(["dev-flow", "55", RESUME_COMMAND, "--repo-id", "r", "--worktree-id", "w", "--task-id", "t"], {
+  await main(["dev-flow", "55", RESUME_COMMAND, "--agent", "pi", "--repo-id", "r", "--worktree-id", "w", "--task-id", "t"], {
     apiBase: "http://api.test",
     fetchImpl,
     write: () => {},
@@ -249,7 +284,7 @@ test("explicit id flags bootstrap a fresh run with no terminal/list call", async
 test("a reachable API with no anchor and no flags is a hard error — no fallback", async () => {
   const { fetchImpl, calls } = mockAgentApi({ terminals: [] });
   await assert.rejects(
-    main(["dev-flow", "55", RESUME_COMMAND], { apiBase: "http://api.test", fetchImpl, worktreePath: "/work/tree", write: () => {} }),
+    main(["dev-flow", "55", RESUME_COMMAND, "--agent", "pi"], { apiBase: "http://api.test", fetchImpl, worktreePath: "/work/tree", write: () => {} }),
     /no terminal on/
   );
   assert.equal(calls.length, 1);
@@ -262,7 +297,7 @@ test("an HTTP error creating the session is a hard error — no fallback", async
   const { fetchImpl } = mockAgentApi({ handlers: { sessions: () => errorResponse(500) } });
 
   await assert.rejects(
-    main(["dev-flow", "55", RESUME_COMMAND, "--repo-id", "r", "--worktree-id", "w", "--task-id", "t"], {
+    main(["dev-flow", "55", RESUME_COMMAND, "--agent", "pi", "--repo-id", "r", "--worktree-id", "w", "--task-id", "t"], {
       apiBase: "http://api.test",
       fetchImpl,
       write: (line) => lines.push(line),
@@ -278,7 +313,7 @@ test("a malformed create response is a hard error — no fallback", async () => 
   });
 
   await assert.rejects(
-    main(["dev-flow", "55", RESUME_COMMAND, "--repo-id", "r", "--worktree-id", "w", "--task-id", "t"], {
+    main(["dev-flow", "55", RESUME_COMMAND, "--agent", "pi", "--repo-id", "r", "--worktree-id", "w", "--task-id", "t"], {
       apiBase: "http://api.test",
       fetchImpl,
       write: () => {},
@@ -290,7 +325,7 @@ test("a create response without a sessionId is a hard error", async () => {
   const { fetchImpl } = mockAgentApi({ handlers: { sessions: () => okResponse({}) } });
 
   await assert.rejects(
-    main(["dev-flow", "55", RESUME_COMMAND, "--repo-id", "r", "--worktree-id", "w", "--task-id", "t"], {
+    main(["dev-flow", "55", RESUME_COMMAND, "--agent", "pi", "--repo-id", "r", "--worktree-id", "w", "--task-id", "t"], {
       apiBase: "http://api.test",
       fetchImpl,
       write: () => {},
@@ -307,7 +342,7 @@ test("a failure after the session exists is a hard error carrying the session id
   });
 
   await assert.rejects(
-    main(["dev-flow", "55", RESUME_COMMAND, "--repo-id", "r", "--worktree-id", "w", "--task-id", "t"], {
+    main(["dev-flow", "55", RESUME_COMMAND, "--agent", "pi", "--repo-id", "r", "--worktree-id", "w", "--task-id", "t"], {
       apiBase: "http://api.test",
       fetchImpl,
       write: (line) => lines.push(line),
@@ -337,7 +372,7 @@ test("a connection-level failure after the session exists is still a hard error 
   });
 
   await assert.rejects(
-    main(["dev-flow", "55", RESUME_COMMAND, "--repo-id", "r", "--worktree-id", "w", "--task-id", "t"], {
+    main(["dev-flow", "55", RESUME_COMMAND, "--agent", "pi", "--repo-id", "r", "--worktree-id", "w", "--task-id", "t"], {
       apiBase: "http://api.test",
       fetchImpl,
       write: (line) => lines.push(line),
@@ -367,7 +402,7 @@ test("a connection-level failure resolving ids falls back and prints the resume 
     },
   });
 
-  const result = await main(["dev-flow", "55", RESUME_COMMAND], {
+  const result = await main(["dev-flow", "55", RESUME_COMMAND, "--agent", "pi"], {
     apiBase: "http://127.0.0.1:1",
     fetchImpl,
     worktreePath: "/work/tree",
@@ -395,7 +430,7 @@ test("a connection-level failure creating the session falls back with the messag
     },
   });
 
-  const result = await main(["dev-flow", "55", RESUME_COMMAND, "--repo-id", "r", "--worktree-id", "w", "--task-id", "t"], {
+  const result = await main(["dev-flow", "55", RESUME_COMMAND, "--agent", "pi", "--repo-id", "r", "--worktree-id", "w", "--task-id", "t"], {
     apiBase: "http://api.test",
     fetchImpl,
     write: (line) => lines.push(line),
@@ -414,7 +449,7 @@ test("a missing Kepler data dir falls back with the read error's message and the
   const dataDir = mkdtempSync(join(tmpdir(), "open-wake-session-missing-"));
   const lines = [];
   try {
-    const result = await main(["dev-flow", "55", RESUME_COMMAND], {
+    const result = await main(["dev-flow", "55", RESUME_COMMAND, "--agent", "pi"], {
       dataDir,
       write: (line) => lines.push(line),
     });

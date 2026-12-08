@@ -154,7 +154,7 @@ test("pin overrides survive a handoff when the server environment differs", asyn
   assert.ok(first.input.includes("DEV_ENV_PROVIDER='anthropic'"));
   assert.ok(first.input.includes("DEV_ENV_MODEL_IMPLEMENT_SPEC='anthropic/claude-opus-5'"));
   assert.ok(first.input.includes("DEV_ENV_EFFORT_IMPLEMENT_SPEC='high'"));
-  assert.ok(first.input.includes("DEV_ENV_AGENT_IMPLEMENT_SPEC='claude-code'"));
+  assert.ok(!first.input.includes("DEV_ENV_AGENT_"), "no per-stage agent rides the carried pins");
   assert.ok(first.input.includes("DEV_ENV_MODEL_GRILL=''"), "unset pins explicitly clear server overrides");
   assert.ok(!first.input.includes(FIXTURE_KEY));
   assert.ok(!first.input.includes("PROVIDER-CREDENTIAL-CHECK"), "no credential preflight runs");
@@ -273,14 +273,12 @@ test("review → grill → dev-flow carries caller pins across conflicting serve
     DEV_ENV_PROVIDER: "anthropic",
     DEV_ENV_MODEL_DEV_FLOW: "anthropic/claude-opus-5",
     DEV_ENV_EFFORT_DEV_FLOW: "high",
-    DEV_ENV_AGENT_DEV_FLOW: "claude-code",
     ANTHROPIC_API_KEY: FIXTURE_KEY,
   };
   const serverEnv = {
     DEV_ENV_PROVIDER: "openai",
     DEV_ENV_MODEL_DEV_FLOW: "openai/server-model",
     DEV_ENV_EFFORT_DEV_FLOW: "max",
-    DEV_ENV_AGENT_DEV_FLOW: "codex",
   };
 
   const grill = await runGrillFixture({ env: callerEnv });
@@ -299,8 +297,8 @@ test("review → grill → dev-flow carries caller pins across conflicting serve
   assert.ok(!prompt.includes("ANTHROPIC_API_KEY"));
 });
 
-test("grill route: an agent switch uses the switched agent's adapterId with the resolved pins", async () => {
-  const scenario = GRILL_SCENARIOS["agent-switch"];
+test("grill route: a Provider switch follows the Provider's Agent with the grill's own pins", async () => {
+  const scenario = GRILL_SCENARIOS["provider-switch"];
   const out = await runGrillFixture(scenario);
   const create = out.calls.find((call) => call.path === "/agent/sessions");
   const configs = out.calls
@@ -320,7 +318,7 @@ test("fully offline: every captured request hit the loopback fake API and no fal
     stage: "dev-flow",
     env: { ...slotEnv("dev-flow"), ...DEFAULT_KEY_ENV },
   });
-  const grill = await runGrillFixture({ env: {} });
+  const grill = await runGrillFixture({ env: { DEV_ENV_PROVIDER: DEFAULT_PROVIDER } });
 
   for (const out of [launch, grill]) {
     assert.ok(out.calls.length > 0);

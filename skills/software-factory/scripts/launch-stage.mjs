@@ -319,9 +319,9 @@ export function launchHelperPath() {
 
 /**
  * The carried pin environment: every slot's Provider variable plus its stage
- * model and effort names, and the per-stage agent names the transition still
- * carries. Slot variables travel so a resumed launch re-resolves the same
- * order; the set is allowlisted and non-secret.
+ * model and effort names. Slot variables travel so a resumed launch
+ * re-resolves the same order; the set is allowlisted and non-secret, and it
+ * carries no agent name (the Provider's Agent is the only program authority).
  */
 const RUN_PIN_ENV_NAMES = [
   ...PROVIDER_SLOTS.flatMap((slot) => [
@@ -331,7 +331,6 @@ const RUN_PIN_ENV_NAMES = [
       slotVariableName(slot.effortVar, stage),
     ]),
   ]),
-  ...Object.keys(DEFAULTS.stages).map((stage) => `DEV_ENV_AGENT_${stage}`),
 ];
 
 /** The allowlisted, non-secret pin overrides carried to a child stage. */
@@ -371,8 +370,8 @@ export function buildResumeCommand({ stage, spec, pointers, worktreePath, env = 
  * up to `RETRY_ATTEMPTS` times with exponential backoff. On exhaustion it
  * prints the FAILED marker — stage, spec and the exact resume command, one
  * greppable line each — into the terminal buffer (the stage log), then
- * actuates the wake by running the sibling helper; the wake's output and
- * exit status are never swallowed. The pinned command inside stays unchanged;
+ * actuates the wake by running the sibling helper with the slot's Agent
+ * (`--agent`); the wake's output and exit status are never swallowed. The pinned command inside stays unchanged;
  * the resume command is the launch-helper invocation, so a resume re-enters
  * the retry wrapper and the helper's post-injection check. The command is
  * the first filled slot's pins, whatever its Agent, because every pin
@@ -381,6 +380,7 @@ export function buildResumeCommand({ stage, spec, pointers, worktreePath, env = 
  * hard error naming the model and the Provider.
  */
 export function buildRetryWrapper(stage, spec, pointers, worktreePath, env = process.env) {
+  const pin = stagePin(stage, env);
   const command = buildStageCommand(stage, pointers, env); // the stage's pinned command, unchanged inside
   const sentinel = stageSentinel(spec, stage); // the first action, before attempt 1
   const resumeCommand = buildResumeCommand({ stage, spec, pointers, worktreePath, env });
@@ -399,7 +399,7 @@ export function buildRetryWrapper(stage, spec, pointers, worktreePath, env = pro
     "chain_attempt=$((chain_attempt+1)); done; " +
     `if [ "$chain_status" -ne 0 ]; then ` +
     `printf '%s\\n' ${marker.map(shellQuote).join(" ")}; ` +
-    `node ${shellQuote(wakeHelperPath())} ${stage} ${spec} ${shellQuote(resumeCommand)}; fi`
+    `node ${shellQuote(wakeHelperPath())} ${stage} ${spec} ${shellQuote(resumeCommand)} --agent ${shellQuote(pin.agent)}; fi`
   );
 }
 

@@ -30,7 +30,7 @@
  * Plain ESM per ADR-0002, zero dependencies beyond Node.
  *
  * Usage:
- *   node skills/software-factory/scripts/open-wake-session.mjs <stage> <spec> '<resume command>'
+ *   node skills/software-factory/scripts/open-wake-session.mjs <stage> <spec> '<resume command>' --agent <agent>
  *     [--repo-id <id> --worktree-id <id> --task-id <id>]
  */
 import {
@@ -40,7 +40,7 @@ import {
   runSessionHelper,
   stageLabel,
 } from "./launch-stage.mjs";
-import { AGENT_COMMANDS, resolveAgent, stageKey } from "./env-defaults.mjs";
+import { AGENT_COMMANDS, stageKey } from "./env-defaults.mjs";
 
 /** The session label: the chain spec plus the failed stage, not another stage's name. */
 export function wakeLabel(spec, stage) {
@@ -58,35 +58,56 @@ export function buildWakePrompt({ stage, spec, resumeCommand }) {
   ].join("\n");
 }
 
-/** The exhausted stage's Kepler adapter — same resolution as the launch command (ADR-0016). */
-function stageAgentAdapter(stage, env) {
-  const agent = resolveAgent(stageKey(stage), env);
-  return AGENT_COMMANDS[agent].adapterId;
+/**
+ * The adapter of the Agent the retry wrapper handed the wake (ADR-0016 as
+ * amended by ADR-0019). The wake resolves no Agent on its own and reads no
+ * `DEV_ENV_AGENT_<STAGE>`: the slot the stage was on supplies it. An Agent
+ * with no Kepler adapter — hermes — fails before any session exists, naming
+ * the Agent.
+ */
+function agentAdapter(agent) {
+  if (!Object.hasOwn(AGENT_COMMANDS, agent)) {
+    throw new Error(`unknown agent "${agent}" — the wake needs the Agent of the slot that gave up`);
+  }
+  const adapterId = AGENT_COMMANDS[agent].adapterId;
+  if (adapterId === undefined) {
+    throw new Error(`${agent} has no Kepler adapter — the wake cannot open a session for that Provider`);
+  }
+  return adapterId;
+}
+
+/** The `--agent <agent>` flag the retry wrapper hands the wake. */
+export function parseAgentFlag(argv = []) {
+  const index = argv.indexOf("--agent");
+  if (index === -1) {
+    throw new Error("open-wake-session.mjs requires --agent <agent> — the Agent of the slot that gave up");
+  }
+  const agent = argv[index + 1];
+  if (agent === undefined || agent.startsWith("--")) {
+    throw new Error("missing value for --agent");
+  }
+  return agent;
 }
 
 /**
  * The wake's route shell: its label and prompt (the no-pin notice semantics —
  * a plain labeled session, no pre-send step), handed to the shared
- * `runSessionHelper`. `stageKey` is the stage guard. The wake resolves only
- * the stage's agent adapter — it is a notice on the task, not an agent stage.
+ * `runSessionHelper`. `stageKey` is the stage guard. The wake opens on the
+ * adapter of the Agent the wrapper hands it — it is a notice on the task, not
+ * an agent stage.
  *
- * @param {{ stage: string, spec: number|string, resumeCommand: string, flags?: Object, deps?: Object }} options
+ * @param {{ stage: string, spec: number|string, resumeCommand: string, agent: string, flags?: Object, deps?: Object }} options
  */
-export async function openWakeSession({ stage, spec, resumeCommand, flags, deps = {} }) {
+export async function openWakeSession({ stage, spec, resumeCommand, agent, flags, deps = {} }) {
   stageKey(stage); // a bad stage is a hard error before any fetch
+  const adapterId = agentAdapter(agent); // and an Agent without an adapter too
   return runSessionHelper({
     label: wakeLabel(spec, stage), // a bad spec too
     prompt: buildWakePrompt({ stage, spec, resumeCommand }),
     flags,
     deps,
     fallbackExtra: { resumeCommand },
-    create: (context) => {
-      const env = deps.env ?? process.env;
-      return createLabeledSession({
-        adapterId: stageAgentAdapter(stage, env),
-        ...context,
-      });
-    },
+    create: (context) => createLabeledSession({ adapterId, ...context }),
     successLine: (result) => `open-wake-session: woke ${result.label} as Kepler session ${result.sessionId}`,
     fallbackLines: (result) => buildWakeFallbackLines({ reason: result.reason, resumeCommand }),
   });
@@ -105,10 +126,17 @@ export async function main(argv = process.argv.slice(2), deps = {}) {
   const [stage, spec, resumeCommand] = argv;
   if (!stage || spec === undefined || resumeCommand === undefined) {
     throw new Error(
-      "usage: open-wake-session.mjs <stage> <spec> '<resume command>' [--repo-id <id> --worktree-id <id> --task-id <id>]"
+      "usage: open-wake-session.mjs <stage> <spec> '<resume command>' --agent <agent> [--repo-id <id> --worktree-id <id> --task-id <id>]"
     );
   }
-  return openWakeSession({ stage, spec, resumeCommand, flags: parseIdFlags(argv.slice(3)), deps });
+  return openWakeSession({
+    stage,
+    spec,
+    resumeCommand,
+    agent: parseAgentFlag(argv.slice(3)),
+    flags: parseIdFlags(argv.slice(3)),
+    deps,
+  });
 }
 
 runSessionCli({ toolName: "open-wake-session", moduleUrl: import.meta.url, main });

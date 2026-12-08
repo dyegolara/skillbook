@@ -9,11 +9,10 @@ import {
   PROVIDER_AGENTS,
   PROVIDER_KEY_VARS,
   PROVIDER_SLOTS,
+  providerAgent,
   allProviderKeyNames,
   buildAgentCommand,
-  providerAgent,
   providerKeyNames,
-  resolveAgent,
   resolveEffort,
   resolveModel,
   resolveProvider,
@@ -26,11 +25,11 @@ import {
 const TODAYS_PINS = {
   provider: "opencode-go",
   stages: {
-    GRILL: { model: "opencode-go/glm-5.3", effort: "max", agent: "opencode" },
-    DEV_FLOW: { model: "opencode-go/glm-5.3", effort: "max", agent: "pi" },
-    IMPLEMENT_SPEC: { model: "opencode-go/deepseek-v4.1-flash", effort: "max", agent: "pi" },
-    CODE_REVIEW_LOOP: { model: "opencode-go/mimo-v2.6-pro", effort: "high", agent: "pi" },
-    CREATE_PR: { model: "opencode-go/muse-spark-1.3-contributor", effort: "xhigh", agent: "pi" },
+    GRILL: { model: "opencode-go/glm-5.3", effort: "max" },
+    DEV_FLOW: { model: "opencode-go/glm-5.3", effort: "max" },
+    IMPLEMENT_SPEC: { model: "opencode-go/deepseek-v4.1-flash", effort: "max" },
+    CODE_REVIEW_LOOP: { model: "opencode-go/mimo-v2.6-pro", effort: "high" },
+    CREATE_PR: { model: "opencode-go/muse-spark-1.3-contributor", effort: "xhigh" },
   },
 };
 
@@ -155,11 +154,11 @@ test("an empty or whitespace-only value reads as unset and the fallback applies"
 
 // Independent source of truth: spec #160's per-stage variable names.
 const STAGE_ENV_NAMES = {
-  GRILL: { model: "DEV_ENV_MODEL_GRILL", effort: "DEV_ENV_EFFORT_GRILL", agent: "DEV_ENV_AGENT_GRILL" },
-  DEV_FLOW: { model: "DEV_ENV_MODEL_DEV_FLOW", effort: "DEV_ENV_EFFORT_DEV_FLOW", agent: "DEV_ENV_AGENT_DEV_FLOW" },
-  IMPLEMENT_SPEC: { model: "DEV_ENV_MODEL_IMPLEMENT_SPEC", effort: "DEV_ENV_EFFORT_IMPLEMENT_SPEC", agent: "DEV_ENV_AGENT_IMPLEMENT_SPEC" },
-  CODE_REVIEW_LOOP: { model: "DEV_ENV_MODEL_CODE_REVIEW_LOOP", effort: "DEV_ENV_EFFORT_CODE_REVIEW_LOOP", agent: "DEV_ENV_AGENT_CODE_REVIEW_LOOP" },
-  CREATE_PR: { model: "DEV_ENV_MODEL_CREATE_PR", effort: "DEV_ENV_EFFORT_CREATE_PR", agent: "DEV_ENV_AGENT_CREATE_PR" },
+  GRILL: { model: "DEV_ENV_MODEL_GRILL", effort: "DEV_ENV_EFFORT_GRILL" },
+  DEV_FLOW: { model: "DEV_ENV_MODEL_DEV_FLOW", effort: "DEV_ENV_EFFORT_DEV_FLOW" },
+  IMPLEMENT_SPEC: { model: "DEV_ENV_MODEL_IMPLEMENT_SPEC", effort: "DEV_ENV_EFFORT_IMPLEMENT_SPEC" },
+  CODE_REVIEW_LOOP: { model: "DEV_ENV_MODEL_CODE_REVIEW_LOOP", effort: "DEV_ENV_EFFORT_CODE_REVIEW_LOOP" },
+  CREATE_PR: { model: "DEV_ENV_MODEL_CREATE_PR", effort: "DEV_ENV_EFFORT_CREATE_PR" },
 };
 
 test("a value outside the allowed list is a hard error naming the variable and the allowed values", () => {
@@ -312,17 +311,13 @@ test("resolveEffort: each stage defaults to today's pin, a set value wins, off-l
   }
 });
 
-test("resolveAgent: each stage defaults to today's pin, a set value wins, off-list is a hard error", () => {
-  for (const [stage, pin] of Object.entries(TODAYS_PINS.stages)) {
-    const name = STAGE_ENV_NAMES[stage].agent;
-    assert.equal(resolveAgent(stage, {}), pin.agent);
-    assert.equal(resolveAgent(stage, { [name]: "codex" }), "codex");
-    assert.throws(() => resolveAgent(stage, { [name]: "gemini" }), new RegExp(name));
-  }
+test("there is no per-stage agent resolver: the Provider's Agent is the only program authority", () => {
+  assert.equal(Object.hasOwn(DEFAULTS.stages.GRILL, "agent"), false);
+  assert.equal(typeof resolveAgent, "undefined");
 });
 
 test("an unknown stage is a hard error on every stage resolver", () => {
-  for (const resolver of [resolveModel, resolveEffort, resolveAgent]) {
+  for (const resolver of [resolveModel, resolveEffort]) {
     assert.throws(() => resolver("GRILL_WITH_SPEC", {}), /unknown stage/i);
   }
 });
@@ -513,17 +508,19 @@ test("resolveModel returns the canonical provider/model id verbatim for every st
   }
 });
 
-test("every stage's resolved pins compose into its agent's command", () => {
+test("every stage's resolved pins compose into its Provider's Agent command", () => {
+  const provider = TODAYS_PINS.stages.DEV_FLOW.model.split("/")[0];
+  const agent = providerAgent(provider);
   for (const stage of Object.keys(TODAYS_PINS.stages)) {
-    const argv = buildAgentCommand(resolveAgent(stage, {}), {
-      provider: resolveProvider({}),
+    const argv = buildAgentCommand(agent, {
+      provider,
       model: resolveModel(stage, {}),
       effort: resolveEffort(stage, {}),
       pointers: "p",
     });
     const modelIndex = argv.indexOf("--model");
     const pinModel = TODAYS_PINS.stages[stage].model;
-    const expectedModel = AGENT_COMMANDS[TODAYS_PINS.stages[stage].agent].modelIdFormat === "bare"
+    const expectedModel = AGENT_COMMANDS[agent].modelIdFormat === "bare"
       ? pinModel.slice(pinModel.indexOf("/") + 1)
       : pinModel;
     assert.equal(argv[modelIndex + 1], expectedModel, stage);

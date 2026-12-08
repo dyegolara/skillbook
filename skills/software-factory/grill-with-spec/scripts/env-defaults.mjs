@@ -17,9 +17,12 @@
  * agents. Resolution is environment-injectable: the functions take an `env`
  * object defaulting to `process.env`, so tests need no global mutation.
  *
- * Variables (spec #160): global `DEV_ENV_PROVIDER`; per stage
- * `DEV_ENV_MODEL_<STAGE>`, `DEV_ENV_EFFORT_<STAGE>`, `DEV_ENV_AGENT_<STAGE>`
- * for GRILL, DEV_FLOW, IMPLEMENT_SPEC, CODE_REVIEW_LOOP and CREATE_PR.
+ * Variables: the Provider slots (`DEV_ENV_PROVIDER`,
+ * `DEV_ENV_PROVIDER_FALLBACK_1`, `DEV_ENV_PROVIDER_FALLBACK_2`) with each
+ * slot's `DEV_ENV_MODEL[_FALLBACK_N]_<STAGE>` and
+ * `DEV_ENV_EFFORT[_FALLBACK_N]_<STAGE>` for GRILL, DEV_FLOW, IMPLEMENT_SPEC,
+ * CODE_REVIEW_LOOP and CREATE_PR. There is no per-stage agent variable: a set
+ * `DEV_ENV_AGENT_<STAGE>` is ignored (ADR-0019).
  */
 
 /** Allowed providers for `DEV_ENV_PROVIDER`, in one list. */
@@ -111,11 +114,11 @@ const MODEL_ID_FORMATS = Object.freeze({
  */
 export const DEFAULTS = {
   stages: {
-    GRILL: { model: "opencode-go/glm-5.3", effort: "max", agent: "opencode" },
-    DEV_FLOW: { model: "opencode-go/glm-5.3", effort: "max", agent: "pi" },
-    IMPLEMENT_SPEC: { model: "opencode-go/deepseek-v4.1-flash", effort: "max", agent: "pi" },
-    CODE_REVIEW_LOOP: { model: "opencode-go/mimo-v2.6-pro", effort: "high", agent: "pi" },
-    CREATE_PR: { model: "opencode-go/muse-spark-1.3-contributor", effort: "xhigh", agent: "pi" },
+    GRILL: { model: "opencode-go/glm-5.3", effort: "max" },
+    DEV_FLOW: { model: "opencode-go/glm-5.3", effort: "max" },
+    IMPLEMENT_SPEC: { model: "opencode-go/deepseek-v4.1-flash", effort: "max" },
+    CODE_REVIEW_LOOP: { model: "opencode-go/mimo-v2.6-pro", effort: "high" },
+    CREATE_PR: { model: "opencode-go/muse-spark-1.3-contributor", effort: "xhigh" },
   },
 };
 
@@ -473,17 +476,16 @@ export function resolveProvider(env = process.env) {
 }
 
 /**
- * The three per-stage pin fields in one table: each row is keyed by the field
- * it resolves in `DEFAULTS.stages[<STAGE>]` (the same name `stagePin` returns)
- * and carries that field's `DEV_ENV_<SUFFIX>_<STAGE>` variable suffix and the
- * `allowed` list. A null list means a free non-empty string — the model's
- * rule; v1 does not cross-validate the model against the provider (the
- * operator switching provider also sets that provider's models).
+ * The two per-stage pin fields in one table: each row is keyed by the field it
+ * resolves in `DEFAULTS.stages[<STAGE>]` and carries that field's
+ * `DEV_ENV_<SUFFIX>_<STAGE>` variable suffix and the `allowed` list. A null
+ * list means a free non-empty string — the model's rule. There is no
+ * per-stage agent: the Provider's Agent is the only program authority
+ * (ADR-0019).
  */
 const STAGE_FIELDS = {
   model: { suffix: "MODEL", allowed: null },
   effort: { suffix: "EFFORT", allowed: EFFORTS },
-  agent: { suffix: "AGENT", allowed: AGENTS },
 };
 
 /**
@@ -509,11 +511,6 @@ export function resolveModel(stage, env = process.env) {
 /** The stage's effort: `DEV_ENV_EFFORT_<STAGE>`, checked against `EFFORTS`. */
 export function resolveEffort(stage, env = process.env) {
   return resolveStageField("effort", stage, env);
-}
-
-/** The stage's agent: `DEV_ENV_AGENT_<STAGE>`, checked against `AGENTS`. */
-export function resolveAgent(stage, env = process.env) {
-  return resolveStageField("agent", stage, env);
 }
 
 /**

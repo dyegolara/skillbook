@@ -159,10 +159,10 @@ test("the launch guard rejects the grill stage while the grill helper's grillPin
 
   // The split guard: the grill helper resolves GRILL through the same
   // env-defaults tables, including the stage's model, effort and adapterId.
-  assert.deepEqual(grillPin(NO_ENV), {
+  assert.deepEqual(grillPin({ DEV_ENV_PROVIDER: DEFAULT_PROVIDER }), {
     model: DEFAULTS.stages.GRILL.model,
     effort: DEFAULTS.stages.GRILL.effort,
-    adapterId: AGENT_COMMANDS[DEFAULTS.stages.GRILL.agent].adapterId,
+    adapterId: AGENT_COMMANDS[providerAgent(DEFAULT_PROVIDER)].adapterId,
   });
 });
 
@@ -592,7 +592,6 @@ test("only allowlisted non-secret pin overrides reach stage children and resume 
         slot.effortVar.replace("<STAGE>", stage),
       ]),
     ]),
-    ...Object.keys(DEFAULTS.stages).map((stage) => `DEV_ENV_AGENT_${stage}`),
   ];
   assert.deepEqual(
     pins,
@@ -643,7 +642,6 @@ test("empty caller pins clear conflicting server overrides, leaving an empty ord
     env: { DEV_ENV_PROVIDER: " ", DEV_ENV_AGENT_DEV_FLOW: "" },
   });
   assert.ok(resume.includes("DEV_ENV_PROVIDER=''"));
-  assert.ok(resume.includes("DEV_ENV_AGENT_DEV_FLOW=''"));
 });
 
 test("the give-up marker names the spec, the stage and the launch-helper resume command on one line each", () => {
@@ -673,7 +671,7 @@ test("the wrapper actuates the wake through the sibling helper's absolute path a
   assert.equal(wakePath, fileURLToPath(new URL("./open-wake-session.mjs", import.meta.url)));
   assert.ok(
     wrapper.includes(
-      `node ${shellQuote(wakePath)} dev-flow 55 ${shellQuote(resumeCommand("dev-flow", "55", "pointers", WRAPPER_ENV))};`
+      `node ${shellQuote(wakePath)} dev-flow 55 ${shellQuote(resumeCommand("dev-flow", "55", "pointers", WRAPPER_ENV))} --agent ${shellQuote("pi")};`
     )
   );
   assert.ok(!wrapper.includes(`node ${shellQuote(wakePath)} dev-flow 55 ${shellQuote(buildStageCommand("dev-flow", "pointers", WRAPPER_ENV))};`));
@@ -2067,7 +2065,7 @@ test("after 5 failed attempts the wrapper prints the marker and actuates the wak
       "pi attempt 4",
       "sleep 320",
       "pi attempt 5",
-      `wake ${wakeHelperPath()} dev-flow 55 ${resume}`,
+      `wake ${wakeHelperPath()} dev-flow 55 ${resume} --agent pi`,
     ]);
     assert.equal(
       result.stdout,

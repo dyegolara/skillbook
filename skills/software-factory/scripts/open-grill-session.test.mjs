@@ -3,45 +3,65 @@ import assert from "node:assert/strict";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { AGENT_COMMANDS, DEFAULTS } from "./env-defaults.mjs";
+import { AGENT_COMMANDS, DEFAULTS, providerAgent } from "./env-defaults.mjs";
 import { buildPauseLines, grillPin, main, withRunPinContext } from "./open-grill-session.mjs";
 import { failureLines } from "./launch-stage.mjs";
 
 // The grill's default pin, read from the defaults module — no pin literals.
 const GRILL_DEFAULTS = DEFAULTS.stages.GRILL;
+const DEFAULT_PROVIDER = DEFAULTS.stages.DEV_FLOW.model.split("/")[0];
 const RECORDED_GRILL_PIN = {
   model: GRILL_DEFAULTS.model,
   effort: GRILL_DEFAULTS.effort,
-  adapterId: AGENT_COMMANDS[GRILL_DEFAULTS.agent].adapterId,
+  adapterId: AGENT_COMMANDS[providerAgent(DEFAULT_PROVIDER)].adapterId,
 };
-// Tests resolve pins hermetically: an explicit `{}` env, never the ambient one.
+// Tests resolve pins hermetically: an explicit env, never the ambient one.
 const NO_ENV = {};
+/** A filled Provider slot: the grill's program comes from its Provider. */
+const GRILL_ENV = { DEV_ENV_PROVIDER: DEFAULT_PROVIDER };
 const RE_ENTRY_PROMPT =
   "Re-enter the grill for spec #55: read skills/software-factory/grill-with-spec/SKILL.md and the review report at /r/review.md.";
-const RE_ENTRY_PROMPT_WITH_RUN_PINS = withRunPinContext(RE_ENTRY_PROMPT, NO_ENV);
+const RE_ENTRY_PROMPT_WITH_RUN_PINS = withRunPinContext(RE_ENTRY_PROMPT, GRILL_ENV);
 
-test("grillPin resolves the recorded default with no DEV_ENV_* set", () => {
-  assert.deepEqual(grillPin(NO_ENV), RECORDED_GRILL_PIN);
+test("grillPin resolves the recorded default from the first filled slot", () => {
+  assert.deepEqual(grillPin(GRILL_ENV), RECORDED_GRILL_PIN);
 });
 
-test("grillPin reads the grill stage's DEV_ENV_ overrides, whitespace falling back", () => {
+test("grillPin reads the grill stage's DEV_ENV_ overrides and ignores DEV_ENV_AGENT_GRILL", () => {
   assert.deepEqual(
     grillPin({
+      ...GRILL_ENV,
       DEV_ENV_MODEL_GRILL: "anthropic/claude-opus-5",
       DEV_ENV_EFFORT_GRILL: "high",
       DEV_ENV_AGENT_GRILL: "codex",
     }),
-    { model: "anthropic/claude-opus-5", effort: "high", adapterId: AGENT_COMMANDS.codex.adapterId }
+    { model: "anthropic/claude-opus-5", effort: "high", adapterId: RECORDED_GRILL_PIN.adapterId }
   );
   assert.deepEqual(
-    grillPin({ DEV_ENV_MODEL_GRILL: "  ", DEV_ENV_EFFORT_GRILL: "\t", DEV_ENV_AGENT_GRILL: " " }),
+    grillPin({
+      ...GRILL_ENV,
+      DEV_ENV_MODEL_GRILL: "  ",
+      DEV_ENV_EFFORT_GRILL: "\t",
+      DEV_ENV_AGENT_GRILL: " ",
+    }),
     RECORDED_GRILL_PIN
   );
 });
 
-test("grillPin rejects an off-list effort or agent with the variable's name", () => {
-  assert.throws(() => grillPin({ DEV_ENV_EFFORT_GRILL: "turbo" }), /DEV_ENV_EFFORT_GRILL/);
-  assert.throws(() => grillPin({ DEV_ENV_AGENT_GRILL: "gemini" }), /DEV_ENV_AGENT_GRILL/);
+test("grillPin follows the Provider's Agent: an anthropic order opens claude-code", () => {
+  assert.deepEqual(grillPin({ DEV_ENV_PROVIDER: "anthropic" }), {
+    ...RECORDED_GRILL_PIN,
+    adapterId: "claude-code",
+  });
+});
+
+test("grillPin rejects an off-list effort, an empty order and an Agent with no adapter", () => {
+  assert.throws(() => grillPin({ ...GRILL_ENV, DEV_ENV_EFFORT_GRILL: "turbo" }), /DEV_ENV_EFFORT_GRILL/);
+  assert.throws(() => grillPin(NO_ENV), /no provider slot is filled/);
+  assert.throws(
+    () => grillPin({ DEV_ENV_PROVIDER: "nousresearch/portal" }),
+    /hermes has no Kepler adapter/
+  );
 });
 
 test("grill re-entry carries all allowlisted non-secret run pins and no credentials", () => {
@@ -53,7 +73,7 @@ test("grill re-entry carries all allowlisted non-secret run pins and no credenti
   assert.ok(prompt.includes("env DEV_ENV_PROVIDER='anthropic'"));
   assert.ok(prompt.includes("DEV_ENV_MODEL_DEV_FLOW='anthropic/claude-opus-5'"));
   assert.ok(prompt.includes("DEV_ENV_EFFORT_DEV_FLOW=''"), "absent pins explicitly select defaults");
-  assert.ok(prompt.includes("DEV_ENV_AGENT_CREATE_PR=''"), "the full chain configuration is carried");
+  assert.ok(!prompt.includes("DEV_ENV_AGENT_"), "no per-stage agent name is carried");
   assert.ok(!prompt.includes("ANTHROPIC_API_KEY"));
   assert.ok(!prompt.includes("must-not-appear"));
 });
@@ -82,7 +102,7 @@ test("the full flow creates, renames, pins model and effort, and sends the promp
 
   const result = await main(
     ["55", RE_ENTRY_PROMPT, "--repo-id", "r", "--worktree-id", "w", "--task-id", "t"],
-    { env: NO_ENV, apiBase: "http://api.test", fetchImpl, worktreePath: "/work/tree", write: (line) => lines.push(line) }
+    { env: GRILL_ENV, apiBase: "http://api.test", fetchImpl, worktreePath: "/work/tree", write: (line) => lines.push(line) }
   );
 
   assert.equal(result.path, "api");
@@ -127,6 +147,7 @@ test("the full flow creates, renames, pins model and effort, and sends the promp
 
 test("a DEV_ENV_-set environment creates the session with the resolved adapterId and config options", async () => {
   const env = {
+    ...GRILL_ENV,
     DEV_ENV_MODEL_GRILL: "anthropic/claude-opus-5",
     DEV_ENV_EFFORT_GRILL: "high",
     DEV_ENV_AGENT_GRILL: "codex",
@@ -141,7 +162,7 @@ test("a DEV_ENV_-set environment creates the session with the resolved adapterId
   });
 
   const create = calls.find((call) => call.url.endsWith("/agent/sessions"));
-  assert.equal(create.body.adapterId, AGENT_COMMANDS.codex.adapterId);
+  assert.equal(create.body.adapterId, RECORDED_GRILL_PIN.adapterId);
   const configs = calls
     .filter((call) => call.url.endsWith("/agent/session-config-option"))
     .map((call) => call.body);
@@ -166,7 +187,7 @@ test("with no id flags the create body reuses the chain-labeled anchor terminal'
   const { fetchImpl, calls } = mockAgentApi({ terminals, sessionId: "sess-anchor" });
 
   const result = await main(["55", RE_ENTRY_PROMPT], {
-    env: NO_ENV,
+    env: GRILL_ENV,
     apiBase: "http://api.test",
     fetchImpl,
     worktreePath,
@@ -196,7 +217,7 @@ test("explicit id flags bootstrap a fresh run with no terminal/list call", async
   });
 
   await main(["55", RE_ENTRY_PROMPT, "--repo-id", "r", "--worktree-id", "w", "--task-id", "t"], {
-    env: NO_ENV,
+    env: GRILL_ENV,
     apiBase: "http://api.test",
     fetchImpl,
     write: () => {},
@@ -218,7 +239,7 @@ test("a partial id set is a hard usage error before any fetch", async () => {
   let fetched = false;
   await assert.rejects(
     main(["55", RE_ENTRY_PROMPT, "--repo-id", "r"], {
-      env: NO_ENV,
+      env: GRILL_ENV,
       apiBase: "http://api.test",
       fetchImpl: async () => {
         fetched = true;
@@ -234,7 +255,7 @@ test("an invalid spec argument is a hard error before any fetch", async () => {
   let fetched = false;
   await assert.rejects(
     main(["spec-55", RE_ENTRY_PROMPT], {
-      env: NO_ENV,
+      env: GRILL_ENV,
       apiBase: "http://api.test",
       fetchImpl: async () => {
         fetched = true;
@@ -250,7 +271,7 @@ test("an invalid grill pin fails before API discovery or the offline pause fallb
   let fetched = false;
   await assert.rejects(
     main(["55", RE_ENTRY_PROMPT], {
-      env: { DEV_ENV_EFFORT_GRILL: "turbo" },
+      env: { DEV_ENV_PROVIDER: DEFAULT_PROVIDER, DEV_ENV_EFFORT_GRILL: "turbo" },
       apiBase: "http://127.0.0.1:1",
       fetchImpl: async () => {
         fetched = true;
@@ -271,7 +292,13 @@ test("missing positional arguments are a hard usage error", async () => {
 test("a reachable API with no anchor and no flags is a hard error — no pause fallback", async () => {
   const { fetchImpl, calls } = mockAgentApi({ terminals: [] });
   await assert.rejects(
-    main(["55", RE_ENTRY_PROMPT], { apiBase: "http://api.test", fetchImpl, worktreePath: "/work/tree", write: () => {} }),
+    main(["55", RE_ENTRY_PROMPT], {
+      env: GRILL_ENV,
+      apiBase: "http://api.test",
+      fetchImpl,
+      worktreePath: "/work/tree",
+      write: () => {},
+    }),
     /no terminal on/
   );
   assert.equal(calls.length, 1);
@@ -290,7 +317,7 @@ test("a connection-level failure resolving ids falls back to the pause and prese
   });
 
   const result = await main(["55", RE_ENTRY_PROMPT], {
-    env: NO_ENV,
+    env: GRILL_ENV,
     apiBase: "http://127.0.0.1:1",
     fetchImpl,
     worktreePath: "/work/tree",
@@ -322,7 +349,7 @@ test("a connection-level failure creating the session falls back to the pause wi
   });
 
   const result = await main(["55", RE_ENTRY_PROMPT, "--repo-id", "r", "--worktree-id", "w", "--task-id", "t"], {
-    env: NO_ENV,
+    env: GRILL_ENV,
     apiBase: "http://api.test",
     fetchImpl,
     write: (line) => lines.push(line),
@@ -342,6 +369,7 @@ test("a missing Kepler data dir falls back to the pause with the read error's me
   const lines = [];
   try {
     const result = await main(["55", RE_ENTRY_PROMPT], {
+      env: GRILL_ENV,
       dataDir,
       write: (line) => lines.push(line),
     });
@@ -364,7 +392,7 @@ test("an HTTP error creating the session is a hard error — no pause fallback",
 
   await assert.rejects(
     main(["55", RE_ENTRY_PROMPT, "--repo-id", "r", "--worktree-id", "w", "--task-id", "t"], {
-      env: NO_ENV,
+      env: GRILL_ENV,
       apiBase: "http://api.test",
       fetchImpl,
       write: (line) => lines.push(line),
@@ -381,7 +409,7 @@ test("a malformed create response is a hard error — no pause fallback", async 
 
   await assert.rejects(
     main(["55", RE_ENTRY_PROMPT, "--repo-id", "r", "--worktree-id", "w", "--task-id", "t"], {
-      env: NO_ENV,
+      env: GRILL_ENV,
       apiBase: "http://api.test",
       fetchImpl,
       write: () => {},
@@ -394,7 +422,7 @@ test("a create response without a sessionId is a hard error", async () => {
 
   await assert.rejects(
     main(["55", RE_ENTRY_PROMPT, "--repo-id", "r", "--worktree-id", "w", "--task-id", "t"], {
-      env: NO_ENV,
+      env: GRILL_ENV,
       apiBase: "http://api.test",
       fetchImpl,
       write: () => {},
@@ -412,7 +440,7 @@ test("a failure after the session exists is a hard error carrying the session id
 
   await assert.rejects(
     main(["55", RE_ENTRY_PROMPT, "--repo-id", "r", "--worktree-id", "w", "--task-id", "t"], {
-      env: NO_ENV,
+      env: GRILL_ENV,
       apiBase: "http://api.test",
       fetchImpl,
       write: (line) => lines.push(line),
@@ -443,7 +471,7 @@ test("a connection-level failure after the session exists is still a hard error 
 
   await assert.rejects(
     main(["55", RE_ENTRY_PROMPT, "--repo-id", "r", "--worktree-id", "w", "--task-id", "t"], {
-      env: NO_ENV,
+      env: GRILL_ENV,
       apiBase: "http://api.test",
       fetchImpl,
       write: (line) => lines.push(line),

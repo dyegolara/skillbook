@@ -30,6 +30,8 @@
  *   stages           every Stage in `DEFAULTS.stages` order: its key, launch
  *                    name (`null` for the grill stage), whether it is an
  *                    interactive session, and its default Stage assignment
+ *                    (model and effort; the Agent is the Provider's, so the
+ *                    defaults carry no agent field)
  *
  * Generation is offline and deterministic: `JSON.stringify(contract, null, 2)`
  * plus a trailing newline, fields in the order above. `--check` is what

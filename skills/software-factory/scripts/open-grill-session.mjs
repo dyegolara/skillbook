@@ -10,8 +10,9 @@
  * grill-with-spec` with the spec number taken from the explicit argument
  * (never parsed from another label), pins the session's `model` and `effort`
  * config options to the grill stage's resolved pin — `env-defaults.mjs`
- * defaults overridden by `DEV_ENV_MODEL_GRILL`/`DEV_ENV_EFFORT_GRILL`, and
- * the grill agent's `adapterId` from the same table — and sends the re-entry
+ * defaults overridden by `DEV_ENV_MODEL_GRILL`/`DEV_ENV_EFFORT_GRILL` — and
+ * opens it on the adapter of the first filled Provider slot's Agent
+ * (ADR-0019), then sends the re-entry
  * prompt verbatim, so the session sits `unread` on the maintainer's task.
  * The spec number and the re-entry prompt are explicit arguments; the
  * repo/worktree/task ids reuse the launch
@@ -43,23 +44,42 @@ import {
   shellQuote,
   stageLabel,
 } from "./launch-stage.mjs";
-import { AGENT_COMMANDS, resolveAgent, resolveEffort, resolveModel } from "./env-defaults.mjs";
+import {
+  AGENT_COMMANDS,
+  resolveEffort,
+  resolveModel,
+  resolveProviderSlots,
+} from "./env-defaults.mjs";
 
 /** @typedef {import("./launch-stage.mjs").TaskIds} TaskIds */
 
 /**
- * The grill's resolved pin: the grill stage's model and effort plus the grill
- * agent's Kepler adapterId, all from `env-defaults.mjs` plus `DEV_ENV_*` —
- * `DEV_ENV_MODEL_GRILL`, `DEV_ENV_EFFORT_GRILL`, `DEV_ENV_AGENT_GRILL`. With
- * no `DEV_ENV_*` set these are today's pins (the grill model at its highest
- * available effort, the opencode adapter).
+ * The grill's resolved pin: the grill stage's model and effort from
+ * `env-defaults.mjs` plus `DEV_ENV_MODEL_GRILL`/`DEV_ENV_EFFORT_GRILL`, and
+ * the Kepler adapter of the first filled Provider slot's Agent (ADR-0019).
+ * The grill's model and effort stay the grill stage's own pin; only the
+ * program follows the Provider. `DEV_ENV_AGENT_GRILL` is ignored. An empty
+ * order names the missing Provider; an Agent with no Kepler adapter — hermes
+ * — fails before any session exists, naming that Agent.
  */
 export function grillPin(env = process.env) {
-  const agent = resolveAgent("GRILL", env);
+  const slots = resolveProviderSlots("GRILL", env);
+  const slot = slots[0];
+  if (!slot) {
+    throw new Error(
+      "no provider slot is filled for grill-with-spec — set DEV_ENV_PROVIDER, DEV_ENV_PROVIDER_FALLBACK_1 or DEV_ENV_PROVIDER_FALLBACK_2"
+    );
+  }
+  const row = AGENT_COMMANDS[slot.agent];
+  if (row.adapterId === undefined) {
+    throw new Error(
+      `${slot.agent} has no Kepler adapter — the grill cannot open a session on the ${slot.provider} Provider`
+    );
+  }
   return {
     model: resolveModel("GRILL", env),
     effort: resolveEffort("GRILL", env),
-    adapterId: AGENT_COMMANDS[agent].adapterId,
+    adapterId: row.adapterId,
   };
 }
 

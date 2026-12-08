@@ -59,11 +59,15 @@ const helper = [
 ].join("\n");
 
 const grillHelper = [
-  'import { AGENT_COMMANDS, resolveAgent, resolveEffort, resolveModel } from "./env-defaults.mjs";',
+  'import { AGENT_COMMANDS, resolveEffort, resolveModel, resolveProviderSlots } from "./env-defaults.mjs";',
   "",
   "export function grillPin(env = process.env) {",
-  '  const agent = resolveAgent("GRILL", env);',
-  '  return { model: resolveModel("GRILL", env), effort: resolveEffort("GRILL", env), adapterId: AGENT_COMMANDS[agent].adapterId };',
+  '  const agent = resolveProviderSlots("GRILL", env)[0].agent;',
+  "  return {",
+  '    model: resolveModel("GRILL", env),',
+  '    effort: resolveEffort("GRILL", env),',
+  "    adapterId: AGENT_COMMANDS[agent].adapterId,",
+  "  };",
   "}",
   "",
 ].join("\n");
@@ -958,7 +962,8 @@ test("rejects a grill helper that still carries the GRILL_PIN literal table", ()
 });
 
 test("rejects a grill helper that does not import env-defaults", () => {
-  const importLine = 'import { AGENT_COMMANDS, resolveAgent, resolveEffort, resolveModel } from "./env-defaults.mjs";\n\n';
+  const importLine =
+    'import { AGENT_COMMANDS, resolveEffort, resolveModel, resolveProviderSlots } from "./env-defaults.mjs";\n\n';
   const problems = verify(makeRepo({ grillHelperText: grillHelper.replace(importLine, "") }));
   assert.ok(
     problems.some((problem) =>

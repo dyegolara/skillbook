@@ -18,12 +18,12 @@
  */
 import {
   AGENT_COMMANDS,
-  AGENTS,
   DEFAULTS,
   EFFORTS,
   LAUNCH_STAGES,
   PROVIDERS,
   PROVIDER_KEY_VARS,
+  providerAgent,
   stageKey,
 } from "../scripts/env-defaults.mjs";
 
@@ -53,7 +53,7 @@ export function defaultPin(stage) {
     provider: DEFAULT_PROVIDER,
     model: pin.model,
     effort: pin.effort,
-    agent: AGENT_COMMANDS[pin.agent] ? pin.agent : undefined,
+    agent: providerAgent(DEFAULT_PROVIDER),
   };
 }
 
@@ -222,26 +222,27 @@ export const FALLBACK_SCENARIO = {
 };
 
 /**
- * The grill route's scenarios: the default pin (model, effort, the grill
- * agent's adapterId) and an agent switch to `claude-code`. During the
- * transition the grill still resolves a per-stage agent; ADR-0019's ticket
- * moves it onto the Provider's Agent.
+ * The grill route's scenarios: the default Provider's Agent with the grill
+ * stage's own model and effort, and a Provider switch whose Agent is
+ * `claude-code`. The grill's adapter follows the Provider; the grill's model
+ * and effort stay its own pin.
  */
 export const GRILL_SCENARIOS = {
   defaults: {
-    env: {},
+    env: { DEV_ENV_PROVIDER: DEFAULT_PROVIDER },
     expected: {
       label: `chain #${FIXTURE.spec}: grill-with-spec`,
       model: DEFAULTS.stages.GRILL.model,
       effort: DEFAULTS.stages.GRILL.effort,
-      adapterId: AGENT_COMMANDS[DEFAULTS.stages.GRILL.agent].adapterId,
+      adapterId: AGENT_COMMANDS[providerAgent(DEFAULT_PROVIDER)].adapterId,
     },
   },
-  "agent-switch": {
+  "provider-switch": {
     env: {
+      DEV_ENV_PROVIDER: "anthropic",
       DEV_ENV_MODEL_GRILL: "anthropic/claude-opus-5",
       DEV_ENV_EFFORT_GRILL: "xhigh",
-      DEV_ENV_AGENT_GRILL: "claude-code",
+      DEV_ENV_AGENT_GRILL: "opencode",
     },
     expected: {
       label: `chain #${FIXTURE.spec}: grill-with-spec`,

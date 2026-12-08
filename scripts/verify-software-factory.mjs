@@ -565,9 +565,11 @@ function bracedBlock(text, open) {
 /**
  * The grill helper resolves its pin through env-defaults.mjs — same
  * fixture-friendly source-text approach: it must import the module, carry no
- * GRILL_PIN literal, and its grillPin resolver must read the model, the
- * effort and the grill agent's adapterId from the shared tables. The frontmatter
- * comparison against DEFAULTS.stages.GRILL happens in the chain-skill loop.
+ * GRILL_PIN literal, and its grillPin resolver must read the grill model and
+ * effort from the shared defaults and the adapter from the first filled
+ * Provider slot's Agent (ADR-0019), never from a per-stage agent. The
+ * frontmatter comparison against DEFAULTS.stages.GRILL happens in the
+ * chain-skill loop.
  */
 function checkGrillMechanism(problems, packDir) {
   const helperPath = join(packDir, "scripts", "open-grill-session.mjs");
@@ -587,10 +589,13 @@ function checkGrillMechanism(problems, packDir) {
     problems.push(`${GRILL_HELPER_FILE}: missing the grillPin resolver`);
     return;
   }
-  for (const source of ["resolveModel", "resolveEffort", "AGENT_COMMANDS"]) {
+  for (const source of ["resolveModel", "resolveEffort", "resolveProviderSlots", "AGENT_COMMANDS"]) {
     if (!body.includes(source)) {
       problems.push(`${GRILL_HELPER_FILE}: grillPin does not resolve through ${source}`);
     }
+  }
+  if (body.includes("resolveAgent")) {
+    problems.push(`${GRILL_HELPER_FILE}: grillPin still resolves a per-stage agent`);
   }
 }
 
