@@ -495,7 +495,7 @@ test("chainCore builds the chain #<spec> <stage> core the sentinel and the FAILE
   assert.ok(stageSentinel("55", "dev-flow").includes(chainCore("55", "dev-flow")));
   assert.ok(
     buildRetryWrapper("dev-flow", "55", "pointers", WORKTREE_PATH, WRAPPER_ENV).includes(
-      `FAILED: ${chainCore("55", "dev-flow")} gave up after ${RETRY_ATTEMPTS} attempts`
+      `FAILED: ${chainCore("55", "dev-flow")} gave up on provider`
     )
   );
 });
@@ -519,7 +519,7 @@ test("the wrapper prints the sentinel as its first action, before attempt 1", ()
     .join(" ");
   assert.ok(
     wrapper.startsWith(
-      `printf '%s\\n' ${shellQuote(stageSentinel("55", "dev-flow"))}; export ${assignments}; chain_attempt=1;`
+      `printf '%s\\n' ${shellQuote(stageSentinel("55", "dev-flow"))}; export ${assignments}; chain_slot=1; chain_total=1;`
     )
   );
 });
@@ -545,7 +545,7 @@ test("the retry wrapper attempts the command 5 times with doubling sleeps over a
   assert.equal(RETRY_ATTEMPTS, 5);
   assert.deepEqual(RETRY_SLEEPS_SECONDS, [40, 80, 160, 320]);
   assert.equal(RETRY_SLEEPS_SECONDS.reduce((total, seconds) => total + seconds, 0), 600);
-  assert.ok(wrapper.includes('chain_attempt=1; chain_status=0; while [ "$chain_attempt" -le 5 ]; do '));
+  assert.ok(wrapper.includes('chain_attempt=1; while [ "$chain_attempt" -le 5 ]; do '));
   assert.ok(
     wrapper.includes('case "$chain_attempt" in 1) sleep 40;; 2) sleep 80;; 3) sleep 160;; 4) sleep 320;; esac;')
   );
@@ -553,7 +553,10 @@ test("the retry wrapper attempts the command 5 times with doubling sleeps over a
 
 test("the pinned command sits inside the wrapper unchanged", () => {
   const wrapper = buildRetryWrapper("dev-flow", "55", "pointers", WORKTREE_PATH, WRAPPER_ENV);
-  assert.ok(wrapper.includes(`do ${buildStageCommand("dev-flow", "pointers", WRAPPER_ENV)}; chain_status=$?;`));
+  assert.ok(
+    wrapper.includes(`chain_command=${shellQuote(buildStageCommand("dev-flow", "pointers", WRAPPER_ENV))}`),
+    "the pinned command sits inside the slot's command unchanged"
+  );
 });
 
 test("the resume command re-enters the protected launch route from the worktree", () => {
@@ -600,7 +603,7 @@ test("only allowlisted non-secret pin overrides reach stage children and resume 
 
   const exported = Object.entries(pins).map(([name, value]) => `${name}=${shellQuote(value)}`).join(" ");
   const wrapper = buildRetryWrapper("dev-flow", "55", "pointers", WORKTREE_PATH, env);
-  assert.ok(wrapper.includes(`; export ${exported}; chain_attempt=1;`));
+  assert.ok(wrapper.includes(`; export ${exported}; chain_slot=1;`));
   assert.ok(!wrapper.includes("must-not-leak"));
   assert.ok(!wrapper.includes("ANTHROPIC_API_KEY"));
 
@@ -653,7 +656,7 @@ test("the give-up marker names the spec, the stage and the launch-helper resume 
     worktreePath: WORKTREE_PATH,
     env: CODE_REVIEW_WRAPPER_ENV,
   });
-  assert.ok(wrapper.includes(shellQuote("FAILED: chain #55 code-review-loop gave up after 5 attempts")));
+  assert.ok(wrapper.includes("FAILED: chain #55 code-review-loop gave up on provider"));
   assert.ok(wrapper.includes(shellQuote(`FAILED: resume with: ${resume}`)));
   assert.ok(
     !wrapper.includes(
@@ -671,10 +674,188 @@ test("the wrapper actuates the wake through the sibling helper's absolute path a
   assert.equal(wakePath, fileURLToPath(new URL("./open-wake-session.mjs", import.meta.url)));
   assert.ok(
     wrapper.includes(
-      `node ${shellQuote(wakePath)} dev-flow 55 ${shellQuote(resumeCommand("dev-flow", "55", "pointers", WRAPPER_ENV))} --agent ${shellQuote("pi")};`
+      `node ${shellQuote(wakePath)} dev-flow 55 ${shellQuote(resumeCommand("dev-flow", "55", "pointers", WRAPPER_ENV))} --agent "$chain_agent";`
     )
   );
   assert.ok(!wrapper.includes(`node ${shellQuote(wakePath)} dev-flow 55 ${shellQuote(buildStageCommand("dev-flow", "pointers", WRAPPER_ENV))};`));
+});
+
+// --- stepping across the Provider order (ADR-0019, ADR-0020) ---
+
+/** Three filled openrouter slots, each with its own model id. */
+const THREE_SLOTS = {
+  DEV_ENV_PROVIDER: "openrouter",
+  DEV_ENV_MODEL_DEV_FLOW: "openrouter/one",
+  DEV_ENV_EFFORT_DEV_FLOW: "max",
+  DEV_ENV_PROVIDER_FALLBACK_1: "openrouter",
+  DEV_ENV_MODEL_FALLBACK_1_DEV_FLOW: "openrouter/two",
+  DEV_ENV_EFFORT_FALLBACK_1_DEV_FLOW: "high",
+  DEV_ENV_PROVIDER_FALLBACK_2: "openrouter",
+  DEV_ENV_MODEL_FALLBACK_2_DEV_FLOW: "openrouter/three",
+  DEV_ENV_EFFORT_FALLBACK_2_DEV_FLOW: "xhigh",
+};
+
+/**
+ * A PATH whose `pi`, `sleep` and `node` are stubs: every command lands in one
+ * event log as `pi <argv>`, sleeps return immediately, and `pi` exits 0 only
+ * for the model ids named in `succeed`. `node` (the wake) is stubbed too.
+ */
+function slotStubEnvironment({ succeed = [] } = {}) {
+  const dir = mkdtempSync(join(tmpdir(), "launch-stage-slots-"));
+  const log = join(dir, "events.log");
+  writeStub(
+    dir,
+    "pi",
+    `#!/bin/sh
+echo "pi $*" >> ${shellQuote(log)}
+case "$*" in ${succeed
+      .map((model) => `*${shellQuote(model)}*) exit 0;;`)
+      .join(" ")} esac
+exit 1
+`
+  );
+  writeStub(dir, "sleep", `#!/bin/sh
+exit 0
+`);
+  writeStub(dir, "node", `#!/bin/sh
+echo "wake $*" >> ${shellQuote(log)}
+exit 0
+`);
+  return { dir, log, env: { ...process.env, PATH: `${dir}:${process.env.PATH}` } };
+}
+
+function runSlotWrapper(stage, spec, pointers, env, wrapperEnv, options) {
+  return spawnSync("bash", ["-c", buildRetryWrapper(stage, spec, pointers, WORKTREE_PATH, wrapperEnv, options)], {
+    encoding: "utf8",
+    env,
+  });
+}
+
+test("a failure before work steps through the filled slots in order and stops on the last", () => {
+  const { dir, log, env } = slotStubEnvironment();
+  try {
+    const result = runSlotWrapper("dev-flow", "55", "pointers", env, THREE_SLOTS, { workBegunSeconds: 60 });
+    const lines = readFileSync(log, "utf8").trim().split("\n");
+    assert.deepEqual(lines.slice(0, 3), [
+      "pi --print --provider openrouter --model openrouter/one --thinking max pointers",
+      "pi --print --provider openrouter --model openrouter/two --thinking high pointers",
+      "pi --print --provider openrouter --model openrouter/three --thinking xhigh pointers",
+    ]);
+    assert.equal(lines.filter((line) => line.startsWith("pi ")).length, 3, "each slot ran once");
+    assert.equal(lines.filter((line) => line.startsWith("wake ")).length, 1);
+    assert.ok(result.stdout.includes("FAILED: provider 'openrouter': exited 1 before work began"));
+    assert.ok(result.stdout.includes("FAILED: chain #55 dev-flow gave up on provider 'openrouter'"));
+    assert.ok(result.stdout.includes("FAILED: launch error: exited 1 before work began"));
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("an empty slot in the middle is skipped, never sent as an empty provider", () => {
+  const env = {
+    DEV_ENV_PROVIDER: "openrouter",
+    DEV_ENV_MODEL_DEV_FLOW: "openrouter/one",
+    DEV_ENV_PROVIDER_FALLBACK_2: "openrouter",
+    DEV_ENV_MODEL_FALLBACK_2_DEV_FLOW: "openrouter/three",
+  };
+  const { dir, log, env: pathEnv } = slotStubEnvironment();
+  try {
+    runSlotWrapper("dev-flow", "55", "pointers", pathEnv, env, { workBegunSeconds: 60 });
+    const commands = readFileSync(log, "utf8")
+      .trim()
+      .split("\n")
+      .filter((line) => line.startsWith("pi "));
+    assert.equal(commands.length, 2);
+    assert.ok(commands[0].includes("openrouter/one"));
+    assert.ok(commands[1].includes("openrouter/three"));
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("a crossed model id fails that slot before the program starts and the next slot runs", () => {
+  const env = {
+    DEV_ENV_PROVIDER: "openrouter",
+    DEV_ENV_MODEL_DEV_FLOW: "anthropic/claude-opus-5",
+    DEV_ENV_PROVIDER_FALLBACK_1: "openrouter",
+    DEV_ENV_MODEL_FALLBACK_1_DEV_FLOW: "openrouter/two",
+  };
+  const { dir, log, env: pathEnv } = slotStubEnvironment({ succeed: ["openrouter/two"] });
+  try {
+    const result = runSlotWrapper("dev-flow", "55", "pointers", pathEnv, env, { workBegunSeconds: 60 });
+    const lines = readFileSync(log, "utf8").trim().split("\n");
+    assert.equal(lines.length, 1, "only the second slot's program ran");
+    assert.ok(lines[0].includes("openrouter/two"));
+    assert.ok(
+      result.stdout.includes(
+        `FAILED: provider 'openrouter': model id "anthropic/claude-opus-5" does not belong to provider "openrouter"`
+      )
+    );
+    assert.ok(!result.stdout.includes("gave up"), "the second slot succeeded");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("the last filled slot's crossed model id stops the launch with the model and Provider named", () => {
+  const env = {
+    DEV_ENV_PROVIDER: "openrouter",
+    DEV_ENV_MODEL_DEV_FLOW: "anthropic/claude-opus-5",
+  };
+  const { dir, log, env: pathEnv } = slotStubEnvironment();
+  try {
+    const result = runSlotWrapper("dev-flow", "55", "pointers", pathEnv, env, { workBegunSeconds: 60 });
+    assert.equal(readFileSync(log, "utf8").trim().split("\n").filter((line) => line.startsWith("pi ")).length, 0);
+    assert.ok(result.stdout.includes("FAILED: chain #55 dev-flow gave up on provider 'openrouter'"));
+    assert.ok(
+      result.stdout.includes(
+        `FAILED: launch error: model id "anthropic/claude-opus-5" does not belong to provider "openrouter"`
+      )
+    );
+    assert.match(readFileSync(log, "utf8"), /wake .*--agent pi/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("a failure after work has begun stays on that Provider with today's retry schedule", () => {
+  const { dir, log, env } = slotStubEnvironment();
+  try {
+    const result = runSlotWrapper("dev-flow", "55", "pointers", env, THREE_SLOTS, { workBegunSeconds: 0 });
+    const commands = readFileSync(log, "utf8")
+      .trim()
+      .split("\n")
+      .filter((line) => line.startsWith("pi "));
+    assert.equal(commands.length, RETRY_ATTEMPTS, "the first Provider's retries run");
+    assert.ok(commands.every((line) => line.includes("openrouter/one")), "no step to the later slots");
+    assert.ok(result.stdout.includes("FAILED: launch error: exited 1 after 5 attempts"));
+    assert.match(readFileSync(log, "utf8"), /wake .*--agent pi/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("the wake opens on the Agent of the slot that gave up", () => {
+  const env = {
+    DEV_ENV_PROVIDER: "openrouter",
+    DEV_ENV_MODEL_DEV_FLOW: "openrouter/one",
+    DEV_ENV_PROVIDER_FALLBACK_1: "anthropic",
+    DEV_ENV_MODEL_FALLBACK_1_DEV_FLOW: "anthropic/claude-opus-5",
+  };
+  const { dir, log, env: pathEnv } = slotStubEnvironment();
+  // The command binaries differ; stub claude too so both slots fail instantly.
+  writeStub(dir, "claude", `#!/bin/sh
+echo "claude $*" >> ${shellQuote(log)}
+exit 1
+`);
+  try {
+    runSlotWrapper("dev-flow", "55", "pointers", pathEnv, env, { workBegunSeconds: 60 });
+    const wake = readFileSync(log, "utf8").split("\n").find((line) => line.startsWith("wake "));
+    assert.ok(wake, "the wake ran");
+    assert.match(wake, /--agent claude-code/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 test("each launching skill runs its helpers from an isolated installed folder", async () => {
@@ -1337,7 +1518,6 @@ test("caller API keys never ride the API request or launched input", async () =>
     DEV_ENV_PROVIDER: "anthropic",
     DEV_ENV_MODEL_DEV_FLOW: "anthropic/opus",
     DEV_ENV_EFFORT_DEV_FLOW: "high",
-    DEV_ENV_AGENT_DEV_FLOW: "claude-code",
     ANTHROPIC_API_KEY: "sk-ant",
   };
   const { fetchImpl, calls } = mockKeplerApi({ terminals, terminalEnv: env });
@@ -1353,7 +1533,7 @@ test("caller API keys never ride the API request or launched input", async () =>
   assert.equal(result.path, "api");
   const input = calls.find((call) => call.url.endsWith("/terminal/input")).body.input;
   assert.ok(
-    input.includes("claude -p --model opus --effort high 'pointers'"),
+    input.includes("claude -p --model opus --effort high"),
     "the launched command carries the resolved provider's bare model id"
   );
   assert.ok(!input.includes("PROVIDER-CREDENTIAL-CHECK"), "no credential preflight rides the input");
@@ -1579,7 +1759,7 @@ test("an unknown stage fails hard before any launch path is taken", async () => 
 test("invalid stage pins fail before any API request or spawn", async () => {
   for (const env of [
     { ...LAUNCH_ENV, DEV_ENV_EFFORT_DEV_FLOW: "turbo" },
-    { ...LAUNCH_ENV, DEV_ENV_MODEL_DEV_FLOW: "anthropic/claude-opus-5" },
+    { ...LAUNCH_ENV, DEV_ENV_PROVIDER: "wat" },
   ]) {
     let fetched = false;
     const { spawnImpl, calls: spawnCalls } = spawnRecorder();
@@ -1594,7 +1774,7 @@ test("invalid stage pins fail before any API request or spawn", async () => {
         spawnImpl,
         write: () => {},
       }),
-      /DEV_ENV_EFFORT_DEV_FLOW|does not belong to provider/
+      /DEV_ENV_EFFORT_DEV_FLOW|DEV_ENV_PROVIDER/
     );
     assert.equal(fetched, false);
     assert.equal(spawnCalls.length, 0);
@@ -2045,8 +2225,11 @@ function stubEnvironment({ failTimes = 0, wakeStatus = 0 } = {}) {
   };
 }
 
-function runWrapper(stage, spec, pointers, env) {
-  return spawnSync("bash", ["-c", buildRetryWrapper(stage, spec, pointers, WORKTREE_PATH, WRAPPER_ENV)], { encoding: "utf8", env });
+function runWrapper(stage, spec, pointers, env, options = { workBegunSeconds: 0 }) {
+  return spawnSync("bash", ["-c", buildRetryWrapper(stage, spec, pointers, WORKTREE_PATH, WRAPPER_ENV, options)], {
+    encoding: "utf8",
+    env,
+  });
 }
 
 test("after 5 failed attempts the wrapper prints the marker and actuates the wake", () => {
@@ -2069,7 +2252,10 @@ test("after 5 failed attempts the wrapper prints the marker and actuates the wak
     ]);
     assert.equal(
       result.stdout,
-      `${stageSentinel("55", "dev-flow")}\nFAILED: chain #55 dev-flow gave up after 5 attempts\nFAILED: resume with: ${resume}\n`
+      `${stageSentinel("55", "dev-flow")}\n` +
+        `FAILED: chain #55 dev-flow gave up on provider 'openrouter'\n` +
+        `FAILED: launch error: exited 1 after 5 attempts\n` +
+        `FAILED: resume with: ${resume}\n`
     );
   } finally {
     rmSync(dir, { recursive: true, force: true });
@@ -2100,7 +2286,8 @@ test("a failed wake leaves the marker printed and the helper's failure visible",
     const result = runWrapper("dev-flow", "55", "pointers", env);
     assert.equal(result.status, 7);
     assert.ok(result.stdout.startsWith(`${stageSentinel("55", "dev-flow")}\n`));
-    assert.match(result.stdout, /FAILED: chain #55 dev-flow gave up after 5 attempts\n/);
+    assert.match(result.stdout, /FAILED: chain #55 dev-flow gave up on provider 'openrouter'\n/);
+    assert.match(result.stdout, /FAILED: launch error: exited 1 after 5 attempts\n/);
     assert.match(result.stdout, /FAILED: resume with: cd '\/work\/tree' && export DEV_ENV_PROVIDER='openrouter' .* && node '.*launch-stage\.mjs' dev-flow 55 /);
     assert.match(result.stderr, /wake-stub/);
     assert.match(

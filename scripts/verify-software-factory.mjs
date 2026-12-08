@@ -664,7 +664,9 @@ function checkLaunchMechanism(problems, packDir, repoRoot, defaultsText) {
 function functionBody(text, name) {
   const declaration = text.indexOf(`function ${name}(`);
   if (declaration === -1) return null;
-  const open = text.indexOf("{", declaration);
+  // The body opens at `) {` — the signature may destructure options first.
+  const signatureEnd = text.indexOf(") {", declaration);
+  const open = signatureEnd === -1 ? text.indexOf("{", declaration) : signatureEnd + 2;
   if (open === -1) return null;
   let depth = 0;
   for (let i = open; i < text.length; i += 1) {
@@ -689,7 +691,7 @@ function checkRetryWrapper(problems, text) {
     problems.push(`${HELPER_FILE}: missing the buildRetryWrapper retry wrapper around the pinned command`);
     return null;
   }
-  if (!body.includes("buildStageCommand")) {
+  if (!body.includes("buildStageCommand") && !body.includes("buildSlotCommand")) {
     problems.push(`${HELPER_FILE}: retry wrapper does not wrap the buildStageCommand pinned command`);
   }
   if (!/\b(?:while|for)\b/.test(body) || !body.includes("RETRY_ATTEMPTS")) {

@@ -33,12 +33,15 @@ import {
 } from "./fixture_data.mjs";
 
 /**
- * The stage's command as the retry wrapper embeds it: the text between the
- * `do ` that opens the attempt loop and its `; chain_status=$?;`. Reporting
- * and assertions read this, so "the injected command" is exact.
+ * The stage's command as the retry wrapper embeds it: the shell-quoted
+ * `chain_command` of the first filled slot's case arm, decoded back to the
+ * command text. Reporting and assertions read this, so "the injected command"
+ * is exact.
  */
 export function injectedCommand(input) {
-  return /do (.*?); chain_status=\$\?;/.exec(input)?.[1] ?? null;
+  const quoted = /chain_command=('(?:[^']|'\\'')*'); chain_problem=/.exec(input)?.[1];
+  if (quoted === undefined) return null;
+  return quoted.slice(1, -1).replaceAll("'\\''", "'");
 }
 
 /**

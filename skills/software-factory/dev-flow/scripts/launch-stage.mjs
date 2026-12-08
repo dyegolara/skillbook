@@ -365,41 +365,82 @@ export function buildResumeCommand({ stage, spec, pointers, worktreePath, env = 
 }
 
 /**
- * The retry wrapper injected into the stage terminal: the sentinel's line
- * before attempt 1, then the pinned command, whatever the harness, attempted
- * up to `RETRY_ATTEMPTS` times with exponential backoff. On exhaustion it
- * prints the FAILED marker — stage, spec and the exact resume command, one
- * greppable line each — into the terminal buffer (the stage log), then
- * actuates the wake by running the sibling helper with the slot's Agent
- * (`--agent`); the wake's output and exit status are never swallowed. The pinned command inside stays unchanged;
- * the resume command is the launch-helper invocation, so a resume re-enters
- * the retry wrapper and the helper's post-injection check. The command is
- * the first filled slot's pins, whatever its Agent, because every pin
- * resolves from `env-defaults.mjs` plus `DEV_ENV_*`. An order with no filled
- * slot is a hard error before any terminal starts; a crossed model id is a
- * hard error naming the model and the Provider.
+ * The retry wrapper injected into the stage terminal (ADR-0019, ADR-0020): the
+ * sentinel's line before the first attempt, then the filled slots in order.
+ * Each slot runs up to `RETRY_ATTEMPTS` times with the doubling backoff. A
+ * program that exits non-zero inside its first `workBegunSeconds` of life
+ * failed before the stage began its work: the wrapper steps to the next
+ * filled slot. A program that exits after that window stays on its Provider
+ * with the retries. A slot whose model id crossed the Provider fails before
+ * the program starts and steps too. An empty slot is never in this list. On
+ * the last failure the wrapper prints the FAILED marker — spec, stage, the
+ * slot's Provider and launch error, then the exact resume command, one
+ * greppable line each — into the terminal buffer, then actuates the wake on
+ * the failing slot's Agent (`--agent`); the wake's output and exit status are
+ * never swallowed. The pinned command inside stays unchanged; the resume
+ * command re-enters this helper.
  */
-export function buildRetryWrapper(stage, spec, pointers, worktreePath, env = process.env) {
-  const pin = stagePin(stage, env);
-  const command = buildStageCommand(stage, pointers, env); // the stage's pinned command, unchanged inside
-  const sentinel = stageSentinel(spec, stage); // the first action, before attempt 1
+export function buildRetryWrapper(
+  stage,
+  spec,
+  pointers,
+  worktreePath,
+  env = process.env,
+  { workBegunSeconds = WORK_BEGUN_SECONDS } = {}
+) {
+  const slots = stagePins(stage, env);
+  if (slots.length === 0) throw missingProviderError(stage);
+  const sentinel = stageSentinel(spec, stage); // the first action, before any attempt
   const resumeCommand = buildResumeCommand({ stage, spec, pointers, worktreePath, env });
   const assignments = pinEnvironmentAssignments(env);
-  const marker = [
-    `FAILED: ${chainCore(spec, stage)} gave up after ${RETRY_ATTEMPTS} attempts`,
-    `FAILED: resume with: ${resumeCommand}`,
-  ];
+  const cases = slots
+    .map((slot, index) => {
+      const command = slot.problem ? "" : buildSlotCommand(slot, pointers);
+      return (
+        `${index + 1}) chain_provider=${shellQuote(slot.provider)}; ` +
+        `chain_agent=${shellQuote(slot.agent)}; ` +
+        `chain_command=${shellQuote(command)}; ` +
+        `chain_problem=${shellQuote(slot.problem ?? "")};;`
+      );
+    })
+    .join(" ");
   const sleepCases = RETRY_SLEEPS_SECONDS.map((seconds, index) => `${index + 1}) sleep ${seconds};;`).join(" ");
+  const providerFailure = "printf '%s\\n' \"FAILED: provider '$chain_provider': $chain_reason\"; ";
+  const marker = [
+    `printf '%s\\n' \"FAILED: ${chainCore(spec, stage)} gave up on provider '$chain_provider'\"; `,
+    `printf '%s\\n' \"FAILED: launch error: $chain_reason\"; `,
+    `printf '%s\\n' ${shellQuote(`FAILED: resume with: ${resumeCommand}`)}; `,
+    `node ${shellQuote(wakeHelperPath())} ${stage} ${spec} ${shellQuote(resumeCommand)} --agent "$chain_agent";`,
+  ].join("");
   return (
     `printf '%s\\n' ${shellQuote(sentinel)}; ` +
     `${assignments ? `export ${assignments}; ` : ""}` +
-    `chain_attempt=1; chain_status=0; while [ "$chain_attempt" -le ${RETRY_ATTEMPTS} ]; do ` +
-    `${command}; chain_status=$?; [ "$chain_status" -eq 0 ] && break; ` +
+    `chain_slot=1; chain_total=${slots.length}; chain_outcome=0; chain_status=1; chain_reason=''; ` +
+    'while [ "$chain_slot" -le "$chain_total" ]; do ' +
+    `case "$chain_slot" in ${cases} esac; ` +
+    "chain_outcome=0; " +
+    'if [ -n "$chain_problem" ]; then ' +
+    "chain_status=1; chain_reason=$chain_problem; chain_outcome=3; " +
+    "else " +
+    `chain_attempt=1; while [ "$chain_attempt" -le ${RETRY_ATTEMPTS} ]; do ` +
+    "chain_started=$(date +%s); " +
+    'eval "$chain_command"; chain_status=$?; ' +
+    '[ "$chain_status" -eq 0 ] && { chain_outcome=1; break; }; ' +
+    'chain_elapsed=$(( $(date +%s) - chain_started )); ' +
+    `if [ "$chain_elapsed" -lt ${workBegunSeconds} ]; then ` +
+    'chain_reason="exited $chain_status before work began"; chain_outcome=3; break; fi; ' +
     `case "$chain_attempt" in ${sleepCases} esac; ` +
     "chain_attempt=$((chain_attempt+1)); done; " +
-    `if [ "$chain_status" -ne 0 ]; then ` +
-    `printf '%s\\n' ${marker.map(shellQuote).join(" ")}; ` +
-    `node ${shellQuote(wakeHelperPath())} ${stage} ${spec} ${shellQuote(resumeCommand)} --agent ${shellQuote(pin.agent)}; fi`
+    `[ "$chain_outcome" -eq 0 ] && { chain_reason="exited $chain_status after ${RETRY_ATTEMPTS} attempts"; chain_outcome=2; }; ` +
+    "fi; " +
+    'if [ "$chain_outcome" -ne 1 ] && [ "$chain_outcome" -ne 2 ] && [ "$chain_slot" -lt "$chain_total" ]; then ' +
+    providerFailure +
+    "chain_slot=$((chain_slot+1)); continue; fi; " +
+    "break; " +
+    "done; " +
+    'if [ "$chain_outcome" -ne 1 ]; then ' +
+    marker +
+    " fi"
   );
 }
 
@@ -872,7 +913,7 @@ export function agentEnvironment(env = process.env) {
 export async function launchStage({ stage, spec, pointers, flags, deps = {} }) {
   const { fetchImpl = fetch, spawnImpl = spawn, worktreePath = process.cwd(), env = process.env } = deps;
   stageKey(stage); // unknown stage is a hard error, before any launch path
-  buildStageCommand(stage, pointers, env); // validate the complete pin before reaching either launch path
+  if (stagePins(stage, env).length === 0) throw missingProviderError(stage); // an empty order never reaches a launch path
   const label = stageLabel(spec, stage); // spec comes from the argument, never a label
   // API-launched terminals use the server's user-configured agent login. This
   // helper never sends provider credentials to the server or the agent.
