@@ -164,7 +164,7 @@ test("pin overrides survive a handoff when the server environment differs", asyn
   );
 });
 
-test("agent switch: DEV_ENV_AGENT_DEV_FLOW=grok builds grok's documented command shape", async () => {
+test("agent switch: DEV_ENV_AGENT_DEV_FLOW=grok-build builds Grok Build's documented command shape", async () => {
   const scenario = LAUNCH_SCENARIOS["agent-switch"];
   const out = await runLaunchFixture(scenario);
   assert.equal(out.error, null);

@@ -1421,11 +1421,20 @@ test("rejects a retry wrapper whose give-up path drops the wake reference", () =
   ]);
 });
 
-test("rejects a cursor-cli AGENT_COMMANDS row that drops --trust", () => {
-  const problems = verify(makeRepo({ defaultsText: DEFAULTS_SOURCE.replace('"--trust", ', "") }));
-  assert.deepEqual(problems, [
-    "skills/software-factory/scripts/env-defaults.mjs: the cursor-cli row drops --trust",
-  ]);
+test("rejects a grok-build AGENT_COMMANDS row that does not launch the grok binary", () => {
+  const problems = verify(makeRepo({ defaultsText: DEFAULTS_SOURCE.replace('binary: "grok"', 'binary: "agent"') }));
+  assert.ok(
+    problems.some((problem) => problem.includes("grok-build row does not launch the grok binary")),
+    problems.join("\n")
+  );
+});
+
+test("rejects an AGENT_COMMANDS row that carries a trust or approval flag", () => {
+  const problems = verify(makeRepo({ defaultsText: DEFAULTS_SOURCE.replace('"grok-build": {', '"grok-build": {\n    trust: "--trust",') }));
+  assert.ok(
+    problems.some((problem) => problem.includes("carries --trust")),
+    problems.join("\n")
+  );
 });
 
 test("rejects a pi AGENT_COMMANDS row that drops an explicit pin flag", () => {

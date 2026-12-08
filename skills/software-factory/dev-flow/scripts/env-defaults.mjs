@@ -7,15 +7,15 @@
  * it: every pin resolves from here plus `DEV_ENV_*`, and the literal
  * `STAGE_PINS`/`GRILL_PIN` tables are gone (ticket #162).
  *
- * Every pin the chain resolves lives here: the defaults (today's pins, per
- * ticket #161 and ADR-0006), the allowed values, the documented Provider key
- * map (`PROVIDER_KEY_VARS`) with its deprecated aliases
- * (`PROVIDER_KEY_ALIASES`), the resolution helpers for both
- * (`resolveProviderKey`, `providerKeyNames`, `allProviderKeyNames`), the
- * agent→launch table, and the resolution rules. The key names are also the
- * strip set that keeps credentials out of child agents. Resolution is
- * environment-injectable: the functions take an `env` object defaulting to
- * `process.env`, so tests need no global mutation.
+ * Every pin the chain resolves lives here: the provider→agent pairs
+ * (`PROVIDER_AGENTS`, ADR-0019), the defaults (today's pins, per ticket #161
+ * and ADR-0006), the allowed values, the documented Provider key map
+ * (`PROVIDER_KEY_VARS`) with its deprecated aliases (`PROVIDER_KEY_ALIASES`),
+ * the resolution helpers for both (`resolveProviderKey`, `providerKeyNames`,
+ * `allProviderKeyNames`), the agent→launch table, and the resolution rules.
+ * The key names are also the strip set that keeps credentials out of child
+ * agents. Resolution is environment-injectable: the functions take an `env`
+ * object defaulting to `process.env`, so tests need no global mutation.
  *
  * Variables (spec #160): global `DEV_ENV_PROVIDER`; per stage
  * `DEV_ENV_MODEL_<STAGE>`, `DEV_ENV_EFFORT_<STAGE>`, `DEV_ENV_AGENT_<STAGE>`
@@ -23,13 +23,36 @@
  */
 
 /** Allowed providers for `DEV_ENV_PROVIDER`, in one list. */
-export const PROVIDERS = ["openrouter", "opencode-go", "openai", "xai", "anthropic"];
+export const PROVIDERS = [
+  "openrouter",
+  "opencode-go",
+  "openai",
+  "xai",
+  "anthropic",
+  "copilot",
+  "nousresearch/portal",
+];
+
+/**
+ * The provider→agent pairs (ADR-0019): the definition's single copy of which
+ * program a Provider runs as. Every Stage that runs a Provider uses its Agent,
+ * so two stages on one Provider share one program.
+ */
+export const PROVIDER_AGENTS = Object.freeze({
+  openrouter: "pi",
+  "opencode-go": "opencode",
+  openai: "codex",
+  xai: "grok-build",
+  anthropic: "claude-code",
+  copilot: "copilot",
+  "nousresearch/portal": "hermes",
+});
 
 /** Allowed effort values for `DEV_ENV_EFFORT_<STAGE>`, in one list. */
 export const EFFORTS = ["max", "xhigh", "high"];
 
 /** Allowed agents for `DEV_ENV_AGENT_<STAGE>`, in one list. */
-export const AGENTS = ["pi", "opencode", "codex", "claude-code", "grok", "cursor-cli"];
+export const AGENTS = ["pi", "opencode", "codex", "grok-build", "claude-code", "copilot", "hermes"];
 
 /**
  * The model-id emission formats, keyed by the name each `AGENT_COMMANDS` row
@@ -42,7 +65,10 @@ export const AGENTS = ["pi", "opencode", "codex", "claude-code", "grok", "cursor
  */
 const MODEL_ID_FORMATS = Object.freeze({
   "provider/model": (model) => model,
-  bare: (model) => {
+  bare: (model, provider) => {
+    // A Provider id may itself carry a slash (`nousresearch/portal`), so strip
+    // the whole Provider prefix first and fall back to the first segment.
+    if (provider && model.startsWith(`${provider}/`)) return model.slice(provider.length + 1);
     const slash = model.indexOf("/");
     return slash === -1 ? model : model.slice(slash + 1);
   },
@@ -79,13 +105,17 @@ export const LAUNCH_STAGES = Object.freeze({
   "create-pr": "CREATE_PR",
 });
 
-/** Documented Provider key variable per Provider (GLOSSARY: Provider key). */
+/**
+ * Documented Provider key variable per Provider (GLOSSARY: Provider key).
+ * `nousresearch/portal` has no entry: the Hermes docs list no API key.
+ */
 export const PROVIDER_KEY_VARS = {
   openrouter: "OPENROUTER_API_KEY",
   "opencode-go": "OPENCODE_API_KEY",
   openai: "OPENAI_API_KEY",
   xai: "XAI_API_KEY",
   anthropic: "ANTHROPIC_API_KEY",
+  copilot: "COPILOT_GITHUB_TOKEN",
 };
 
 /** Deprecated Provider key spellings, still read during the transition. */
@@ -104,16 +134,18 @@ export const PROVIDER_KEY_ALIASES = {
  * a new agent extends this table with its format instead of adding a second
  * model representation. `buildAgentCommand` prepends the binary. Binaries
  * verified 2026-10-16 (ticket #161): `pi→pi`, `opencode→opencode` (v2),
- * `codex→codex`, `claude-code→claude`, `grok→grok`, `cursor-cli→agent`
- * (legacy alias `cursor-agent` accepted). Kepler adapterIds verified against
- * the local `GET /agent/adapters` registry (2026-10-16): pi, opencode, codex,
- * claude-code, grok, cursor — `cursor-cli` maps to Kepler's `cursor` adapter.
+ * `codex→codex`, `claude-code→claude`; and 2026-12-08 (ticket #259):
+ * `grok-build→grok` (unified 2.x, ADR-0017), `copilot→copilot`, `hermes→hermes`.
+ * Kepler adapterIds verified against the local `GET /agent/adapters` registry:
+ * pi, opencode, codex, claude-code, grok, copilot (2026-12-08). `hermes` has
+ * no adapter there, so its row carries none (ADR-0019).
  */
 export const AGENT_COMMANDS = {
   // Today's exact pinned shape: `pi --print --provider <p> --model <m>
   // --thinking <e>` (launch-stage.mjs `buildStageCommand` / ADR-0006). Flags
   // verified against `pi --help` (pi 1.3.0, 2026-10-16): `--print`,
-  // `--provider`, `--model`, `--thinking`.
+  // `--provider`, `--model`, `--thinking`. pi is always told the active
+  // Provider. A missing model or effort drops its flag.
   pi: {
     binary: "pi",
     adapterId: "pi",
@@ -124,10 +156,8 @@ export const AGENT_COMMANDS = {
       "--print",
       "--provider",
       provider,
-      "--model",
-      model,
-      "--thinking",
-      effort,
+      ...(model === null || model === undefined ? [] : ["--model", model]),
+      ...(effort === null || effort === undefined ? [] : ["--thinking", effort]),
       pointers,
     ],
   },
@@ -142,7 +172,12 @@ export const AGENT_COMMANDS = {
     docs: ["https://opencode.ai/docs/cli/", "https://opencode.ai/docs/models/"],
     // ADR-0011: the model flag takes the `provider/model` id (see above).
     modelIdFormat: "provider/model",
-    args: ({ model, effort, pointers }) => ["run", "--model", model, "--variant", effort, pointers],
+    args: ({ model, effort, pointers }) => [
+      "run",
+      ...(model === null || model === undefined ? [] : ["--model", model]),
+      ...(effort === null || effort === undefined ? [] : ["--variant", effort]),
+      pointers,
+    ],
   },
   // `codex exec` is the documented non-interactive command; `--model`
   // overrides the model and `-c key=value` overrides config inline; the
@@ -161,10 +196,8 @@ export const AGENT_COMMANDS = {
     modelIdFormat: "bare",
     args: ({ model, effort, pointers }) => [
       "exec",
-      "--model",
-      model,
-      "-c",
-      `model_reasoning_effort=${effort}`,
+      ...(model === null || model === undefined ? [] : ["--model", model]),
+      ...(effort === null || effort === undefined ? [] : ["-c", `model_reasoning_effort=${effort}`]),
       pointers,
     ],
   },
@@ -177,37 +210,72 @@ export const AGENT_COMMANDS = {
     docs: ["https://docs.claude.com/en/docs/claude-code/cli-reference"],
     // ADR-0011: the model flag takes a bare model id or alias.
     modelIdFormat: "bare",
-    args: ({ model, effort, pointers }) => ["-p", "--model", model, "--effort", effort, pointers],
+    args: ({ model, effort, pointers }) => [
+      "-p",
+      ...(model === null || model === undefined ? [] : ["--model", model]),
+      ...(effort === null || effort === undefined ? [] : ["--effort", effort]),
+      pointers,
+    ],
   },
-  // `grok -p` sends one prompt headlessly; `-m/--model` picks the model and
-  // `--effort` the reasoning effort. Docs (2026-10-16):
-  // https://docs.x.ai/build/cli/headless-scripting (`-p`, `--model`) and
-  // https://docs.x.ai/build/cli/reference (`--effort`).
-  grok: {
+  // Grok Build on the unified 2.x line (ADR-0017): the binary is `grok`,
+  // `grok --version` starts with `2.`, and `-p/--single` prints one prompt.
+  // `-m/--model` picks the model; `--reasoning-effort` (alias `--effort`)
+  // picks the effort. Docs: https://docs.x.ai/build/cli/headless-scripting,
+  // https://docs.x.ai/build/cli/reference, and the unified line's
+  // https://docs.grok.com/build/whats-new.
+  "grok-build": {
     binary: "grok",
     adapterId: "grok",
-    docs: ["https://docs.x.ai/build/cli/headless-scripting", "https://docs.x.ai/build/cli/reference"],
+    docs: [
+      "https://docs.x.ai/build/cli/headless-scripting",
+      "https://docs.x.ai/build/cli/reference",
+      "https://docs.grok.com/build/whats-new",
+    ],
     // ADR-0011: the model flag takes a bare model id or alias.
     modelIdFormat: "bare",
-    args: ({ model, effort, pointers }) => ["-p", "--model", model, "--effort", effort, pointers],
+    args: ({ model, effort, pointers }) => [
+      "-p",
+      ...(model === null || model === undefined ? [] : ["--model", model]),
+      ...(effort === null || effort === undefined ? [] : ["--effort", effort]),
+      pointers,
+    ],
   },
-  // `agent -p` prints non-interactively and `--model` picks the model.
-  // `--trust` is required: print mode cannot answer the workspace-trust
-  // prompt, and the CLI exits until the directory is trusted (`agent --help`,
-  // 2026-11-30). The official CLI reference documents no
-  // reasoning-effort/thinking flag
-  // (https://cursor.com/docs/cli/reference/parameters, 2026-10-16), so this
-  // row carries no effort flag. Binary `agent` (legacy alias `cursor-agent`
-  // accepted) and print mode: https://cursor.com/docs/cli/headless.
-  "cursor-cli": {
-    binary: "agent",
-    // `cursor` is the local `GET /agent/adapters` registry's adapter id
-    // (2026-10-16), not a CLI-doc fact.
-    adapterId: "cursor",
-    docs: ["https://cursor.com/docs/cli/reference/parameters", "https://cursor.com/docs/cli/headless"],
+  // `copilot -p` is the non-interactive prompt mode; `--model` picks the
+  // model and `--reasoning-effort` the effort (none/minimal/low/medium/high/
+  // xhigh/max). Docs: https://docs.github.com/en/copilot/how-tos/copilot-cli
+  // and `copilot --help` (GitHub Copilot CLI 1.0.122). The row adds no
+  // approval flag: permissions stay the operator's configuration.
+  copilot: {
+    binary: "copilot",
+    adapterId: "copilot",
+    docs: ["https://docs.github.com/en/copilot/how-tos/copilot-cli", "copilot --help (GitHub Copilot CLI 1.0.122)"],
     // ADR-0011: the model flag takes a bare model id or alias.
     modelIdFormat: "bare",
-    args: ({ model, pointers }) => ["-p", "--trust", "--model", model, pointers],
+    args: ({ model, effort, pointers }) => [
+      ...(model === null || model === undefined ? [] : ["--model", model]),
+      ...(effort === null || effort === undefined ? [] : ["--reasoning-effort", effort]),
+      "-p",
+      pointers,
+    ],
+  },
+  // Hermes Agent (Nous Portal): `hermes chat -q` is the one-prompt form and
+  // `--provider nous` selects Nous Portal. Docs:
+  // https://github.com/NousResearch/hermes-agent. No Kepler adapter exists in
+  // the local registry, so this row carries no `adapterId` (ADR-0019): a grill
+  // or wake for this Provider fails the slot instead of inventing one.
+  hermes: {
+    binary: "hermes",
+    docs: ["https://github.com/NousResearch/hermes-agent"],
+    // ADR-0011: the model flag takes a bare model id or alias.
+    modelIdFormat: "bare",
+    args: ({ model, pointers }) => [
+      "chat",
+      "--provider",
+      "nous",
+      ...(model === null || model === undefined ? [] : ["--model", model]),
+      "-q",
+      pointers,
+    ],
   },
 };
 
@@ -299,6 +367,19 @@ export function stageKey(stage) {
   return LAUNCH_STAGES[name];
 }
 
+/**
+ * The Agent a Provider runs as (ADR-0019), or a hard error for an unknown
+ * Provider. The pairs table is the one copy; the launch, the grill and the
+ * wake all read the Agent through here.
+ */
+export function providerAgent(provider) {
+  const agent = PROVIDER_AGENTS[provider];
+  if (!agent) {
+    throw new Error(`unknown provider "${provider}" — expected one of ${PROVIDERS.join(", ")}`);
+  }
+  return agent;
+}
+
 /** The run's provider: `DEV_ENV_PROVIDER`, defaulting to today's global pin. */
 export function resolveProvider(env = process.env) {
   return resolveValue({ name: "DEV_ENV_PROVIDER", env, fallback: DEFAULTS.provider, allowed: PROVIDERS });
@@ -366,5 +447,6 @@ export function buildAgentCommand(agent, pin) {
       `unknown model-id format "${row.modelIdFormat}" for agent "${agent}" — expected one of ${Object.keys(MODEL_ID_FORMATS).join(", ")}`
     );
   }
-  return [row.binary, ...row.args({ ...pin, model: format(pin.model) })];
+  const model = pin.model === null || pin.model === undefined ? pin.model : format(pin.model, pin.provider);
+  return [row.binary, ...row.args({ ...pin, model })];
 }

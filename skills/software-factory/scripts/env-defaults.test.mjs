@@ -6,9 +6,11 @@ import {
   DEFAULTS,
   EFFORTS,
   PROVIDERS,
+  PROVIDER_AGENTS,
   PROVIDER_KEY_VARS,
   allProviderKeyNames,
   buildAgentCommand,
+  providerAgent,
   providerKeyNames,
   resolveAgent,
   resolveEffort,
@@ -35,9 +37,35 @@ test("DEFAULTS carries today's pins exactly", () => {
 });
 
 test("the allowed lists are exactly the ticket's", () => {
-  assert.deepEqual(PROVIDERS, ["openrouter", "opencode-go", "openai", "xai", "anthropic"]);
+  assert.deepEqual(PROVIDERS, [
+    "openrouter",
+    "opencode-go",
+    "openai",
+    "xai",
+    "anthropic",
+    "copilot",
+    "nousresearch/portal",
+  ]);
   assert.deepEqual(EFFORTS, ["max", "xhigh", "high"]);
-  assert.deepEqual(AGENTS, ["pi", "opencode", "codex", "claude-code", "grok", "cursor-cli"]);
+  assert.deepEqual(AGENTS, ["pi", "opencode", "codex", "grok-build", "claude-code", "copilot", "hermes"]);
+});
+
+test("PROVIDER_AGENTS pairs one Agent with each Provider (ADR-0019)", () => {
+  assert.deepEqual(PROVIDER_AGENTS, {
+    openrouter: "pi",
+    "opencode-go": "opencode",
+    openai: "codex",
+    xai: "grok-build",
+    anthropic: "claude-code",
+    copilot: "copilot",
+    "nousresearch/portal": "hermes",
+  });
+  for (const [provider, agent] of Object.entries(PROVIDER_AGENTS)) {
+    assert.ok(PROVIDERS.includes(provider), provider);
+    assert.ok(AGENTS.includes(agent), agent);
+    assert.equal(providerAgent(provider), agent);
+  }
+  assert.throws(() => providerAgent("not-a-provider"), /unknown provider "not-a-provider"/);
 });
 
 test("PROVIDER_KEY_VARS maps each provider to its documented key variable", () => {
@@ -47,7 +75,9 @@ test("PROVIDER_KEY_VARS maps each provider to its documented key variable", () =
     openai: "OPENAI_API_KEY",
     xai: "XAI_API_KEY",
     anthropic: "ANTHROPIC_API_KEY",
+    copilot: "COPILOT_GITHUB_TOKEN",
   });
+  assert.equal(PROVIDER_KEY_VARS["nousresearch/portal"], undefined, "no invented key for Nous Portal");
 });
 
 test("providerKeyNames: the documented name first, then the deprecated alias", () => {
@@ -224,10 +254,9 @@ test("pi and opencode receive the provider/model id byte-identically", () => {
   ]);
 });
 
-// ADR-0011: the other four agents take a bare model id — only the first
-// `provider/` segment is stripped.
-test("claude-code, codex, grok and cursor-cli receive the bare model id", () => {
-  for (const agent of ["claude-code", "codex", "grok", "cursor-cli"]) {
+// ADR-0011: the bare agents strip the Provider prefix from the model id.
+test("claude-code, codex, grok-build, copilot and hermes receive the bare model id", () => {
+  for (const agent of ["claude-code", "codex", "grok-build", "copilot", "hermes"]) {
     const argv = buildAgentCommand(agent, {
       provider: "opencode-go",
       model: "opencode-go/glm-5.3",
@@ -247,8 +276,8 @@ test("a model id without a `/` passes through unchanged for every agent", () => 
   }
 });
 
-test("only the first provider/ segment is stripped, so a nested id keeps its remainder", () => {
-  for (const agent of ["claude-code", "codex", "grok", "cursor-cli"]) {
+test("only the Provider prefix is stripped, so a nested id keeps its remainder", () => {
+  for (const agent of ["claude-code", "codex", "grok-build", "copilot", "hermes"]) {
     const argv = buildAgentCommand(agent, {
       provider: "openrouter",
       model: "openrouter/anthropic/claude-x",
@@ -257,6 +286,16 @@ test("only the first provider/ segment is stripped, so a nested id keeps its rem
     });
     assert.equal(argv[argv.indexOf("--model") + 1], "anthropic/claude-x", agent);
   }
+});
+
+test("a Provider id with a slash is stripped whole, not by its first segment", () => {
+  const argv = buildAgentCommand("hermes", {
+    provider: "nousresearch/portal",
+    model: "nousresearch/portal/hermes-4-405b",
+    effort: "high",
+    pointers: "p",
+  });
+  assert.equal(argv[argv.indexOf("--model") + 1], "hermes-4-405b");
 });
 
 test("the pointers travel as one argv element, verbatim", () => {
@@ -272,8 +311,9 @@ test("every AGENT_COMMANDS row declares its model-id format and applies it to th
     opencode: "provider/model",
     codex: "bare",
     "claude-code": "bare",
-    grok: "bare",
-    "cursor-cli": "bare",
+    "grok-build": "bare",
+    copilot: "bare",
+    hermes: "bare",
   };
   for (const agent of AGENTS) {
     const row = AGENT_COMMANDS[agent];
@@ -292,20 +332,22 @@ test("every AGENT_COMMANDS row declares its model-id format and applies it to th
   }
 });
 
-test("every AGENT_COMMANDS row carries a binary, a Kepler adapterId, a doc source and an args builder", () => {
-  assert.deepEqual(Object.keys(AGENT_COMMANDS), AGENTS);
+test("every AGENT_COMMANDS row carries a binary, a doc source and an args builder; only hermes has no adapter", () => {
+  assert.deepEqual([...Object.keys(AGENT_COMMANDS)].sort(), [...AGENTS].sort());
   const expected = {
     pi: { binary: "pi", adapterId: "pi" },
     opencode: { binary: "opencode", adapterId: "opencode" },
     codex: { binary: "codex", adapterId: "codex" },
     "claude-code": { binary: "claude", adapterId: "claude-code" },
-    grok: { binary: "grok", adapterId: "grok" },
-    "cursor-cli": { binary: "agent", adapterId: "cursor" },
+    "grok-build": { binary: "grok", adapterId: "grok" },
+    copilot: { binary: "copilot", adapterId: "copilot" },
+    hermes: { binary: "hermes" },
   };
   for (const agent of AGENTS) {
     const row = AGENT_COMMANDS[agent];
     assert.equal(row.binary, expected[agent].binary, agent);
     assert.equal(row.adapterId, expected[agent].adapterId, agent);
+    assert.equal(Object.hasOwn(row, "adapterId"), agent !== "hermes", `${agent}: adapterId presence`);
     assert.ok(Array.isArray(row.docs) && row.docs.length > 0, `${agent} has no doc source`);
     assert.ok(row.docs.every((doc) => typeof doc === "string" && doc.length > 0), `${agent} doc sources must be strings`);
     assert.equal(typeof row.args, "function", `${agent} args must be a builder`);
@@ -323,16 +365,33 @@ test("each external row builds its documented headless command from the pins", (
   assert.deepEqual(buildAgentCommand("claude-code", pin), [
     "claude", "-p", "--model", "model-x", "--effort", "high", "p",
   ]);
-  assert.deepEqual(buildAgentCommand("grok", pin), [
+  assert.deepEqual(buildAgentCommand("grok-build", pin), [
     "grok", "-p", "--model", "model-x", "--effort", "high", "p",
   ]);
-  assert.deepEqual(buildAgentCommand("cursor-cli", pin), [
-    "agent", "-p", "--trust", "--model", "model-x", "p",
+  assert.deepEqual(buildAgentCommand("copilot", pin), [
+    "copilot", "--model", "model-x", "--reasoning-effort", "high", "-p", "p",
+  ]);
+  assert.deepEqual(buildAgentCommand("hermes", pin), [
+    "hermes", "chat", "--provider", "nous", "--model", "model-x", "-q", "p",
   ]);
 });
 
-test("cursor-cli does not invent an effort flag the official docs do not document", () => {
-  const argv = buildAgentCommand("cursor-cli", { model: "m", effort: "max", pointers: "p" });
+test("no AGENT_COMMANDS row carries a trust or approval flag", () => {
+  for (const agent of AGENTS) {
+    const argv = buildAgentCommand(agent, {
+      provider: "opencode-go",
+      model: "opencode-go/glm-5.3",
+      effort: "high",
+      pointers: "p",
+    }).join(" ");
+    for (const flag of ["--trust", "--allow-all", "--always-approve", "--yolo"]) {
+      assert.ok(!argv.includes(flag), `${agent} carries ${flag}`);
+    }
+  }
+});
+
+test("hermes does not invent an effort flag the Hermes docs do not document", () => {
+  const argv = buildAgentCommand("hermes", { provider: "nousresearch/portal", model: "m", effort: "max", pointers: "p" });
   assert.ok(!argv.includes("--effort"));
   assert.ok(!argv.includes("--thinking"));
   assert.ok(!argv.join(" ").includes("max"));

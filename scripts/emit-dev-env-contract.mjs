@@ -65,6 +65,7 @@ import {
   EFFORTS,
   LAUNCH_STAGES,
   PROVIDERS,
+  PROVIDER_AGENTS,
   PROVIDER_KEY_VARS,
 } from "../skills/software-factory/scripts/env-defaults.mjs";
 
@@ -151,11 +152,17 @@ export function buildContract(source) {
     ...(commit === null ? {} : { source: { repo, path, commit, sha256 } }),
     defaultProvider: DEFAULTS.provider,
     providers: [...PROVIDERS],
+    providerAgents: { ...PROVIDER_AGENTS },
     efforts: [...EFFORTS],
     agents: [...AGENTS],
     providerKeyVars: { ...PROVIDER_KEY_VARS },
+    // Every Agent that has a Kepler adapter. `hermes` has none, so a consumer
+    // can tell a launchable session from a Provider that cannot open one.
     agentAdapters: Object.fromEntries(
-      AGENTS.map((agent) => [agent, AGENT_COMMANDS[agent].adapterId])
+      AGENTS.filter((agent) => AGENT_COMMANDS[agent].adapterId !== undefined).map((agent) => [
+        agent,
+        AGENT_COMMANDS[agent].adapterId,
+      ])
     ),
     launchStages: { ...LAUNCH_STAGES },
     stages: Object.keys(DEFAULTS.stages).map((key) => {

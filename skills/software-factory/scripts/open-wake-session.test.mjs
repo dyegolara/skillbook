@@ -198,10 +198,10 @@ test("with no DEV_ENV_AGENT_<STAGE> the session create names the stage default a
 });
 
 for (const { agent, stage, envKey } of [
-  { agent: "cursor-cli", stage: "dev-flow", envKey: "DEV_ENV_AGENT_DEV_FLOW" },
+  { agent: "copilot", stage: "dev-flow", envKey: "DEV_ENV_AGENT_DEV_FLOW" },
   { agent: "codex", stage: "code-review-loop", envKey: "DEV_ENV_AGENT_CODE_REVIEW_LOOP" },
   { agent: "claude-code", stage: "implement-spec", envKey: "DEV_ENV_AGENT_IMPLEMENT_SPEC" },
-  { agent: "grok", stage: "create-pr", envKey: "DEV_ENV_AGENT_CREATE_PR" },
+  { agent: "grok-build", stage: "create-pr", envKey: "DEV_ENV_AGENT_CREATE_PR" },
   { agent: "opencode", stage: "dev-flow", envKey: "DEV_ENV_AGENT_DEV_FLOW" },
 ]) {
   test(`with ${envKey}=${agent} the session create names the ${agent} adapter`, async () => {

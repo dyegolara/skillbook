@@ -99,11 +99,21 @@ function commitPath(root, relativePath, message) {
   return head.stdout.trim();
 }
 
+/** The last commit that touched the source file — the artifact's `source.commit`. */
+function sourceTouchingCommit() {
+  const result = spawnSync("git", ["log", "-1", "--format=%H", "--", SOURCE_PATH], {
+    cwd: ROOT,
+    encoding: "utf8",
+  });
+  assert.equal(result.status, 0, result.stderr);
+  return result.stdout.trim();
+}
+
 test("the committed artifact records the source-touching commit on this history", () => {
   const { source } = readCommitted();
   assert.equal(source.repo, "dyegolara/skillbook");
-  assert.equal(source.commit, "5e5fe7c19b03f0ee1ebaf4ba73c0aec3f2e15192");
-  assert.equal(source.sha256, "d00d33191d20294bda7b05a853fef4bdf4f93cf7b5d8f81de4da66e0346d8055");
+  assert.equal(source.commit, sourceTouchingCommit());
+  assert.equal(source.sha256, sourceDigest(readFileSync(join(ROOT, SOURCE_PATH), "utf8")));
 
   const before = readFileSync(CONTRACT_PATH, "utf8");
   const emitted = spawnSync(process.execPath, [CLI], {
@@ -123,12 +133,7 @@ test("the committed artifact is the generator's output for its recorded source c
 });
 
 test("buildContract records the source object it was given", () => {
-  const source = {
-    repo: "dyegolara/skillbook",
-    path: SOURCE_PATH,
-    commit: "5e5fe7c19b03f0ee1ebaf4ba73c0aec3f2e15192",
-    sha256: "d00d33191d20294bda7b05a853fef4bdf4f93cf7b5d8f81de4da66e0346d8055",
-  };
+  const source = readCommitted().source;
   const contract = buildContract(source);
   assert.deepEqual(contract.source, source);
   assert.deepEqual(contract, readCommitted());

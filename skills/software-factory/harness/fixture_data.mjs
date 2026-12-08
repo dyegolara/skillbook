@@ -111,7 +111,7 @@ export const LAUNCH_SCENARIOS = {
   },
   "agent-switch": {
     stage: "dev-flow",
-    env: { ...DEFAULT_KEY_ENV, DEV_ENV_AGENT_DEV_FLOW: "grok" },
+    env: { ...DEFAULT_KEY_ENV, DEV_ENV_AGENT_DEV_FLOW: "grok-build" },
     // Grok Build's documented headless shape `grok -p --model <m> --effort <e>`
     // with the bare model id (ADR-0011): the fixture spells today's dev-flow
     // bare id out as its own independent expectation, not re-derived from the pin.

@@ -38,9 +38,9 @@
  *      the wrapper's give-up path carries the FAILED marker and references the
  *      wake helper ADR-0006 names, the command builder goes through the
  *      resolved agent's AGENT_COMMANDS row, the pi row still emits the
- *      explicit --provider/--model/--thinking flags, and the cursor-cli row
- *      emits --trust so a headless stage does not stop on the workspace
- *      trust prompt;
+ *      explicit --provider/--model/--thinking flags, the grok-build row
+ *      launches the unified grok binary with -p, and no row carries a
+ *      trust or approval flag;
  *   9. the shared `## Handoff rules` block is byte-identical between the two
  *      block-carrying skills: dev-flow and code-review-loop close with the
  *      same block, and a drift between them is a pack-contract problem;
@@ -758,10 +758,9 @@ function checkWakeReference(problems, repoRoot, text, wrapper) {
  * (c) The resolved command is built through the resolved agent's
  * AGENT_COMMANDS row, and the `pi` row keeps its explicit pins: the provider,
  * model and thinking flags are emitted from env-defaults.mjs's table, not from
- * the helper. The `cursor-cli` row emits `--trust`: `agent -p` cannot answer
- * the workspace-trust prompt, and without the flag the stage exits and the
- * retry loop parks the chain. The wrapper's use of the builder is check (a)'s
- * contract.
+ * the helper. The `grok-build` row launches the unified `grok` binary with
+ * `-p` (ADR-0017), and no row carries a trust or approval flag (ADR-0019).
+ * The wrapper's use of the builder is check (a)'s contract.
  */
 function checkPinnedCommand(problems, text, defaultsText) {
   const body = functionBody(text, "buildStageCommand");
@@ -782,14 +781,31 @@ function checkPinnedCommand(problems, text, defaultsText) {
       problems.push(`${DEFAULTS_FILE}: the pi row drops the explicit ${flag}`);
     }
   }
-  const cursorRow = agentCommandRow(defaultsText, "cursor-cli");
-  if (cursorRow === null) {
-    problems.push(`${DEFAULTS_FILE}: cannot read the AGENT_COMMANDS cursor-cli row`);
+  const grokRow = agentCommandRow(defaultsText, "grok-build");
+  if (grokRow === null) {
+    problems.push(`${DEFAULTS_FILE}: cannot read the AGENT_COMMANDS grok-build row`);
     return;
   }
-  if (!cursorRow.includes("--trust")) {
-    problems.push(`${DEFAULTS_FILE}: the cursor-cli row drops --trust`);
+  if (!/binary\s*:\s*"grok"/.test(grokRow)) {
+    problems.push(`${DEFAULTS_FILE}: the grok-build row does not launch the grok binary`);
   }
+  if (!grokRow.includes('"-p"')) {
+    problems.push(`${DEFAULTS_FILE}: the grok-build row drops the unified CLI's -p headless flag`);
+  }
+  const commands = agentCommandsBlock(defaultsText);
+  const trustFlag = /\B(?:--trust|--allow-all\w*|--always-approve)\b/.exec(commands ?? "");
+  if (trustFlag) {
+    problems.push(`${DEFAULTS_FILE}: an AGENT_COMMANDS row carries ${trustFlag[0]}`);
+  }
+}
+
+/** The brace-matched AGENT_COMMANDS block, or null when it cannot be read. */
+function agentCommandsBlock(text) {
+  const declaration = text.indexOf("export const AGENT_COMMANDS");
+  if (declaration === -1) return null;
+  const open = text.indexOf("{", declaration);
+  if (open === -1) return null;
+  return bracedBlock(text, open);
 }
 
 /** The `AGENT_COMMANDS` row's source text for `agent`, or null when unreadable. */
