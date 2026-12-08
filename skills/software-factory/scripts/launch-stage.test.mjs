@@ -259,6 +259,20 @@ test("a crossed model id fails that slot before the program starts and names the
   assert.equal(stagePins("dev-flow", env)[0].problem, 'model id "anthropic/claude-opus-5" does not belong to provider "openrouter"');
 });
 
+test("an all-crossed order stops on the last slot's problem, naming its model id and Provider", () => {
+  const env = {
+    DEV_ENV_PROVIDER: "openrouter",
+    DEV_ENV_MODEL_DEV_FLOW: "anthropic/claude-opus-5",
+    DEV_ENV_PROVIDER_FALLBACK_1: "anthropic",
+    DEV_ENV_MODEL_FALLBACK_1_DEV_FLOW: "openai/gpt-6",
+    DEV_ENV_PROVIDER_FALLBACK_2: "openai",
+    DEV_ENV_MODEL_FALLBACK_2_DEV_FLOW: "openrouter/glm-5.3",
+  };
+  const lastProblem = 'model id "openrouter/glm-5.3" does not belong to provider "openai"';
+  assert.throws(() => buildStageCommand("dev-flow", "pointers", env), { message: lastProblem });
+  assert.throws(() => stagePin("dev-flow", env), { message: lastProblem });
+});
+
 test("an order that repeats a Provider across slots is accepted and runs the filled slots in order", () => {
   const env = {
     DEV_ENV_PROVIDER: "openrouter",

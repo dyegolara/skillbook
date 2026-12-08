@@ -83,7 +83,7 @@ export function missingProviderError(stage) {
 /**
  * The first usable filled slot's pin, in the shape `buildStageCommand`
  * takes: a crossed model id is skipped like the retry wrapper skips it. Only
- * when every filled slot is crossed does this throw, naming the first
+ * when every filled slot is crossed does this throw, naming the last slot's
  * problem.
  */
 export function stagePin(stage, env = process.env) {
@@ -91,12 +91,15 @@ export function stagePin(stage, env = process.env) {
   return { provider: slot.provider, model: slot.model, effort: slot.effort, agent: slot.agent };
 }
 
-/** The first filled slot without a problem; an empty or all-crossed order throws. */
+/**
+ * The first filled slot without a problem; an empty order throws the missing
+ * provider, and an all-crossed order throws the last slot's problem.
+ */
 function firstUsableSlot(stage, env) {
   const slots = stagePins(stage, env);
   if (slots.length === 0) throw missingProviderError(stage);
   const slot = slots.find((candidate) => !candidate.problem);
-  if (!slot) throw new Error(slots[0].problem);
+  if (!slot) throw new Error(slots.at(-1).problem);
   return slot;
 }
 
@@ -159,7 +162,7 @@ export function buildSlotCommand(slot, pointers) {
  * command so it can step; this function is the one-slot form. The launch never
  * checks the Provider key and never inspects the terminal for a login prompt
  * (ADR-0018). An empty order names the missing provider; an order whose every
- * filled slot has a crossed model id names the first problem.
+ * filled slot has a crossed model id names the last slot's problem.
  */
 export function buildStageCommand(stage, pointers, env = process.env) {
   return buildSlotCommand(firstUsableSlot(stage, env), pointers);

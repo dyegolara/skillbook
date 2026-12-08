@@ -12,6 +12,9 @@
   (ADR-0019, ADR-0020, #257). The contract is version 2 and publishes the
   pairs and the slot names; `cursor-cli` leaves the roster and the launch no
   longer preflights the provider account (ADR-0017, ADR-0018).
+- When every filled Provider slot carries a crossed model id, the one-command
+  form stops on the last slot's problem — its model id and Provider — matching
+  the retry wrapper and ADR-0019 (#266).
 
 ## 1.5.1
 
