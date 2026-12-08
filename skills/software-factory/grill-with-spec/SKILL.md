@@ -162,9 +162,13 @@ Call the Skill tool for `handoff-step`, compacting this conversation for the
 dev-flow stage. The doc carries pointers only: the spec issue, the ADRs,
 `GLOSSARY.md`, the worktree.
 
-Start dev-flow in a new session on the first filled Provider slot's Agent,
-and launch it through the pack helper from the shared worktree, per [ADR-0006](../../../docs/adr/0006-chain-skills-cross-model-handoffs.md).
-The helper's bootstrap ids are the triple the [Status terminal](#status-terminal)
+Start dev-flow in a new session that launches on the Agent of the first filled
+Provider slot, and launch it through the pack helper from the shared worktree, per
+[ADR-0006](../../../docs/adr/0006-chain-skills-cross-model-handoffs.md). The
+launch starts on that slot; a program that fails before the stage has begun
+its work steps to the next filled slot, and the stage then runs as that slot's
+Agent. The helper's bootstrap ids are the triple the
+[Status terminal](#status-terminal)
 snippet echoed in step 3 — `CHAIN-IDS <repoId> <worktreeId> <taskId>` — so
 substitute those echoed values for the placeholders and pass all three flags
 together after the pointers:
@@ -233,13 +237,14 @@ Both entries follow the same rules, and so does every later stage:
 - Context travels as pointers to durable artifacts — the spec issue, tickets,
   ADRs, `GLOSSARY.md`, the review report — never as conversation.
 - Every stage is a new session. No stage inherits this session's context.
-- Each launch stage runs as the first filled Provider slot's Agent and
-  launches through the pack helper from the shared worktree:
+- Each launch stage starts on the first filled Provider slot and launches
+  through the pack helper from the shared worktree:
   `node "<skill-dir>/scripts/launch-stage.mjs" <stage> <spec> '<pointers>'`.
   The helper starts a visible `chain #<spec>: <stage>` Kepler terminal, injects
   the slot's command under a retry wrapper and prints the terminal id. The
   wrapper is Agent-agnostic — no binary is load-bearing — and walks the filled
-  slots in order. A program that fails before the stage has begun its work
+  slots in order, so the stage runs as the Agent of the slot it ends on. A
+  program that fails before the stage has begun its work
   (its first minute) steps to the next filled slot; a program that fails after
   that stays on its Provider for 5 attempts with exponential backoff (a
   ~10-minute window). On the last failure it leaves a loud FAILED marker in
@@ -251,11 +256,14 @@ Both entries follow the same rules, and so does every later stage:
   connection-level failure to the terminal API and never after
   `POST /terminal/start` succeeded — a reachable API never silently degrades —
   and it preserves `error.message` while reporting which path it took.
-- Every spawned command — the launch and each sub-agent — passes the launched
-  Agent's explicit pin flags; for `pi` that is `--provider`, `--model` and
-  `--thinking`. Never rely on a program's ambient default (the kimi-k3
-  incident: three un-pinned spawns burned the most expensive model in the
-  account — the ambient default is an environment fact, not a chain decision).
+- Every spawned command — the launch and each sub-agent — passes the launching
+  slot's explicit pins when the slot carries them; for `pi` that is
+  `--provider`, plus `--model` and `--thinking` when the stage sets those
+  variables. When a slot omits its model or effort, its Agent row omits that
+  flag and the program uses its own default (ADR-0019). Never drop a pin the
+  slot carries (the kimi-k3 incident: three un-pinned spawns burned the most
+  expensive model in the account — the ambient default is an environment fact,
+  not a chain decision).
 - Sub-agents run headless inside their stage's terminal, on the Agent of the
   slot their stage launched with and carrying that slot's pin — one terminal
   per stage, none per sub-agent.

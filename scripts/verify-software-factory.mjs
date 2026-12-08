@@ -464,9 +464,10 @@ function parseQuotedFields(fieldsText) {
 /**
  * Read `DEFAULTS` from env-defaults.mjs source text — the verifier follows the
  * file, never importing the module it verifies. Contract: `export const
- * DEFAULTS = { stages: { <STAGE>: { model: "...", effort: "...", agent:
- * "..." } } }` with quoted string fields. There is no default Provider
- * (ADR-0019): the Provider order comes from the slot variables.
+ * DEFAULTS = { stages: { <STAGE>: { model: "...", effort: "..." } } }` with
+ * quoted string fields. The defaults carry no agent field: a Provider runs as
+ * its one Agent (ADR-0019). There is no default Provider: the Provider order
+ * comes from the slot variables.
  */
 function parseDefaults(text) {
   const declaration = text.indexOf("export const DEFAULTS");
@@ -804,7 +805,10 @@ function checkPinnedCommand(problems, text, defaultsText) {
     problems.push(`${DEFAULTS_FILE}: the grok-build row drops the unified CLI's -p headless flag`);
   }
   const commands = agentCommandsBlock(defaultsText);
-  const trustFlag = /\B(?:--trust|--allow-all\w*|--always-approve)\b/.exec(commands ?? "");
+  const trustFlag =
+    /\B(?:--trust|--allow-all\w*|--always-approve|--approve|--auto|--dangerously-skip-permissions)\b/.exec(
+      commands ?? ""
+    );
   if (trustFlag) {
     problems.push(`${DEFAULTS_FILE}: an AGENT_COMMANDS row carries ${trustFlag[0]}`);
   }

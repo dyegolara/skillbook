@@ -132,6 +132,43 @@ test("the committed artifact is the generator's output for its recorded source c
   assert.equal(readFileSync(CONTRACT_PATH, "utf8"), serializeContract(regenerated));
 });
 
+test("the committed artifact publishes the one-Agent contract: version 2, the Provider map, slots and adapters", () => {
+  const contract = readCommitted();
+  assert.equal(contract.contractVersion, 2);
+  assert.deepEqual(contract.providerAgents, {
+    openrouter: "pi",
+    "opencode-go": "opencode",
+    openai: "codex",
+    xai: "grok-build",
+    anthropic: "claude-code",
+    copilot: "copilot",
+    "nousresearch/portal": "hermes",
+  });
+  assert.deepEqual(contract.providerSlots, [
+    {
+      key: "provider",
+      providerVar: "DEV_ENV_PROVIDER",
+      modelVar: "DEV_ENV_MODEL_<STAGE>",
+      effortVar: "DEV_ENV_EFFORT_<STAGE>",
+    },
+    {
+      key: "fallback_1",
+      providerVar: "DEV_ENV_PROVIDER_FALLBACK_1",
+      modelVar: "DEV_ENV_MODEL_FALLBACK_1_<STAGE>",
+      effortVar: "DEV_ENV_EFFORT_FALLBACK_1_<STAGE>",
+    },
+    {
+      key: "fallback_2",
+      providerVar: "DEV_ENV_PROVIDER_FALLBACK_2",
+      modelVar: "DEV_ENV_MODEL_FALLBACK_2_<STAGE>",
+      effortVar: "DEV_ENV_EFFORT_FALLBACK_2_<STAGE>",
+    },
+  ]);
+  assert.equal(contract.agentAdapters["grok-build"], "grok");
+  assert.ok(!Object.hasOwn(contract.agentAdapters, "hermes"), "agentAdapters must not invent a hermes adapter");
+  assert.ok(!Object.hasOwn(contract, "defaultProvider"), "the contract has no default Provider");
+});
+
 test("buildContract records the source object it was given", () => {
   const source = readCommitted().source;
   const contract = buildContract(source);

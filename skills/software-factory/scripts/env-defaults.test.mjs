@@ -510,7 +510,15 @@ test("no AGENT_COMMANDS row carries a trust or approval flag", () => {
       effort: "high",
       pointers: "p",
     }).join(" ");
-    for (const flag of ["--trust", "--allow-all", "--always-approve", "--yolo"]) {
+    for (const flag of [
+      "--trust",
+      "--allow-all",
+      "--always-approve",
+      "--yolo",
+      "--approve",
+      "--auto",
+      "--dangerously-skip-permissions",
+    ]) {
       assert.ok(!argv.includes(flag), `${agent} carries ${flag}`);
     }
   }

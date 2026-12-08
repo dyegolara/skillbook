@@ -365,6 +365,12 @@ context is not independent.
   nothing about the launch. The command still carries no key, and the child
   environment still strips every provider key variable, aliases included. The
   paragraphs above stay as the history of the earlier rule.
+  Amended 2026-12-08, ticket #261: the grill resolves the Agent of the first
+  filled Provider slot and copies that Agent's Kepler adapter (ADR-0019);
+  there is no per-stage agent pin. It still runs no key preflight. Its model
+  and effort still resolve from the stage defaults and
+  `DEV_ENV_MODEL_GRILL`/`DEV_ENV_EFFORT_GRILL`. The paragraphs above stay as
+  the history of the earlier rule.
 - `GLOSSARY.md` replaces `CONTEXT.md`, adopting the referenced pack's glossary
   convention; ADRs keep living in `docs/adr/`.
 

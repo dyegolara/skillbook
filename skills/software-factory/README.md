@@ -57,11 +57,12 @@ Routes out of `code-review-loop`:
 
 The Provider order is three slots, in order: `DEV_ENV_PROVIDER`,
 `DEV_ENV_PROVIDER_FALLBACK_1`, `DEV_ENV_PROVIDER_FALLBACK_2`. An empty or
-blank slot is absent. The launch runs the first filled slot's Agent with that
-slot's stage model and effort; there is no default Provider, and an order with
-no filled slot does not launch. A program that fails before the stage has
-begun its work steps to the next filled slot; the last failure names the
-Provider and wakes on that slot's Agent.
+blank slot is absent. The launch starts on the first filled slot and runs as
+that slot's Agent with that slot's stage model and effort; there is no default
+Provider, and an order with no filled slot does not launch. The wrapper walks
+the filled slots in order: a program that fails before the stage has begun its
+work steps to the next filled slot, and the stage then runs as that slot's
+Agent. The last failure names the Provider and wakes on that slot's Agent.
 
 Each slot has its own stage variables. The Provider slot keeps
 `DEV_ENV_MODEL_<STAGE>` and `DEV_ENV_EFFORT_<STAGE>`; fallback 1 uses
@@ -96,8 +97,8 @@ that slot and names the model and the Provider.
 - An actuated grill re-entry carries the allowlisted, non-secret run-pin
   environment in its prompt. Its first launch applies that exact configuration;
   later stages and resumes preserve it without carrying credentials.
-- Each launch stage runs as the first filled Provider slot's Agent and
-  launches through the pack helper from the shared worktree:
+- Each launch stage starts on the first filled Provider slot and launches
+  through the pack helper from the shared worktree:
   `node "<skill-dir>/scripts/launch-stage.mjs" <stage> <spec> '<pointers>'`.
   `<skill-dir>` is the absolute directory of the loaded skill, not the shared
   worktree. Each launching skill ships its own standalone helper; the copies
@@ -105,7 +106,8 @@ that slot and names the model and the Provider.
   The helper starts a visible `chain #<spec>: <stage>` Kepler terminal,
   injects the slot's command under a retry wrapper and prints the terminal id.
   The wrapper is Agent-agnostic — no binary is load-bearing — and walks the
-  filled slots in order. A program that fails before the stage has begun its
+  filled slots in order, so the stage runs as the Agent of the slot it ends
+  on. A program that fails before the stage has begun its
   work (its first minute) steps to the next filled slot; a program that fails
   after that stays on its Provider for 5 attempts with exponential backoff (a
   ~10-minute window). On the last failure it leaves a loud FAILED marker in
@@ -117,8 +119,8 @@ that slot and names the model and the Provider.
   connection-level failure to the terminal API and never after
   `POST /terminal/start` succeeded — a reachable API never silently degrades —
   and it preserves `error.message` while reporting which path it took.
-  `grill-with-spec` is the one interactive stage and runs as a Kepler session
-  on that same slot's Agent.
+  `grill-with-spec` is the one interactive stage; it opens as a Kepler session
+  on the first filled Provider slot's Agent.
   [ADR-0006](../../docs/adr/0006-chain-skills-cross-model-handoffs.md) is the
   canonical record of the shared chain rules and the pins they carry; this copy
   stays for self-containment.

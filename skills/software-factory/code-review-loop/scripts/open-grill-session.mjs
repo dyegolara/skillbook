@@ -5,14 +5,14 @@
  * Per ADR-0006 (amended 2026-10-10) the code-review-loop stage no longer
  * prints a pause and waits to be noticed: on a decision-forcing finding it
  * opens a fresh grilling session on the task through Kepler's loopback agent
- * API (the same server as the terminal API). The script creates an opencode
- * session on the current worktree, labels it `chain #<spec>:
- * grill-with-spec` with the spec number taken from the explicit argument
- * (never parsed from another label), pins the session's `model` and `effort`
- * config options to the grill stage's resolved pin — `env-defaults.mjs`
- * defaults overridden by `DEV_ENV_MODEL_GRILL`/`DEV_ENV_EFFORT_GRILL` — and
- * opens it on the adapter of the first filled Provider slot's Agent
- * (ADR-0019), then sends the re-entry
+ * API (the same server as the terminal API). The script creates the Kepler
+ * session on the current worktree as the Agent of the first filled Provider
+ * slot, through that Agent's Kepler adapter (ADR-0019), and labels it
+ * `chain #<spec>: grill-with-spec` with the spec number taken from the
+ * explicit argument (never parsed from another label). It pins the session's
+ * `model` and `effort` config options to the grill stage's resolved pin —
+ * `env-defaults.mjs` defaults overridden by
+ * `DEV_ENV_MODEL_GRILL`/`DEV_ENV_EFFORT_GRILL` — then sends the re-entry
  * prompt verbatim, so the session sits `unread` on the maintainer's task.
  * The spec number and the re-entry prompt are explicit arguments; the
  * repo/worktree/task ids reuse the launch
