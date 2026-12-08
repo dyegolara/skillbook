@@ -48,6 +48,36 @@ export const PROVIDER_AGENTS = Object.freeze({
   "nousresearch/portal": "hermes",
 });
 
+/**
+ * The Provider order's three slots, in launch order (ADR-0019). A slot is
+ * filled when its provider variable is set and non-blank; an empty slot is
+ * absent. The first slot keeps today's per-stage variable names; the fallbacks
+ * spell the dashboard's `FALLBACK_1`/`FALLBACK_2` before the stage name. The
+ * `<STAGE>` token in the model and effort templates is the `DEFAULTS` stage
+ * key. `PROVIDER_SLOTS` is the definition's one copy; the contract publishes
+ * it and the launch reads it.
+ */
+export const PROVIDER_SLOTS = Object.freeze([
+  {
+    key: "provider",
+    providerVar: "DEV_ENV_PROVIDER",
+    modelVar: "DEV_ENV_MODEL_<STAGE>",
+    effortVar: "DEV_ENV_EFFORT_<STAGE>",
+  },
+  {
+    key: "fallback_1",
+    providerVar: "DEV_ENV_PROVIDER_FALLBACK_1",
+    modelVar: "DEV_ENV_MODEL_FALLBACK_1_<STAGE>",
+    effortVar: "DEV_ENV_EFFORT_FALLBACK_1_<STAGE>",
+  },
+  {
+    key: "fallback_2",
+    providerVar: "DEV_ENV_PROVIDER_FALLBACK_2",
+    modelVar: "DEV_ENV_MODEL_FALLBACK_2_<STAGE>",
+    effortVar: "DEV_ENV_EFFORT_FALLBACK_2_<STAGE>",
+  },
+]);
+
 /** Allowed effort values for `DEV_ENV_EFFORT_<STAGE>`, in one list. */
 export const EFFORTS = ["max", "xhigh", "high"];
 
@@ -80,7 +110,6 @@ const MODEL_ID_FORMATS = Object.freeze({
  * these, so a bare environment behaves exactly as the chain does today.
  */
 export const DEFAULTS = {
-  provider: "opencode-go",
   stages: {
     GRILL: { model: "opencode-go/glm-5.3", effort: "max", agent: "opencode" },
     DEV_FLOW: { model: "opencode-go/glm-5.3", effort: "max", agent: "pi" },
@@ -380,9 +409,67 @@ export function providerAgent(provider) {
   return agent;
 }
 
-/** The run's provider: `DEV_ENV_PROVIDER`, defaulting to today's global pin. */
+/** The slot's variable name for one stage: its `<STAGE>` template filled in. */
+export function slotVariableName(template, stage) {
+  return template.replace("<STAGE>", stage);
+}
+
+/** Whether a model id's prefix belongs to the slot's Provider. */
+export function modelBelongsToProvider(model, provider) {
+  return model === provider || model.startsWith(`${provider}/`);
+}
+
+/**
+ * The filled slots of the Provider order, in launch order. An empty slot is
+ * absent and absent slots are skipped, never sent as an empty provider. A
+ * filled slot resolves its own stage model and effort; a missing model or
+ * effort stays `null` — the launch passes no flag and substitutes no
+ * per-stage default. A present model whose prefix is not the slot's Provider
+ * records a `problem` on that slot, so the launch can step instead of
+ * starting the program. An off-list provider or effort is a hard error naming
+ * its variable.
+ *
+ * @returns {Array<{ key: string, providerVar: string, provider: string, agent: string, model: string|null, effort: string|null, modelVar: string, effortVar: string, problem: string|null }>}
+ */
+export function resolveProviderSlots(stage, env = process.env) {
+  stageDefaults(stage); // unknown stage is a hard error before any variable is read
+  const slots = [];
+  for (const slot of PROVIDER_SLOTS) {
+    const provider = readEnv(env, slot.providerVar);
+    if (provider === null) continue; // an empty slot is absent
+    if (!PROVIDERS.includes(provider)) {
+      throw new Error(
+        `${slot.providerVar}="${provider}" is not allowed — expected one of ${PROVIDERS.join(", ")}`
+      );
+    }
+    const modelVar = slotVariableName(slot.modelVar, stage);
+    const effortVar = slotVariableName(slot.effortVar, stage);
+    const model = readEnv(env, modelVar);
+    const effort = readEnv(env, effortVar);
+    if (effort !== null && !EFFORTS.includes(effort)) {
+      throw new Error(`${effortVar}="${effort}" is not allowed — expected one of ${EFFORTS.join(", ")}`);
+    }
+    slots.push({
+      key: slot.key,
+      providerVar: slot.providerVar,
+      provider,
+      agent: providerAgent(provider),
+      model,
+      effort,
+      modelVar,
+      effortVar,
+      problem:
+        model !== null && !modelBelongsToProvider(model, provider)
+          ? `model id "${model}" does not belong to provider "${provider}"`
+          : null,
+    });
+  }
+  return slots;
+}
+
+/** The first filled slot's Provider, or null when no slot is filled. */
 export function resolveProvider(env = process.env) {
-  return resolveValue({ name: "DEV_ENV_PROVIDER", env, fallback: DEFAULTS.provider, allowed: PROVIDERS });
+  return resolveProviderSlots("GRILL", env)[0]?.provider ?? null;
 }
 
 /**

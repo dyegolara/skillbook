@@ -25,7 +25,8 @@ function defaultPin(stage) {
 /** The `pi` spawn shape with the stage's default pins — a fixture snippet. */
 function piSpawn(stage, pointers) {
   const pin = defaultPin(stage);
-  return `pi --print --provider ${DEFAULTS.provider} --model ${pin.model} --thinking ${pin.effort} '${pointers}'`;
+  const provider = pin.model.split("/")[0];
+  return `pi --print --provider ${provider} --model ${pin.model} --thinking ${pin.effort} '${pointers}'`;
 }
 
 const RETRY_ATTEMPTS = 5;

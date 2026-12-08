@@ -5,10 +5,14 @@
  * The inputs (`stage`, `env`, ids, pointers) and the command each scenario
  * must produce. Default pin values come from `env-defaults.mjs`, never copied
  * (ticket #162's rule); the command shapes are the documented flag shapes the
- * helpers build through `AGENT_COMMANDS` — the `pi` shape is the pre-change
- * fixed-pin string the defaults scenario asserts byte-identically. Every
- * scenario carries its `env` explicitly, including `{}` for "nothing set", so
- * the ambient environment never leaks into a run.
+ * helpers build through `AGENT_COMMANDS`. Every scenario carries its `env`
+ * explicitly, including `{}` for "nothing set", so the ambient environment
+ * never leaks into a run.
+ *
+ * Since ADR-0019 the launch resolves the Provider order, so a launchable
+ * scenario fills a slot: its Provider variable plus that slot's stage model
+ * and effort variables. The per-stage `DEFAULTS.stages` values are the
+ * dashboard's suggestion, not a launch fallback.
  *
  * Plain ESM per ADR-0002, zero dependencies beyond Node.
  */
@@ -36,10 +40,47 @@ export const FIXTURE = Object.freeze({
 /** Every launch-stage name the harness drives, in the defaults table's order. */
 export const LAUNCH_STAGE_NAMES = Object.keys(LAUNCH_STAGES);
 
-/** The stage's default pins read from env-defaults: global provider + stage model/effort. */
+/**
+ * The default Provider's id, read from the definition: the prefix of the
+ * DEV_FLOW model id. The fixture never copies a Provider literal.
+ */
+export const DEFAULT_PROVIDER = DEFAULTS.stages.DEV_FLOW.model.split("/")[0];
+
+/** The stage's default pins read from env-defaults: the first slot's values. */
 export function defaultPin(stage) {
   const pin = DEFAULTS.stages[stageKey(stage)];
-  return { provider: DEFAULTS.provider, model: pin.model, effort: pin.effort };
+  return {
+    provider: DEFAULT_PROVIDER,
+    model: pin.model,
+    effort: pin.effort,
+    agent: AGENT_COMMANDS[pin.agent] ? pin.agent : undefined,
+  };
+}
+
+/**
+ * A slot environment for one stage: the Provider slot filled with the
+ * definition's default Provider, model and effort. Overrides replace the
+ * caller's slot variables.
+ */
+export function slotEnv(stage, overrides = {}) {
+  const key = stageKey(stage);
+  const pin = DEFAULTS.stages[key];
+  return {
+    DEV_ENV_PROVIDER: DEFAULT_PROVIDER,
+    [`DEV_ENV_MODEL_${key}`]: pin.model,
+    [`DEV_ENV_EFFORT_${key}`]: pin.effort,
+    ...overrides,
+  };
+}
+
+/** The openrouter slot's environment, whose Agent is `pi`. */
+export function openRouterSlotEnv(stage, overrides = {}) {
+  const key = stageKey(stage);
+  return slotEnv(stage, {
+    DEV_ENV_PROVIDER: "openrouter",
+    [`DEV_ENV_MODEL_${key}`]: `openrouter/${DEFAULTS.stages[key].model.split("/").at(-1)}`,
+    ...overrides,
+  });
 }
 
 /** Fake secret used only to prove launch helpers do not forward it. */
@@ -49,7 +90,7 @@ export const FIXTURE_KEY = "fixture-secret-value-123";
  * A caller environment with a fake provider key. The helper must not forward
  * it to Kepler or a launched agent.
  */
-export function providerKeyEnv(provider = DEFAULTS.provider, key = FIXTURE_KEY) {
+export function providerKeyEnv(provider = DEFAULT_PROVIDER, key = FIXTURE_KEY) {
   return { [PROVIDER_KEY_VARS[provider]]: key };
 }
 
@@ -57,67 +98,73 @@ export function providerKeyEnv(provider = DEFAULTS.provider, key = FIXTURE_KEY) 
 export const DEFAULT_KEY_ENV = providerKeyEnv();
 
 /**
- * The pre-change fixed-pin `pi` command
- * (`pi --print --provider <p> --model <m> --thinking <e> '<pointers>'`), with
- * the values from the caller. This is the shape the defaults scenario asserts
- * byte-identically; the fixture's pointers are quote-free, so `'<pointers>'`
- * is their exact `shellQuote`.
+ * The `pi` command shape, with the values from the caller. `pi` is
+ * openrouter's Agent; the fixture spells the documented flags out.
  */
 export function piCommand({ provider, model, effort }, pointers = FIXTURE.pointers) {
   return `pi --print --provider ${provider} --model ${model} --thinking ${effort} '${pointers}'`;
 }
 
-/** The stage's command with no `DEV_ENV_*` set: today's fixed pin. */
+/** The default slot's command: its paired Agent's documented headless shape. */
 export function defaultCommand(stage) {
-  return piCommand(defaultPin(stage));
+  const pin = defaultPin(stage);
+  return `opencode run --model ${pin.model} --variant ${pin.effort} '${FIXTURE.pointers}'`;
 }
 
 /**
- * The launch scenarios: defaults, provider selection,
- * a per-stage retune (the retuned stage plus a sibling sharing the same env)
- * and an agent switch through `AGENT_COMMANDS`.
+ * The launch scenarios: the default slot, a provider switch, a per-stage
+ * retune (the retuned stage plus a sibling sharing the same env) and a filled
+ * fallback slot after an empty Provider slot.
  */
 export const LAUNCH_SCENARIOS = {
   defaults: {
     stage: "dev-flow",
-    env: { ...DEFAULT_KEY_ENV },
+    env: { ...slotEnv("dev-flow"), ...DEFAULT_KEY_ENV },
     expectedCommand: defaultCommand("dev-flow"),
   },
   "provider-switch": {
     stage: "dev-flow",
-    env: { DEV_ENV_PROVIDER: "openrouter", ...providerKeyEnv("openrouter") },
+    env: { ...openRouterSlotEnv("dev-flow"), ...providerKeyEnv("openrouter") },
     // The environment carries the key under the provider's own variable; the
-    // injected command is the provider's plain default-pin command.
-    expectedCommand: piCommand({ ...defaultPin("dev-flow"), provider: "openrouter" }),
+    // injected command is the provider's own slot command.
+    expectedCommand: piCommand({
+      provider: "openrouter",
+      model: openRouterSlotEnv("dev-flow").DEV_ENV_MODEL_DEV_FLOW,
+      effort: DEFAULTS.stages.DEV_FLOW.effort,
+    }),
   },
   "per-stage-retune": {
     env: {
+      ...slotEnv("dev-flow", {
+        DEV_ENV_MODEL_DEV_FLOW: `${DEFAULT_PROVIDER}/deepseek-v4.1`,
+        DEV_ENV_EFFORT_DEV_FLOW: "high",
+      }),
       ...DEFAULT_KEY_ENV,
-      DEV_ENV_MODEL_DEV_FLOW: "anthropic/claude-opus-5",
-      DEV_ENV_EFFORT_DEV_FLOW: "high",
     },
     runs: [
       {
         stage: "dev-flow",
-        expectedCommand: piCommand({
-          ...defaultPin("dev-flow"),
-          model: "anthropic/claude-opus-5",
-          effort: "high",
-        }),
+        expectedCommand:
+          `opencode run --model ${DEFAULT_PROVIDER}/deepseek-v4.1 --variant high '${FIXTURE.pointers}'`,
       },
-      // The sibling stage keeps its own default pins under the same env.
-      { stage: "create-pr", expectedCommand: defaultCommand("create-pr") },
+      // The sibling stage has no saved assignment in this env: its slot
+      // launches with no model and no effort, never the per-stage default.
+      {
+        stage: "create-pr",
+        expectedCommand: `opencode run '${FIXTURE.pointers}'`,
+      },
     ],
   },
-  "agent-switch": {
+  "fallback-slot": {
     stage: "dev-flow",
-    env: { ...DEFAULT_KEY_ENV, DEV_ENV_AGENT_DEV_FLOW: "grok-build" },
-    // Grok Build's documented headless shape `grok -p --model <m> --effort <e>`
-    // with the bare model id (ADR-0011): the fixture spells today's dev-flow
-    // bare id out as its own independent expectation, not re-derived from the pin.
-    expectedCommand:
-      `grok -p --model glm-5.3 ` +
-      `--effort ${defaultPin("dev-flow").effort} '${FIXTURE.pointers}'`,
+    env: {
+      DEV_ENV_PROVIDER: "",
+      DEV_ENV_PROVIDER_FALLBACK_1: "anthropic",
+      DEV_ENV_MODEL_FALLBACK_1_DEV_FLOW: "anthropic/claude-opus-5",
+      DEV_ENV_EFFORT_FALLBACK_1_DEV_FLOW: "high",
+    },
+    // Fallback 1 runs as Anthropic's Agent with fallback 1's own assignment.
+    expectedCommand: `claude -p --model claude-opus-5 --effort high '${FIXTURE.pointers}'`,
   },
 };
 
@@ -130,23 +177,16 @@ export const INVALID_VALUE_CASES = [
   {
     name: "provider",
     variable: "DEV_ENV_PROVIDER",
-    env: { ...DEFAULT_KEY_ENV, DEV_ENV_PROVIDER: "wat" },
+    env: { ...slotEnv("dev-flow"), ...DEFAULT_KEY_ENV, DEV_ENV_PROVIDER: "wat" },
     badValue: "wat",
     allowed: PROVIDERS,
   },
   {
     name: "effort",
     variable: "DEV_ENV_EFFORT_DEV_FLOW",
-    env: { ...DEFAULT_KEY_ENV, DEV_ENV_EFFORT_DEV_FLOW: "turbo" },
+    env: { ...slotEnv("dev-flow"), ...DEFAULT_KEY_ENV, DEV_ENV_EFFORT_DEV_FLOW: "turbo" },
     badValue: "turbo",
     allowed: EFFORTS,
-  },
-  {
-    name: "agent",
-    variable: "DEV_ENV_AGENT_DEV_FLOW",
-    env: { ...DEFAULT_KEY_ENV, DEV_ENV_AGENT_DEV_FLOW: "gemini" },
-    badValue: "gemini",
-    allowed: AGENTS,
   },
 ];
 
@@ -157,14 +197,13 @@ export function launchRuns(scenario) {
 
 /** User-managed auth cases: the provider API-key variable is unset or blank. */
 function missingKeyCase(name, env) {
-  const provider = DEFAULTS.provider;
-  const keyVariable = PROVIDER_KEY_VARS[provider];
+  const keyVariable = PROVIDER_KEY_VARS[DEFAULT_PROVIDER];
   return { name, env, keyVariable };
 }
 
 export const MISSING_KEY_CASES = [
-  missingKeyCase("unset", {}),
-  missingKeyCase("whitespace-only", { [PROVIDER_KEY_VARS[DEFAULTS.provider]]: "   " }),
+  missingKeyCase("unset", { ...slotEnv("dev-flow") }),
+  missingKeyCase("whitespace-only", { ...slotEnv("dev-flow"), [PROVIDER_KEY_VARS[DEFAULT_PROVIDER]]: "   " }),
 ];
 
 /**
@@ -173,9 +212,9 @@ export const MISSING_KEY_CASES = [
  */
 export const FALLBACK_SCENARIO = {
   stage: "dev-flow",
-  provider: DEFAULTS.provider,
-  keyVariable: PROVIDER_KEY_VARS[DEFAULTS.provider],
-  env: { ...DEFAULT_KEY_ENV },
+  provider: DEFAULT_PROVIDER,
+  keyVariable: PROVIDER_KEY_VARS[DEFAULT_PROVIDER],
+  env: { ...slotEnv("dev-flow"), ...DEFAULT_KEY_ENV },
   // No bootstrap flags: the helper asks the API for an anchor terminal.
   ids: {},
   fetchError: "fetch failed: ECONNREFUSED",
@@ -184,9 +223,9 @@ export const FALLBACK_SCENARIO = {
 
 /**
  * The grill route's scenarios: the default pin (model, effort, the grill
- * agent's adapterId) and an agent switch to `claude-code`. The default
- * adapterId is read through `AGENT_COMMANDS` — the same table the route reads
- * — so the assertion is about the wiring, not a copied pin.
+ * agent's adapterId) and an agent switch to `claude-code`. During the
+ * transition the grill still resolves a per-stage agent; ADR-0019's ticket
+ * moves it onto the Provider's Agent.
  */
 export const GRILL_SCENARIOS = {
   defaults: {

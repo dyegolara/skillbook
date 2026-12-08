@@ -17,6 +17,7 @@ import {
   agentEnvironment,
   buildResumeCommand,
   buildRetryWrapper,
+  buildSlotCommand,
   buildStageCommand,
   buildTerminalInput,
   chainCore,
@@ -38,6 +39,7 @@ import {
   shellQuote,
   stageLabel,
   stagePin,
+  stagePins,
   stageSentinel,
   stripAnsi,
   wakeHelperPath,
@@ -46,8 +48,11 @@ import {
   AGENTS,
   AGENT_COMMANDS,
   DEFAULTS,
+  PROVIDER_AGENTS,
   PROVIDER_KEY_VARS,
+  PROVIDER_SLOTS,
   buildAgentCommand,
+  providerAgent,
   stageKey,
 } from "./env-defaults.mjs";
 import { grillPin } from "./open-grill-session.mjs";
@@ -62,16 +67,49 @@ const STAGE_KEY_BY_NAME = {
 };
 const LAUNCH_STAGES = Object.keys(STAGE_KEY_BY_NAME);
 
-/** The stage's default pins in `stagePin`'s shape, read from the defaults module. */
+/**
+ * The definition's default Provider id — the prefix of the DEV_FLOW model.
+ * No Provider literal: the tests read the definition.
+ */
+const DEFAULT_PROVIDER = DEFAULTS.stages.DEV_FLOW.model.split("/")[0];
+
+/** The first slot's pin for a stage, in `stagePin`'s shape, read from the defaults module. */
 function defaultPin(stage) {
   const pin = DEFAULTS.stages[STAGE_KEY_BY_NAME[stage]];
-  return { provider: DEFAULTS.provider, model: pin.model, effort: pin.effort, agent: pin.agent };
+  return { provider: DEFAULT_PROVIDER, model: pin.model, effort: pin.effort, agent: providerAgent(DEFAULT_PROVIDER) };
 }
 
-/** Today's exact `pi` command shape, expressed from the defaults module's values. */
-function piCommand(stage, pointers) {
-  const pin = defaultPin(stage);
+/** A filled first slot for the stage, from the definition's own values. */
+function slotEnv(stage, overrides = {}) {
+  const key = STAGE_KEY_BY_NAME[stage];
+  const pin = DEFAULTS.stages[key];
+  return {
+    DEV_ENV_PROVIDER: DEFAULT_PROVIDER,
+    [`DEV_ENV_MODEL_${key}`]: pin.model,
+    [`DEV_ENV_EFFORT_${key}`]: pin.effort,
+    ...overrides,
+  };
+}
+
+/** The openrouter slot for a stage: its Agent is `pi` and its model carries an openrouter prefix. */
+function openRouterSlotEnv(stage, overrides = {}) {
+  const key = STAGE_KEY_BY_NAME[stage];
+  return slotEnv(stage, {
+    DEV_ENV_PROVIDER: "openrouter",
+    [`DEV_ENV_MODEL_${key}`]: `openrouter/${DEFAULTS.stages[key].model.split("/").at(-1)}`,
+    ...overrides,
+  });
+}
+
+/** The `pi` command shape, expressed from the caller's values. */
+function piCommand(pin, pointers) {
   return `pi --print --provider ${pin.provider} --model ${pin.model} --thinking ${pin.effort} ${shellQuote(pointers)}`;
+}
+
+/** The default slot's command: opencode's documented headless shape. */
+function defaultCommand(stage, pointers) {
+  const pin = defaultPin(stage);
+  return `opencode run --model ${pin.model} --variant ${pin.effort} ${shellQuote(pointers)}`;
 }
 
 // The worktree the wrapper tests resume from; the resume command cds into it.
@@ -81,13 +119,17 @@ const WORKTREE_PATH = "/work/tree";
 const NO_ENV = {};
 
 /** A hostile caller env used to prove API keys are not forwarded to agents. */
-const LAUNCH_ENV = { [PROVIDER_KEY_VARS[DEFAULTS.provider]]: "sk-test" };
+const LAUNCH_ENV = { DEV_ENV_PROVIDER: "openrouter", [PROVIDER_KEY_VARS.openrouter]: "sk-test" };
+
+/** The wrapper tests' environment: an openrouter slot, whose Agent is `pi`. */
+const WRAPPER_ENV = openRouterSlotEnv("dev-flow");
+const CODE_REVIEW_WRAPPER_ENV = openRouterSlotEnv("code-review-loop");
 
 /** The deprecated `opencode-go` Provider key spelling, still read during the transition. */
 const DEPRECATED_KEY_VARIABLE = "OPENCODE_GO_API_KEY";
 
-function resumeCommand(stage, spec, pointers) {
-  return buildResumeCommand({ stage, spec, pointers, worktreePath: WORKTREE_PATH });
+function resumeCommand(stage, spec, pointers, env = NO_ENV) {
+  return buildResumeCommand({ stage, spec, pointers, worktreePath: WORKTREE_PATH, env });
 }
 
 // --- the pins: env-defaults plus DEV_ENV_* ---
@@ -124,43 +166,120 @@ test("the launch guard rejects the grill stage while the grill helper's grillPin
   });
 });
 
-test("stagePin resolves each stage to the defaults module's pins with no DEV_ENV_* set", () => {
-  for (const stage of LAUNCH_STAGES) assert.deepEqual(stagePin(stage, NO_ENV), defaultPin(stage));
+test("an order with no filled slot does not launch: the error names the missing provider", () => {
+  for (const stage of LAUNCH_STAGES) {
+    assert.throws(() => stagePin(stage, NO_ENV), /no provider slot is filled .*DEV_ENV_PROVIDER/);
+    assert.throws(() => buildStageCommand(stage, "pointers", NO_ENV), /no provider slot is filled/);
+  }
 });
 
-test("a set DEV_ENV_ wins for provider, model, effort and agent", () => {
+test("stagePin resolves the first filled slot's Provider, its stage assignment and its Agent", () => {
+  for (const stage of LAUNCH_STAGES) assert.deepEqual(stagePin(stage, slotEnv(stage)), defaultPin(stage));
+});
+
+test("a filled slot resolves its own stage model and effort", () => {
   assert.deepEqual(
     stagePin("dev-flow", {
       DEV_ENV_PROVIDER: "anthropic",
       DEV_ENV_MODEL_DEV_FLOW: "anthropic/claude-opus-5",
       DEV_ENV_EFFORT_DEV_FLOW: "high",
-      DEV_ENV_AGENT_DEV_FLOW: "claude-code",
     }),
     { provider: "anthropic", model: "anthropic/claude-opus-5", effort: "high", agent: "claude-code" }
   );
 });
 
-test("whitespace-only DEV_ENV_ values read as unset and the defaults apply", () => {
-  assert.deepEqual(
-    stagePin("dev-flow", {
-      DEV_ENV_PROVIDER: "  ",
-      DEV_ENV_MODEL_DEV_FLOW: "\t",
-      DEV_ENV_EFFORT_DEV_FLOW: " ",
-      DEV_ENV_AGENT_DEV_FLOW: "\n",
-    }),
-    defaultPin("dev-flow")
+test("a set DEV_ENV_AGENT_<STAGE> changes nothing and errors nothing", () => {
+  const slot = slotEnv("dev-flow");
+  const expected = stagePin("dev-flow", slot);
+  for (const agent of [undefined, "", "gemini", "cursor-cli", "claude-code"]) {
+    assert.deepEqual(stagePin("dev-flow", { ...slot, DEV_ENV_AGENT_DEV_FLOW: agent }), expected, String(agent));
+    assert.equal(
+      buildStageCommand("dev-flow", "pointers", { ...slot, DEV_ENV_AGENT_DEV_FLOW: agent }),
+      buildStageCommand("dev-flow", "pointers", slot),
+      String(agent)
+    );
+  }
+});
+
+test("a slot that omits its model launches with no model flag; its effort still rides", () => {
+  const env = { DEV_ENV_PROVIDER: "openrouter", DEV_ENV_EFFORT_DEV_FLOW: "high" };
+  assert.equal(stagePin("dev-flow", env).model, null);
+  assert.equal(
+    buildStageCommand("dev-flow", "pointers", env),
+    `pi --print --provider openrouter --thinking high 'pointers'`
   );
 });
 
-test("an off-list provider, effort or agent is a hard error naming the variable", () => {
+test("a slot that omits its effort launches with no effort flag; the per-stage default is not substituted", () => {
+  const env = { DEV_ENV_PROVIDER: "openrouter", DEV_ENV_MODEL_DEV_FLOW: "openrouter/glm-5.3" };
+  assert.equal(stagePin("dev-flow", env).effort, null);
+  assert.equal(
+    buildStageCommand("dev-flow", "pointers", env),
+    `pi --print --provider openrouter --model openrouter/glm-5.3 'pointers'`
+  );
+  assert.ok(!buildStageCommand("dev-flow", "pointers", env).includes(DEFAULTS.stages.DEV_FLOW.effort));
+});
+
+test("an empty slot is skipped and the next filled slot launches", () => {
+  const env = {
+    DEV_ENV_PROVIDER: "   ",
+    DEV_ENV_PROVIDER_FALLBACK_1: "",
+    DEV_ENV_PROVIDER_FALLBACK_2: "anthropic",
+    DEV_ENV_MODEL_FALLBACK_2_DEV_FLOW: "anthropic/claude-opus-5",
+    DEV_ENV_EFFORT_FALLBACK_2_DEV_FLOW: "xhigh",
+  };
+  assert.deepEqual(stagePin("dev-flow", env), {
+    provider: "anthropic",
+    model: "anthropic/claude-opus-5",
+    effort: "xhigh",
+    agent: "claude-code",
+  });
+});
+
+test("each slot reads its own model and effort variables", () => {
+  const env = {
+    DEV_ENV_PROVIDER: "openrouter",
+    DEV_ENV_MODEL_DEV_FLOW: "openrouter/first",
+    DEV_ENV_EFFORT_DEV_FLOW: "high",
+    DEV_ENV_PROVIDER_FALLBACK_1: "anthropic",
+    DEV_ENV_MODEL_FALLBACK_1_DEV_FLOW: "anthropic/second",
+    DEV_ENV_EFFORT_FALLBACK_1_DEV_FLOW: "xhigh",
+  };
+  assert.equal(buildStageCommand("dev-flow", "pointers", env), `pi --print --provider openrouter --model openrouter/first --thinking high 'pointers'`);
+  assert.equal(stagePins("dev-flow", env)[1].model, "anthropic/second");
+  assert.equal(stagePins("dev-flow", env)[1].effort, "xhigh");
+});
+
+test("a crossed model id fails that slot before the program starts and names the model and Provider", () => {
+  const env = { DEV_ENV_PROVIDER: "openrouter", DEV_ENV_MODEL_DEV_FLOW: "anthropic/claude-opus-5" };
+  assert.throws(
+    () => buildStageCommand("dev-flow", "pointers", env),
+    /model id "anthropic\/claude-opus-5" does not belong to provider "openrouter"/
+  );
+  assert.equal(stagePins("dev-flow", env)[0].problem, 'model id "anthropic/claude-opus-5" does not belong to provider "openrouter"');
+});
+
+test("an order that repeats a Provider across slots is accepted and runs the filled slots in order", () => {
+  const env = {
+    DEV_ENV_PROVIDER: "openrouter",
+    DEV_ENV_PROVIDER_FALLBACK_1: "openrouter",
+    DEV_ENV_PROVIDER_FALLBACK_2: "openrouter",
+  };
+  assert.deepEqual(
+    stagePins("dev-flow", env).map((slot) => slot.provider),
+    ["openrouter", "openrouter", "openrouter"]
+  );
+});
+
+test("an off-list provider or effort is a hard error naming its variable", () => {
   assert.throws(() => buildStageCommand("dev-flow", "pointers", { DEV_ENV_PROVIDER: "wat" }), /DEV_ENV_PROVIDER/);
   assert.throws(
-    () => buildStageCommand("dev-flow", "pointers", { DEV_ENV_EFFORT_DEV_FLOW: "turbo" }),
+    () => buildStageCommand("dev-flow", "pointers", { ...slotEnv("dev-flow"), DEV_ENV_EFFORT_DEV_FLOW: "turbo" }),
     /DEV_ENV_EFFORT_DEV_FLOW/
   );
   assert.throws(
-    () => buildStageCommand("dev-flow", "pointers", { DEV_ENV_AGENT_DEV_FLOW: "gemini" }),
-    /DEV_ENV_AGENT_DEV_FLOW/
+    () => buildStageCommand("dev-flow", "pointers", { DEV_ENV_PROVIDER_FALLBACK_1: "wat" }),
+    /DEV_ENV_PROVIDER_FALLBACK_1/
   );
 });
 
@@ -192,27 +311,26 @@ test("commandWithPointer quotes the explicit pointers and shell-tokenizes the re
   );
 });
 
-test("buildStageCommand pins provider, model, effort and quotes the pointers", () => {
+test("buildStageCommand pins the slot's provider, model, effort and quotes the pointers", () => {
   assert.equal(
-    buildStageCommand("code-review-loop", "the maintainer's pointers", NO_ENV),
-    piCommand("code-review-loop", "the maintainer's pointers")
+    buildStageCommand("code-review-loop", "the maintainer's pointers", slotEnv("code-review-loop")),
+    defaultCommand("code-review-loop", "the maintainer's pointers")
   );
 });
 
 test("pointers with an embedded single quote are shell-quoted safely", () => {
   assert.equal(shellQuote("it's #55"), "'it'\\''s #55'");
   assert.equal(
-    buildStageCommand("create-pr", "the maintainer's pointers", NO_ENV),
-    piCommand("create-pr", "the maintainer's pointers")
+    buildStageCommand("create-pr", "the maintainer's pointers", slotEnv("create-pr")),
+    defaultCommand("create-pr", "the maintainer's pointers")
   );
 });
 
-test("a DEV_ENV_-set environment builds the command from the resolved pins through that agent's row", () => {
+test("a filled slot builds the command through its Provider's Agent row", () => {
   const env = {
     DEV_ENV_PROVIDER: "anthropic",
     DEV_ENV_MODEL_DEV_FLOW: "anthropic/claude-opus-5",
     DEV_ENV_EFFORT_DEV_FLOW: "xhigh",
-    DEV_ENV_AGENT_DEV_FLOW: "claude-code",
     ANTHROPIC_API_KEY: "sk-ant",
   };
   assert.equal(
@@ -221,28 +339,23 @@ test("a DEV_ENV_-set environment builds the command from the resolved pins throu
   );
 });
 
-test("every AGENT_COMMANDS row builds the stage command from its binary and args", () => {
-  for (const agent of AGENTS) {
-    const pin = defaultPin("dev-flow");
-    const argv = buildAgentCommand(agent, {
-      provider: pin.provider,
-      model: pin.model,
-      effort: pin.effort,
-      pointers: "pointers",
-    });
+test("each Provider's slot launches that Provider's Agent", () => {
+  for (const provider of Object.keys(PROVIDER_AGENTS)) {
+    const agent = providerAgent(provider);
+    const pin = { provider, model: `${provider}/model-x`, effort: "high", pointers: "pointers" };
     assert.equal(
-      buildStageCommand("dev-flow", "pointers", { DEV_ENV_AGENT_DEV_FLOW: agent }),
-      commandWithPointer(argv, "pointers"),
-      agent
+      buildSlotCommand({ ...pin, agent }, "pointers"),
+      commandWithPointer(buildAgentCommand(agent, pin), "pointers"),
+      provider
     );
   }
 });
 
-test("the pointers travel as one shell-quoted argument for every agent row", () => {
+test("the pointers travel as one shell-quoted argument for every Agent row", () => {
   const pointers = "read the report at /tmp/review report's path.md";
   for (const agent of AGENTS) {
     assert.ok(
-      buildStageCommand("dev-flow", pointers, { DEV_ENV_AGENT_DEV_FLOW: agent }).endsWith(shellQuote(pointers)),
+      commandWithPointer(buildAgentCommand(agent, { provider: "openrouter", model: "openrouter/x", effort: "high", pointers }), pointers).endsWith(shellQuote(pointers)),
       agent
     );
   }
@@ -251,20 +364,24 @@ test("the pointers travel as one shell-quoted argument for every agent row", () 
 // --- provider authentication remains user-managed ---
 
 test("the built command carries no key and no variable prefix, whatever the environment holds", () => {
-  const keyVariable = PROVIDER_KEY_VARS[DEFAULTS.provider];
-  const keyed = buildStageCommand("dev-flow", "pointers", { [keyVariable]: "sk-test" });
-  assert.equal(keyed, piCommand("dev-flow", "pointers"));
-  assert.equal(keyed, buildStageCommand("dev-flow", "pointers", NO_ENV), "the key's presence changes nothing");
+  const keyVariable = PROVIDER_KEY_VARS[DEFAULT_PROVIDER];
+  const keyed = buildStageCommand("dev-flow", "pointers", { ...openRouterSlotEnv("dev-flow"), [keyVariable]: "sk-test" });
+  assert.equal(keyed, piCommand({ ...defaultPin("dev-flow"), provider: "openrouter", model: openRouterSlotEnv("dev-flow").DEV_ENV_MODEL_DEV_FLOW }, "pointers"));
+  assert.equal(
+    keyed,
+    buildStageCommand("dev-flow", "pointers", openRouterSlotEnv("dev-flow")),
+    "the key's presence changes nothing"
+  );
   assert.ok(!keyed.includes("API_KEY"), "no key variable rides the command");
   assert.ok(!keyed.includes("sk-test"), "no key value rides the command");
 });
 
 test("every stage's command is byte-identical whether the provider's key resolves or not", () => {
-  const keyVariable = PROVIDER_KEY_VARS[DEFAULTS.provider];
+  const keyVariable = PROVIDER_KEY_VARS[DEFAULT_PROVIDER];
   for (const stage of LAUNCH_STAGES) {
     assert.equal(
-      buildStageCommand(stage, "pointers", {}),
-      buildStageCommand(stage, "pointers", { [keyVariable]: "sk-test" }),
+      buildStageCommand(stage, "pointers", { DEV_ENV_PROVIDER: "openrouter" }),
+      buildStageCommand(stage, "pointers", { DEV_ENV_PROVIDER: "openrouter", [keyVariable]: "sk-test" }),
       stage
     );
   }
@@ -288,19 +405,20 @@ test("agentEnvironment strips provider API keys but preserves ordinary variables
 test("agentEnvironment drops both the documented and the deprecated provider key spellings", () => {
   const env = {
     PATH: "/bin",
-    [PROVIDER_KEY_VARS[DEFAULTS.provider]]: "sk-documented",
+    [PROVIDER_KEY_VARS[DEFAULT_PROVIDER]]: "sk-documented",
     [DEPRECATED_KEY_VARIABLE]: "sk-legacy",
   };
   assert.deepEqual(agentEnvironment(env), { PATH: "/bin" });
 });
 
 test("a resolved, a missing and a whitespace-only provider key change nothing about the launch input", async () => {
-  const keyVariable = PROVIDER_KEY_VARS[DEFAULTS.provider];
+  const keyVariable = PROVIDER_KEY_VARS[DEFAULT_PROVIDER];
+  const slot = openRouterSlotEnv("dev-flow");
   const envs = [
-    { [keyVariable]: "sk-resolved" },
-    {},
-    { [keyVariable]: "   " },
-    { [DEPRECATED_KEY_VARIABLE]: "sk-legacy" },
+    { ...slot, [keyVariable]: "sk-resolved" },
+    { ...slot },
+    { ...slot, [keyVariable]: "   " },
+    { ...slot, [DEPRECATED_KEY_VARIABLE]: "sk-legacy" },
   ];
   const inputs = [];
   for (const env of envs) {
@@ -332,7 +450,7 @@ test("an API launch does not require the caller's API key; authentication is use
   const result = await main(
     ["dev-flow", "55", "pointers", "--repo-id", "r", "--worktree-id", "w", "--task-id", "t"],
     {
-      env: NO_ENV,
+      env: LAUNCH_ENV,
       apiBase: "http://api.test",
       fetchImpl,
       spawnImpl,
@@ -345,10 +463,10 @@ test("an API launch does not require the caller's API key; authentication is use
 });
 
 test("a whitespace-only provider API key does not block the user-managed offline fallback", async () => {
-  const keyVariable = PROVIDER_KEY_VARS[DEFAULTS.provider];
+  const keyVariable = PROVIDER_KEY_VARS[DEFAULT_PROVIDER];
   const { spawnImpl, calls: spawnCalls } = spawnRecorder();
   const result = await main(["dev-flow", "55", "pointers"], {
-    env: { [keyVariable]: "   " },
+    env: { ...openRouterSlotEnv("dev-flow"), [keyVariable]: "   " },
     apiBase: "http://127.0.0.1:1",
     fetchImpl: async () => {
       throw new Error("fetch failed");
@@ -363,8 +481,8 @@ test("a whitespace-only provider API key does not block the user-managed offline
 
 test("buildTerminalInput terminates the injected retry wrapper with a newline", () => {
   assert.equal(
-    buildTerminalInput("dev-flow", "55", "pointers", WORKTREE_PATH, NO_ENV),
-    `${buildRetryWrapper("dev-flow", "55", "pointers", WORKTREE_PATH, NO_ENV)}\n`
+    buildTerminalInput("dev-flow", "55", "pointers", WORKTREE_PATH, WRAPPER_ENV),
+    `${buildRetryWrapper("dev-flow", "55", "pointers", WORKTREE_PATH, WRAPPER_ENV)}\n`
   );
 });
 
@@ -376,7 +494,7 @@ test("chainCore builds the chain #<spec> <stage> core the sentinel and the FAILE
   assert.throws(() => chainCore("abc", "dev-flow"), { message: 'spec must be a number — got "abc"' });
   assert.ok(stageSentinel("55", "dev-flow").includes(chainCore("55", "dev-flow")));
   assert.ok(
-    buildRetryWrapper("dev-flow", "55", "pointers", WORKTREE_PATH, NO_ENV).includes(
+    buildRetryWrapper("dev-flow", "55", "pointers", WORKTREE_PATH, WRAPPER_ENV).includes(
       `FAILED: ${chainCore("55", "dev-flow")} gave up after ${RETRY_ATTEMPTS} attempts`
     )
   );
@@ -395,8 +513,8 @@ test("stageSentinel is the documented CHAIN-STAGE-START line and guards the spec
 });
 
 test("the wrapper prints the sentinel as its first action, before attempt 1", () => {
-  const wrapper = buildRetryWrapper("dev-flow", "55", "pointers", WORKTREE_PATH, NO_ENV);
-  const assignments = Object.entries(runPinEnvironment(NO_ENV))
+  const wrapper = buildRetryWrapper("dev-flow", "55", "pointers", WORKTREE_PATH, WRAPPER_ENV);
+  const assignments = Object.entries(runPinEnvironment(WRAPPER_ENV))
     .map(([name, value]) => `${name}=${shellQuote(value)}`)
     .join(" ");
   assert.ok(
@@ -408,7 +526,7 @@ test("the wrapper prints the sentinel as its first action, before attempt 1", ()
 
 test("sentinelSeen counts only a standalone sentinel line, never the echoed injection", () => {
   const sentinel = stageSentinel("55", "dev-flow");
-  const echoed = `user@host:~/worktree$ ${buildTerminalInput("dev-flow", "55", "pointers", WORKTREE_PATH, NO_ENV)}`;
+  const echoed = `user@host:~/worktree$ ${buildTerminalInput("dev-flow", "55", "pointers", WORKTREE_PATH, WRAPPER_ENV)}`;
   assert.equal(sentinelSeen(echoed, sentinel), false);
   assert.equal(sentinelSeen(`user@host:~/worktree$ \r\n${sentinel}\r\n`, sentinel), true);
   assert.equal(stripAnsi(`\u001b[32m${sentinel}\u001b[0m\r\n`), `${sentinel}\r\n`);
@@ -423,7 +541,7 @@ test("the verification constants are the recorded choices: 250 ms poll, 5000 ms 
 // --- the retry wrapper ---
 
 test("the retry wrapper attempts the command 5 times with doubling sleeps over a 10-minute window", () => {
-  const wrapper = buildRetryWrapper("dev-flow", "55", "pointers", WORKTREE_PATH, NO_ENV);
+  const wrapper = buildRetryWrapper("dev-flow", "55", "pointers", WORKTREE_PATH, WRAPPER_ENV);
   assert.equal(RETRY_ATTEMPTS, 5);
   assert.deepEqual(RETRY_SLEEPS_SECONDS, [40, 80, 160, 320]);
   assert.equal(RETRY_SLEEPS_SECONDS.reduce((total, seconds) => total + seconds, 0), 600);
@@ -434,8 +552,8 @@ test("the retry wrapper attempts the command 5 times with doubling sleeps over a
 });
 
 test("the pinned command sits inside the wrapper unchanged", () => {
-  const wrapper = buildRetryWrapper("dev-flow", "55", "pointers", WORKTREE_PATH, NO_ENV);
-  assert.ok(wrapper.includes(`do ${buildStageCommand("dev-flow", "pointers", NO_ENV)}; chain_status=$?;`));
+  const wrapper = buildRetryWrapper("dev-flow", "55", "pointers", WORKTREE_PATH, WRAPPER_ENV);
+  assert.ok(wrapper.includes(`do ${buildStageCommand("dev-flow", "pointers", WRAPPER_ENV)}; chain_status=$?;`));
 });
 
 test("the resume command re-enters the protected launch route from the worktree", () => {
@@ -467,10 +585,14 @@ test("only allowlisted non-secret pin overrides reach stage children and resume 
   };
   const pins = runPinEnvironment(env);
   const pinNames = [
-    "DEV_ENV_PROVIDER",
-    ...Object.keys(DEFAULTS.stages).flatMap((stage) =>
-      ["MODEL", "EFFORT", "AGENT"].map((field) => `DEV_ENV_${field}_${stage}`)
-    ),
+    ...PROVIDER_SLOTS.flatMap((slot) => [
+      slot.providerVar,
+      ...Object.keys(DEFAULTS.stages).flatMap((stage) => [
+        slot.modelVar.replace("<STAGE>", stage),
+        slot.effortVar.replace("<STAGE>", stage),
+      ]),
+    ]),
+    ...Object.keys(DEFAULTS.stages).map((stage) => `DEV_ENV_AGENT_${stage}`),
   ];
   assert.deepEqual(
     pins,
@@ -495,12 +617,11 @@ test("only allowlisted non-secret pin overrides reach stage children and resume 
   assert.ok(!resume.includes("ANTHROPIC_API_KEY"));
 });
 
-test("empty caller pins clear conflicting server overrides in child and resume environments", () => {
+test("empty caller pins clear conflicting server overrides, leaving an empty order that does not launch", () => {
   const serverEnv = {
     DEV_ENV_PROVIDER: "openai",
     DEV_ENV_MODEL_DEV_FLOW: "openai/server-model",
     DEV_ENV_EFFORT_DEV_FLOW: "high",
-    DEV_ENV_AGENT_DEV_FLOW: "codex",
   };
   const callerPins = runPinEnvironment({
     DEV_ENV_PROVIDER: " ",
@@ -510,7 +631,10 @@ test("empty caller pins clear conflicting server overrides in child and resume e
   });
   const childEnv = { ...serverEnv, ...callerPins };
 
-  assert.equal(buildStageCommand("dev-flow", "pointers", childEnv), buildStageCommand("dev-flow", "pointers", NO_ENV));
+  assert.throws(
+    () => buildStageCommand("dev-flow", "pointers", childEnv),
+    /no provider slot is filled/
+  );
   const resume = buildResumeCommand({
     stage: "dev-flow",
     spec: "55",
@@ -523,13 +647,13 @@ test("empty caller pins clear conflicting server overrides in child and resume e
 });
 
 test("the give-up marker names the spec, the stage and the launch-helper resume command on one line each", () => {
-  const wrapper = buildRetryWrapper("code-review-loop", "55", "pointers", WORKTREE_PATH, NO_ENV);
+  const wrapper = buildRetryWrapper("code-review-loop", "55", "pointers", WORKTREE_PATH, CODE_REVIEW_WRAPPER_ENV);
   const resume = buildResumeCommand({
     stage: "code-review-loop",
     spec: "55",
     pointers: "pointers",
     worktreePath: WORKTREE_PATH,
-    env: NO_ENV,
+    env: CODE_REVIEW_WRAPPER_ENV,
   });
   assert.ok(wrapper.includes(shellQuote("FAILED: chain #55 code-review-loop gave up after 5 attempts")));
   assert.ok(wrapper.includes(shellQuote(`FAILED: resume with: ${resume}`)));
@@ -544,13 +668,15 @@ test("the give-up marker names the spec, the stage and the launch-helper resume 
 });
 
 test("the wrapper actuates the wake through the sibling helper's absolute path and the resume command", () => {
-  const wrapper = buildRetryWrapper("dev-flow", "55", "pointers", WORKTREE_PATH, NO_ENV);
+  const wrapper = buildRetryWrapper("dev-flow", "55", "pointers", WORKTREE_PATH, WRAPPER_ENV);
   const wakePath = wakeHelperPath();
   assert.equal(wakePath, fileURLToPath(new URL("./open-wake-session.mjs", import.meta.url)));
   assert.ok(
-    wrapper.includes(`node ${shellQuote(wakePath)} dev-flow 55 ${shellQuote(resumeCommand("dev-flow", "55", "pointers"))};`)
+    wrapper.includes(
+      `node ${shellQuote(wakePath)} dev-flow 55 ${shellQuote(resumeCommand("dev-flow", "55", "pointers", WRAPPER_ENV))};`
+    )
   );
-  assert.ok(!wrapper.includes(`node ${shellQuote(wakePath)} dev-flow 55 ${shellQuote(buildStageCommand("dev-flow", "pointers", NO_ENV))};`));
+  assert.ok(!wrapper.includes(`node ${shellQuote(wakePath)} dev-flow 55 ${shellQuote(buildStageCommand("dev-flow", "pointers", WRAPPER_ENV))};`));
 });
 
 test("each launching skill runs its helpers from an isolated installed folder", async () => {
@@ -1170,7 +1296,7 @@ test("the spec argument builds the label — never the anchor terminal's label",
   const lines = [];
 
   const result = await main(["code-review-loop", "77", "the maintainer's pointers"], {
-    env: NO_ENV,
+    env: LAUNCH_ENV,
     apiBase: "http://api.test",
     fetchImpl,
     worktreePath,
@@ -1196,7 +1322,13 @@ test("the spec argument builds the label — never the anchor terminal's label",
   assert.equal(input.url, "http://api.test/terminal/input");
   assert.deepEqual(input.body, {
     terminalId: "term-new",
-    input: buildTerminalInput("code-review-loop", "77", "the maintainer's pointers", worktreePath, NO_ENV),
+    input: buildTerminalInput(
+      "code-review-loop",
+      "77",
+      "the maintainer's pointers",
+      worktreePath,
+      LAUNCH_ENV
+    ),
   });
 });
 
@@ -1240,7 +1372,7 @@ test("caller API keys never ride the API request or launched input", async () =>
 test("an alias-only caller key never rides the API request or launched input", async () => {
   const worktreePath = "/work/tree";
   const terminals = [{ worktreePath, label: "Terminal 1", repoId: "r", worktreeId: "w", taskId: "t" }];
-  const env = { [DEPRECATED_KEY_VARIABLE]: "sk-legacy" };
+  const env = { ...openRouterSlotEnv("dev-flow"), [DEPRECATED_KEY_VARIABLE]: "sk-legacy" };
   const { fetchImpl, calls, inputs } = mockKeplerApi({ terminals, terminalEnv: env });
 
   const result = await main(["dev-flow", "55", "pointers"], {
@@ -1449,7 +1581,7 @@ test("an unknown stage fails hard before any launch path is taken", async () => 
 test("invalid stage pins fail before any API request or spawn", async () => {
   for (const env of [
     { ...LAUNCH_ENV, DEV_ENV_EFFORT_DEV_FLOW: "turbo" },
-    { ...LAUNCH_ENV, DEV_ENV_AGENT_DEV_FLOW: "gemini" },
+    { ...LAUNCH_ENV, DEV_ENV_MODEL_DEV_FLOW: "anthropic/claude-opus-5" },
   ]) {
     let fetched = false;
     const { spawnImpl, calls: spawnCalls } = spawnRecorder();
@@ -1464,7 +1596,7 @@ test("invalid stage pins fail before any API request or spawn", async () => {
         spawnImpl,
         write: () => {},
       }),
-      /DEV_ENV_(EFFORT|AGENT)_DEV_FLOW/
+      /DEV_ENV_EFFORT_DEV_FLOW|does not belong to provider/
     );
     assert.equal(fetched, false);
     assert.equal(spawnCalls.length, 0);
@@ -1496,7 +1628,7 @@ test("an invalid spec argument fails hard before any launch path is taken", asyn
   const { spawnImpl, calls: spawnCalls } = spawnRecorder();
   await assert.rejects(
     main(["dev-flow", "spec-55", "pointers"], {
-      env: NO_ENV,
+      env: LAUNCH_ENV,
       apiBase: "http://api.test",
       fetchImpl: async () => {
         fetched = true;
@@ -1542,13 +1674,13 @@ test("a connection-level fetch rejection falls back to nohup and preserves error
   assert.equal(args[0], "-c");
   assert.equal(args[1], `nohup ${buildStageCommand("dev-flow", "pointers", LAUNCH_ENV)} > /tmp/skillbook-dev-flow-pi.log 2>&1 &`);
   assert.equal(options.detached, true);
-  assert.equal(options.env[PROVIDER_KEY_VARS[DEFAULTS.provider]], undefined);
+  assert.equal(options.env[PROVIDER_KEY_VARS[DEFAULT_PROVIDER]], undefined);
 });
 
 test("the detached fallback strips an alias-only provider key from the agent environment", async () => {
   const { spawnImpl, calls: spawnCalls } = spawnRecorder();
   const result = await main(["dev-flow", "55", "pointers"], {
-    env: { [DEPRECATED_KEY_VARIABLE]: "sk-legacy" },
+    env: { ...openRouterSlotEnv("dev-flow"), [DEPRECATED_KEY_VARIABLE]: "sk-legacy" },
     apiBase: "http://127.0.0.1:1",
     fetchImpl: async () => {
       throw new Error("fetch failed");
@@ -1916,14 +2048,14 @@ function stubEnvironment({ failTimes = 0, wakeStatus = 0 } = {}) {
 }
 
 function runWrapper(stage, spec, pointers, env) {
-  return spawnSync("bash", ["-c", buildRetryWrapper(stage, spec, pointers, WORKTREE_PATH, NO_ENV)], { encoding: "utf8", env });
+  return spawnSync("bash", ["-c", buildRetryWrapper(stage, spec, pointers, WORKTREE_PATH, WRAPPER_ENV)], { encoding: "utf8", env });
 }
 
 test("after 5 failed attempts the wrapper prints the marker and actuates the wake", () => {
   const { dir, log, env } = stubEnvironment({ failTimes: 5 });
   try {
     const result = runWrapper("dev-flow", "55", "pointers", env);
-    const resume = resumeCommand("dev-flow", "55", "pointers");
+    const resume = resumeCommand("dev-flow", "55", "pointers", WRAPPER_ENV);
     assert.equal(result.status, 0);
     assert.deepEqual(readFileSync(log, "utf8").trim().split("\n"), [
       "pi attempt 1",
@@ -1971,9 +2103,12 @@ test("a failed wake leaves the marker printed and the helper's failure visible",
     assert.equal(result.status, 7);
     assert.ok(result.stdout.startsWith(`${stageSentinel("55", "dev-flow")}\n`));
     assert.match(result.stdout, /FAILED: chain #55 dev-flow gave up after 5 attempts\n/);
-    assert.match(result.stdout, /FAILED: resume with: cd '\/work\/tree' && export DEV_ENV_PROVIDER='' .* && node '.*launch-stage\.mjs' dev-flow 55 /);
+    assert.match(result.stdout, /FAILED: resume with: cd '\/work\/tree' && export DEV_ENV_PROVIDER='openrouter' .* && node '.*launch-stage\.mjs' dev-flow 55 /);
     assert.match(result.stderr, /wake-stub/);
-    assert.match(readFileSync(log, "utf8"), /wake .*open-wake-session\.mjs dev-flow 55 cd '\/work\/tree' && export DEV_ENV_PROVIDER='' .* && node '.*launch-stage\.mjs'/);
+    assert.match(
+      readFileSync(log, "utf8"),
+      /wake .*open-wake-session\.mjs dev-flow 55 cd '\/work\/tree' && export DEV_ENV_PROVIDER='openrouter' .* && node '.*launch-stage\.mjs'/
+    );
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

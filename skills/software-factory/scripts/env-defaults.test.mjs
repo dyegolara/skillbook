@@ -8,6 +8,7 @@ import {
   PROVIDERS,
   PROVIDER_AGENTS,
   PROVIDER_KEY_VARS,
+  PROVIDER_SLOTS,
   allProviderKeyNames,
   buildAgentCommand,
   providerAgent,
@@ -17,6 +18,7 @@ import {
   resolveModel,
   resolveProvider,
   resolveProviderKey,
+  resolveProviderSlots,
   resolveValue,
 } from "./env-defaults.mjs";
 
@@ -33,7 +35,7 @@ const TODAYS_PINS = {
 };
 
 test("DEFAULTS carries today's pins exactly", () => {
-  assert.deepEqual(DEFAULTS, TODAYS_PINS);
+  assert.deepEqual(DEFAULTS, { stages: TODAYS_PINS.stages });
 });
 
 test("the allowed lists are exactly the ticket's", () => {
@@ -178,8 +180,8 @@ test("a value outside the allowed list is a hard error naming the variable and t
   );
 });
 
-test("resolveProvider: default, set and off-list", () => {
-  assert.equal(resolveProvider({}), "opencode-go");
+test("resolveProvider has no default; a set value is checked and off-list is a hard error", () => {
+  assert.equal(resolveProvider({}), null, "an empty order is not filled with a default Provider");
   assert.equal(resolveProvider({ DEV_ENV_PROVIDER: "anthropic" }), "anthropic");
   assert.throws(
     () => resolveProvider({ DEV_ENV_PROVIDER: "wat" }),
@@ -190,6 +192,101 @@ test("resolveProvider: default, set and off-list", () => {
       return true;
     }
   );
+});
+
+test("resolveProviderSlots: filled slots in order, empty slots skipped", () => {
+  const env = {
+    DEV_ENV_PROVIDER: "  ",
+    DEV_ENV_PROVIDER_FALLBACK_1: "openrouter",
+    DEV_ENV_MODEL_FALLBACK_1_DEV_FLOW: "openrouter/x",
+    DEV_ENV_PROVIDER_FALLBACK_2: "anthropic",
+    DEV_ENV_EFFORT_FALLBACK_2_DEV_FLOW: "high",
+  };
+  const slots = resolveProviderSlots("DEV_FLOW", env);
+  assert.deepEqual(
+    slots.map(({ key, provider, agent, model, effort }) => ({ key, provider, agent, model, effort })),
+    [
+      { key: "fallback_1", provider: "openrouter", agent: "pi", model: "openrouter/x", effort: null },
+      { key: "fallback_2", provider: "anthropic", agent: "claude-code", model: null, effort: "high" },
+    ]
+  );
+});
+
+test("resolveProviderSlots: each slot reads its own stage variables", () => {
+  const env = {
+    DEV_ENV_PROVIDER: "openrouter",
+    DEV_ENV_MODEL_DEV_FLOW: "openrouter/first",
+    DEV_ENV_EFFORT_DEV_FLOW: "high",
+    DEV_ENV_PROVIDER_FALLBACK_1: "opencode-go",
+    DEV_ENV_MODEL_FALLBACK_1_DEV_FLOW: "opencode-go/second",
+    DEV_ENV_EFFORT_FALLBACK_1_DEV_FLOW: "max",
+    DEV_ENV_PROVIDER_FALLBACK_2: "openai",
+    DEV_ENV_MODEL_FALLBACK_2_DEV_FLOW: "openai/third",
+  };
+  const slots = resolveProviderSlots("DEV_FLOW", env);
+  assert.deepEqual(
+    slots.map(({ provider, model, effort, modelVar, effortVar }) => ({ provider, model, effort, modelVar, effortVar })),
+    [
+      {
+        provider: "openrouter",
+        model: "openrouter/first",
+        effort: "high",
+        modelVar: "DEV_ENV_MODEL_DEV_FLOW",
+        effortVar: "DEV_ENV_EFFORT_DEV_FLOW",
+      },
+      {
+        provider: "opencode-go",
+        model: "opencode-go/second",
+        effort: "max",
+        modelVar: "DEV_ENV_MODEL_FALLBACK_1_DEV_FLOW",
+        effortVar: "DEV_ENV_EFFORT_FALLBACK_1_DEV_FLOW",
+      },
+      {
+        provider: "openai",
+        model: "openai/third",
+        effort: null,
+        modelVar: "DEV_ENV_MODEL_FALLBACK_2_DEV_FLOW",
+        effortVar: "DEV_ENV_EFFORT_FALLBACK_2_DEV_FLOW",
+      },
+    ]
+  );
+});
+
+test("resolveProviderSlots: a crossed model id is a slot problem naming the model and Provider", () => {
+  const [slot] = resolveProviderSlots("DEV_FLOW", {
+    DEV_ENV_PROVIDER: "openrouter",
+    DEV_ENV_MODEL_DEV_FLOW: "anthropic/claude-opus-5",
+  });
+  assert.equal(slot.problem, 'model id "anthropic/claude-opus-5" does not belong to provider "openrouter"');
+});
+
+test("resolveProviderSlots: a repeated Provider is accepted in order; off-list slots and efforts error", () => {
+  const repeated = resolveProviderSlots("DEV_FLOW", {
+    DEV_ENV_PROVIDER: "openrouter",
+    DEV_ENV_PROVIDER_FALLBACK_1: "openrouter",
+  });
+  assert.deepEqual(repeated.map((slot) => slot.provider), ["openrouter", "openrouter"]);
+  assert.throws(
+    () => resolveProviderSlots("DEV_FLOW", { DEV_ENV_PROVIDER_FALLBACK_1: "wat" }),
+    /DEV_ENV_PROVIDER_FALLBACK_1/
+  );
+  assert.throws(
+    () => resolveProviderSlots("DEV_FLOW", { DEV_ENV_PROVIDER: "openrouter", DEV_ENV_EFFORT_DEV_FLOW: "turbo" }),
+    /DEV_ENV_EFFORT_DEV_FLOW/
+  );
+});
+
+test("resolveProviderSlots: a model id with the Provider's slash prefix belongs to it", () => {
+  const [slot] = resolveProviderSlots("DEV_FLOW", {
+    DEV_ENV_PROVIDER: "nousresearch/portal",
+    DEV_ENV_MODEL_DEV_FLOW: "nousresearch/portal/hermes-4-405b",
+  });
+  assert.equal(slot.problem, null);
+  assert.equal(slot.agent, "hermes");
+});
+
+test("DEFAULTS carries no default Provider", () => {
+  assert.equal(Object.hasOwn(DEFAULTS, "provider"), false);
 });
 
 test("resolveModel: each stage defaults to today's pin", () => {

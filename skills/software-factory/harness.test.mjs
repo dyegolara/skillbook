@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { DEFAULTS, PROVIDER_KEY_VARS } from "./scripts/env-defaults.mjs";
 import {
   DEFAULT_KEY_ENV,
+  DEFAULT_PROVIDER,
   FALLBACK_SCENARIO,
   FIXTURE,
   FIXTURE_KEY,
@@ -12,8 +13,9 @@ import {
   LAUNCH_STAGE_NAMES,
   MISSING_KEY_CASES,
   defaultCommand,
-  defaultPin,
+  openRouterSlotEnv,
   piCommand,
+  slotEnv,
 } from "./harness/fixture_data.mjs";
 import { runPinEnvironment } from "./scripts/launch-stage.mjs";
 import { withRunPinContext } from "./scripts/open-grill-session.mjs";
@@ -40,7 +42,7 @@ function assertNoKeyInjected(command, { keyVariable, keyValue }) {
 
 test("provider API keys are not sent to Kepler or injected into any launch stage", async () => {
   for (const stage of LAUNCH_STAGE_NAMES) {
-    const out = await runLaunchFixture({ stage, env: DEFAULT_KEY_ENV });
+    const out = await runLaunchFixture({ stage, env: { ...slotEnv(stage), ...DEFAULT_KEY_ENV } });
     assert.equal(out.error, null, `${stage}: ${out.error?.message}`);
     assert.equal(out.result.path, "api", stage);
     assert.deepEqual(out.spawnCalls, [], `${stage}: the nohup fallback never runs`);
@@ -54,7 +56,7 @@ test("provider API keys are not sent to Kepler or injected into any launch stage
 });
 
 test("the fixture drives the real helper over loopback HTTP: start, input, buffer verification", async () => {
-  const out = await runLaunchFixture({ stage: "dev-flow", env: DEFAULT_KEY_ENV });
+  const out = await runLaunchFixture({ stage: "dev-flow", env: { ...slotEnv("dev-flow"), ...DEFAULT_KEY_ENV } });
   assert.match(out.apiBase, /^http:\/\/127\.0\.0\.1:\d+$/);
   assert.deepEqual(
     out.calls.map((call) => `${call.method} ${call.path}`),
@@ -81,8 +83,12 @@ test("provider switch selects its model provider without sending its API key", a
   assert.equal(command, scenario.expectedCommand);
   assert.equal(
     command,
-    piCommand({ ...defaultPin(scenario.stage), provider }),
-    "the provider's default-pin command shape, unchanged"
+    piCommand({
+      provider,
+      model: openRouterSlotEnv(scenario.stage).DEV_ENV_MODEL_DEV_FLOW,
+      effort: DEFAULTS.stages.DEV_FLOW.effort,
+    }),
+    "the provider's own slot command shape"
   );
   assertNoKeyInjected(command, { keyVariable, keyValue: FIXTURE_KEY });
   assert.ok(!out.input.includes("PROVIDER-CREDENTIAL-CHECK"), "no credential preflight runs");
@@ -164,14 +170,14 @@ test("pin overrides survive a handoff when the server environment differs", asyn
   );
 });
 
-test("agent switch: DEV_ENV_AGENT_DEV_FLOW=grok-build builds Grok Build's documented command shape", async () => {
-  const scenario = LAUNCH_SCENARIOS["agent-switch"];
+test("a filled fallback slot runs as its own Agent with that slot's assignment", async () => {
+  const scenario = LAUNCH_SCENARIOS["fallback-slot"];
   const out = await runLaunchFixture(scenario);
   assert.equal(out.error, null);
   const command = injectedCommand(out.input);
   assert.equal(command, scenario.expectedCommand);
-  assert.ok(command.startsWith("grok -p --model "));
-  assert.ok(!command.includes(`${DEFAULTS.provider}/`), "the bare model id carries no provider prefix");
+  assert.ok(command.startsWith("claude -p --model claude-opus-5 --effort high "));
+  assert.ok(!out.input.includes("DEV_ENV_PROVIDER='openrouter'"), "the empty Provider slot is never sent");
 });
 
 test("invalid value: a readable hard error names the variable and lists the allowed values", async () => {
@@ -214,7 +220,7 @@ test("fallback launches without forwarding the provider API key to the agent", a
   assert.equal(out.result.path, "nohup");
   assert.equal(out.result.reason, scenario.fetchError);
   assert.equal(out.result.command, scenario.expectedCommand);
-  assert.equal(out.result.log, `/tmp/skillbook-${scenario.stage}-pi.log`);
+  assert.equal(out.result.log, `/tmp/skillbook-${scenario.stage}-opencode.log`);
   assert.deepEqual(out.calls, [], "the injected fetch never reached the loopback fake");
   assert.deepEqual(out.inputs, [], "nothing is injected into a terminal");
   assert.equal(out.spawnCalls.length, 1, "exactly one detached spawn");
@@ -224,11 +230,11 @@ test("fallback launches without forwarding the provider API key to the agent", a
   assert.equal(args[0], "-c");
   assert.equal(
     args[1],
-    `nohup ${scenario.expectedCommand} > /tmp/skillbook-${scenario.stage}-pi.log 2>&1 &`,
+    `nohup ${scenario.expectedCommand} > /tmp/skillbook-${scenario.stage}-opencode.log 2>&1 &`,
     "nohup receives the launchable command, not a key assignment"
   );
-  assert.equal(args[1], `nohup ${defaultCommand(scenario.stage)} > /tmp/skillbook-${scenario.stage}-pi.log 2>&1 &`);
-  assert.match(args[1], /^nohup pi --print --provider /, "nohup's command argument starts with the binary");
+  assert.equal(args[1], `nohup ${defaultCommand(scenario.stage)} > /tmp/skillbook-${scenario.stage}-opencode.log 2>&1 &`);
+  assert.match(args[1], /^nohup opencode run /, "nohup's command argument starts with the binary");
   assertNoKeyInjected(args[1], { keyVariable, keyValue });
   assert.equal(options.detached, true);
   assert.equal(options.stdio, "ignore");
@@ -310,7 +316,10 @@ test("grill route: an agent switch uses the switched agent's adapterId with the 
 });
 
 test("fully offline: every captured request hit the loopback fake API and no fallback spawn ran", async () => {
-  const launch = await runLaunchFixture({ stage: "dev-flow", env: DEFAULT_KEY_ENV });
+  const launch = await runLaunchFixture({
+    stage: "dev-flow",
+    env: { ...slotEnv("dev-flow"), ...DEFAULT_KEY_ENV },
+  });
   const grill = await runGrillFixture({ env: {} });
 
   for (const out of [launch, grill]) {

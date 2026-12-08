@@ -16,8 +16,10 @@
  *                    introduced those bytes, not HEAD at generation time.
  *                    A consumer uses `source` to say which contract a saved
  *                    Stage assignment was validated against
- *   defaultProvider  `DEFAULTS.provider`
  *   providers        `PROVIDERS`, the allowed Providers
+ *   providerAgents   `PROVIDER_AGENTS`, the one Agent each Provider runs as
+ *   providerSlots    `PROVIDER_SLOTS`, the provider order's three slots and
+ *                    each slot's provider, model and effort variable names
  *   efforts          `EFFORTS`, the allowed Effort values
  *   agents           `AGENTS`, the allowed agents
  *   providerKeyVars  `PROVIDER_KEY_VARS`, each Provider's documented Provider
@@ -67,10 +69,11 @@ import {
   PROVIDERS,
   PROVIDER_AGENTS,
   PROVIDER_KEY_VARS,
+  PROVIDER_SLOTS,
 } from "../skills/software-factory/scripts/env-defaults.mjs";
 
 /** The artifact's schema version; bump only on a breaking schema change. */
-export const CONTRACT_VERSION = 1;
+export const CONTRACT_VERSION = 2;
 
 /** The generated artifact, relative to the repo root. */
 export const CONTRACT_FILE = "contracts/dev-env.contract.json";
@@ -150,9 +153,9 @@ export function buildContract(source) {
   return {
     contractVersion: CONTRACT_VERSION,
     ...(commit === null ? {} : { source: { repo, path, commit, sha256 } }),
-    defaultProvider: DEFAULTS.provider,
     providers: [...PROVIDERS],
     providerAgents: { ...PROVIDER_AGENTS },
+    providerSlots: PROVIDER_SLOTS.map((slot) => ({ ...slot })),
     efforts: [...EFFORTS],
     agents: [...AGENTS],
     providerKeyVars: { ...PROVIDER_KEY_VARS },

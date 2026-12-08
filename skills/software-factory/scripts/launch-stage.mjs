@@ -50,30 +50,44 @@ import {
   allProviderKeyNames,
   buildAgentCommand,
   DEFAULTS,
-  resolveAgent,
-  resolveEffort,
-  resolveModel,
-  resolveProvider,
+  PROVIDER_SLOTS,
+  resolveProviderSlots,
+  slotVariableName,
   stageKey,
 } from "./env-defaults.mjs";
 
 export const KEPLER_DATA_DIR = join(homedir(), ".kepler-server", "data");
 
 /**
- * The stage's resolved pins: `DEV_ENV_PROVIDER` (global) plus the stage's
- * `DEV_ENV_MODEL_<STAGE>`, `DEV_ENV_EFFORT_<STAGE>` and `DEV_ENV_AGENT_<STAGE>`,
- * each falling back to `env-defaults.mjs`'s `DEFAULTS`. With no `DEV_ENV_*`
- * set every value is today's pin. An unknown stage is a hard error before any
- * environment is read.
+ * The stage's filled Provider slots, in launch order (ADR-0019). Each slot
+ * carries its own stage model and effort, may omit either, and names the
+ * Agent its Provider runs as. An order with no filled slot is an empty array;
+ * the launch treats that as a hard error before a terminal starts. An unknown
+ * stage is a hard error before any environment is read.
+ */
+export function stagePins(stage, env = process.env) {
+  return resolveProviderSlots(stageKey(stage), env);
+}
+
+/** The one empty-order error: it names the provider the caller must set. */
+export function missingProviderError(stage) {
+  return new Error(
+    `no provider slot is filled for ${stage} — set DEV_ENV_PROVIDER, DEV_ENV_PROVIDER_FALLBACK_1 or DEV_ENV_PROVIDER_FALLBACK_2`
+  );
+}
+
+/**
+ * The first filled slot's pin, in the shape `buildStageCommand` takes. A
+ * crossed model id is a hard error here; the retry wrapper steps past such a
+ * slot, so only the single-command callers (the detached fallback) see this
+ * error.
  */
 export function stagePin(stage, env = process.env) {
-  const key = stageKey(stage);
-  return {
-    provider: resolveProvider(env),
-    model: resolveModel(key, env),
-    effort: resolveEffort(key, env),
-    agent: resolveAgent(key, env),
-  };
+  const slots = stagePins(stage, env);
+  if (slots.length === 0) throw missingProviderError(stage);
+  const [slot] = slots;
+  if (slot.problem) throw new Error(slot.problem);
+  return { provider: slot.provider, model: slot.model, effort: slot.effort, agent: slot.agent };
 }
 
 export function shellQuote(value) {
@@ -110,31 +124,60 @@ export function commandWithPointer(argv, pointers) {
 }
 
 /**
- * The stage's pinned command, built through the resolved agent's
+ * One slot's pinned command, built through the slot Agent's
  * `AGENT_COMMANDS` row (`buildAgentCommand`) and shell-quoted for injection.
- * One pin object is born here — `stagePin`'s resolved provider, model, effort
- * and agent plus the pointers — and travels whole to `buildAgentCommand`: the
- * rows destructure the fields they build with (`pointers` above all) and
- * ignore a field they do not name (`agent`). With no `DEV_ENV_*` set the
- * resolved pins are today's defaults, so the string is byte-identical to the
- * old fixed-pin command. The launch never checks the Provider key and never
- * inspects the terminal for a login prompt (ADR-0018): a missing account shows
- * up as the program failing, or as a prompt that stays on screen. The command
- * never carries a key; the child environment strips every Provider key
- * variable.
+ * The slot's provider, model, effort and agent plus the pointers travel whole
+ * to the builder: the rows destructure the fields they build with and drop a
+ * flag a slot omits. The command never carries a key; the child environment
+ * strips every Provider key variable (ADR-0018).
+ */
+export function buildSlotCommand(slot, pointers) {
+  return commandWithPointer(
+    buildAgentCommand(slot.agent, {
+      provider: slot.provider,
+      model: slot.model,
+      effort: slot.effort,
+      pointers,
+    }),
+    pointers
+  );
+}
+
+/**
+ * The first filled slot's pinned command — the shape a single-command caller
+ * (the detached fallback) uses. The retry wrapper builds every slot's command
+ * so it can step; this function is the one-slot form. The launch never checks
+ * the Provider key and never inspects the terminal for a login prompt
+ * (ADR-0018). An empty order names the missing provider; a crossed model id
+ * names the model and the Provider.
  */
 export function buildStageCommand(stage, pointers, env = process.env) {
-  const pin = { ...stagePin(stage, env), pointers };
-  return commandWithPointer(buildAgentCommand(pin.agent, pin), pointers);
+  const slots = stagePins(stage, env);
+  if (slots.length === 0) throw missingProviderError(stage);
+  const [slot] = slots;
+  if (slot.problem) throw new Error(slot.problem);
+  return buildSlotCommand(slot, pointers);
 }
 
 /**
  * The retry wrapper's parameters: five attempts with a doubling backoff whose
  * four sleeps sum to 600 seconds — a ten-minute give-up window. Explicit, not
- * jittered, so a stage launch is deterministic.
+ * jittered, so a stage launch is deterministic. The retry loop runs on one
+ * slot after work has begun.
  */
 export const RETRY_ATTEMPTS = 5;
 export const RETRY_SLEEPS_SECONDS = [40, 80, 160, 320];
+
+/**
+ * The work-begun signal (ADR-0020): a program that exits non-zero within its
+ * first `WORK_BEGUN_SECONDS` of wall-clock life failed before the stage began
+ * its work, so the wrapper steps to the next filled slot. A program that
+ * exits after the window stays on that Provider with today's retries and
+ * wake. A login prompt does not exit, so the chain never steps while one is
+ * on screen. The window is explicit and injectable so the wrapper tests can
+ * drive both sides without waiting.
+ */
+export const WORK_BEGUN_SECONDS = 60;
 
 /**
  * The post-injection check's parameters: the wrapper prints the sentinel as
@@ -274,11 +317,21 @@ export function launchHelperPath() {
   return fileURLToPath(new URL("./launch-stage.mjs", import.meta.url));
 }
 
+/**
+ * The carried pin environment: every slot's Provider variable plus its stage
+ * model and effort names, and the per-stage agent names the transition still
+ * carries. Slot variables travel so a resumed launch re-resolves the same
+ * order; the set is allowlisted and non-secret.
+ */
 const RUN_PIN_ENV_NAMES = [
-  "DEV_ENV_PROVIDER",
-  ...Object.keys(DEFAULTS.stages).flatMap((stage) =>
-    ["MODEL", "EFFORT", "AGENT"].map((field) => `DEV_ENV_${field}_${stage}`)
-  ),
+  ...PROVIDER_SLOTS.flatMap((slot) => [
+    slot.providerVar,
+    ...Object.keys(DEFAULTS.stages).flatMap((stage) => [
+      slotVariableName(slot.modelVar, stage),
+      slotVariableName(slot.effortVar, stage),
+    ]),
+  ]),
+  ...Object.keys(DEFAULTS.stages).map((stage) => `DEV_ENV_AGENT_${stage}`),
 ];
 
 /** The allowlisted, non-secret pin overrides carried to a child stage. */
@@ -322,8 +375,10 @@ export function buildResumeCommand({ stage, spec, pointers, worktreePath, env = 
  * exit status are never swallowed. The pinned command inside stays unchanged;
  * the resume command is the launch-helper invocation, so a resume re-enters
  * the retry wrapper and the helper's post-injection check. The command is
- * the stage's resolved pins, whatever its agent, because every pin resolves
- * from `env-defaults.mjs` plus `DEV_ENV_*`.
+ * the first filled slot's pins, whatever its Agent, because every pin
+ * resolves from `env-defaults.mjs` plus `DEV_ENV_*`. An order with no filled
+ * slot is a hard error before any terminal starts; a crossed model id is a
+ * hard error naming the model and the Provider.
  */
 export function buildRetryWrapper(stage, spec, pointers, worktreePath, env = process.env) {
   const command = buildStageCommand(stage, pointers, env); // the stage's pinned command, unchanged inside
@@ -787,14 +842,14 @@ export async function launchInTerminal({
 }
 
 /**
- * The fallback path: the detached `nohup pi` launch, stdout/stderr in
- * /tmp/skillbook-<stage>-pi.log. Provider authentication is user-managed; the
+ * The fallback path: the detached `nohup` launch of the first filled slot's
+ * command, stdout/stderr in /tmp/skillbook-<stage>-<agent>.log. Provider authentication is user-managed; the
  * child inherits the resolved pins and ordinary environment but not
  * credential-like environment variables.
  */
 export function launchDetached({ stage, pointers, spawnImpl = spawn, env = process.env }) {
   const command = buildStageCommand(stage, pointers, env);
-  const log = `/tmp/skillbook-${stage}-pi.log`;
+  const log = `/tmp/skillbook-${stage}-${stagePin(stage, env).agent}.log`;
   const child = spawnImpl("sh", ["-c", `nohup ${command} > ${log} 2>&1 &`], {
     detached: true,
     stdio: "ignore",

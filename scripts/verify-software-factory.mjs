@@ -464,8 +464,9 @@ function parseQuotedFields(fieldsText) {
 /**
  * Read `DEFAULTS` from env-defaults.mjs source text — the verifier follows the
  * file, never importing the module it verifies. Contract: `export const
- * DEFAULTS = { provider: "...", stages: { <STAGE>: { model: "...", effort:
- * "...", agent: "..." } } }` with quoted string fields.
+ * DEFAULTS = { stages: { <STAGE>: { model: "...", effort: "...", agent:
+ * "..." } } }` with quoted string fields. There is no default Provider
+ * (ADR-0019): the Provider order comes from the slot variables.
  */
 function parseDefaults(text) {
   const declaration = text.indexOf("export const DEFAULTS");
@@ -474,9 +475,8 @@ function parseDefaults(text) {
   if (objectStart === -1) return null;
   const body = bracedBlock(text, objectStart);
   if (body === null) return null;
-  const provider = /provider\s*:\s*"([^"]*)"/.exec(body)?.[1];
   const stagesMatch = /stages\s*:\s*\{/.exec(body);
-  if (provider === undefined || !stagesMatch) return null;
+  if (!stagesMatch) return null;
   const stagesBody = bracedBlock(body, body.indexOf("{", stagesMatch.index));
   if (stagesBody === null) return null;
 
@@ -486,7 +486,7 @@ function parseDefaults(text) {
   while ((entry = entryPattern.exec(stagesBody)) !== null) {
     stages[entry[1]] = parseQuotedFields(entry[2]);
   }
-  return Object.keys(stages).length > 0 ? { provider, stages } : null;
+  return Object.keys(stages).length > 0 ? { stages } : null;
 }
 
 /**
@@ -768,7 +768,11 @@ function checkPinnedCommand(problems, text, defaultsText) {
     problems.push(`${HELPER_FILE}: missing the buildStageCommand pinned-command builder`);
     return;
   }
-  if (!body.includes("buildAgentCommand")) {
+  const slotBody = functionBody(text, "buildSlotCommand");
+  const buildsThroughRows =
+    body.includes("buildAgentCommand") ||
+    (body.includes("buildSlotCommand") && (slotBody ?? "").includes("buildAgentCommand"));
+  if (!buildsThroughRows) {
     problems.push(`${HELPER_FILE}: pinned command does not build through the AGENT_COMMANDS rows`);
   }
   const piRow = agentCommandRow(defaultsText, "pi");
