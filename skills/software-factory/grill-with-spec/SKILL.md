@@ -26,7 +26,7 @@ code-review-loop → (dev-flow | create-pr | this skill)`. The full map is in
 
 ## Status terminal
 
-A pi stage prints nothing until it finishes, so the chain keeps a live view in
+A headless stage prints nothing until it finishes, so the chain keeps a live view in
 its own Kepler terminal: `chain #<spec>: status` runs a plain bash loop —
 branch log, fix tickets, chain terminals, failed stages — refreshed every
 30 seconds. The failed-stages check skips the status terminal itself and
@@ -162,8 +162,8 @@ Call the Skill tool for `handoff-step`, compacting this conversation for the
 dev-flow stage. The doc carries pointers only: the spec issue, the ADRs,
 `GLOSSARY.md`, the worktree.
 
-Start dev-flow in a new session. It is a pi stage, so launch it through the
-pack helper from the shared worktree, per [ADR-0006](../../../docs/adr/0006-chain-skills-cross-model-handoffs.md).
+Start dev-flow in a new session on the stage's agent, and launch it through
+the pack helper from the shared worktree, per [ADR-0006](../../../docs/adr/0006-chain-skills-cross-model-handoffs.md).
 The helper's bootstrap ids are the triple the [Status terminal](#status-terminal)
 snippet echoed in step 3 — `CHAIN-IDS <repoId> <worktreeId> <taskId>` — so
 substitute those echoed values for the placeholders and pass all three flags
@@ -233,7 +233,8 @@ Both entries follow the same rules, and so does every later stage:
 - Context travels as pointers to durable artifacts — the spec issue, tickets,
   ADRs, `GLOSSARY.md`, the review report — never as conversation.
 - Every stage is a new session. No stage inherits this session's context.
-- The pi stages launch through the pack helper from the shared worktree:
+- Each launch stage runs as the stage's agent and launches through the pack
+  helper from the shared worktree:
   `node "<skill-dir>/scripts/launch-stage.mjs" <stage> <spec> '<pointers>'`.
   The helper starts a visible `chain #<spec>: <stage>` Kepler terminal, injects
   the stage's pinned command under a retry wrapper and prints the terminal id.
@@ -248,7 +249,8 @@ Both entries follow the same rules, and so does every later stage:
   API and never after
   `POST /terminal/start` succeeded — a reachable API never silently degrades —
   and it preserves `error.message` while reporting which path it took.
-- Every spawned `pi` command — the stage launch and each sub-agent — carries
+- When the stage's agent is pi, every spawned `pi` command — the stage launch
+  and each sub-agent — carries
   an explicit `--provider`, `--model` and `--thinking`; never rely on pi's
   ambient default (the kimi-k3 incident: three un-pinned spawns burned the
   most expensive model in the account — the ambient default is an environment

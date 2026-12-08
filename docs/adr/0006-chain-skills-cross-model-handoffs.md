@@ -157,7 +157,8 @@ context is not independent.
   '<resume command>'` — not a failure mode of `open-grill-session.mjs`,
   because the wake has its own label, prompt and session config and a
   mode flag would couple two routes in one module. It creates an
-  opencode session on the task, labels it `chain #<spec>: wake —
+  opencode session on the task (ADR-0016 is the current rule for the wake's
+  agent), labels it `chain #<spec>: wake —
   <stage>` (spec and stage are explicit arguments, never parsed from
   another label), and sends the wake prompt — `WAKE NOTICE — this session is
   a notice for the maintainer; do not run any command or tool. The chain
@@ -167,7 +168,10 @@ context is not independent.
   turn, so the prompt forbids tools and names the maintainer as the actor,
   instead of inviting the wake session to resume the chain itself. It pins
   no model or effort: the wake is a notice on the task, not a stage, so
-  the pin-every-spawn rule does not reach it. Ids reuse the launch
+  the pin-every-spawn rule does not reach it. Amended 2026-12-07,
+  maintainer decision (ADR-0016): the wake opens on the exhausted stage's
+  agent. It no longer creates an opencode session by default. It still
+  pins no model or effort. Ids reuse the launch
   helper's anchor and bootstrap flags. A connection-level failure
   before a session exists is the only fallback, and it prints
   `error.message` plus the resume command so it is never lost; every

@@ -102,7 +102,7 @@ function commitPath(root, relativePath, message) {
 test("the committed artifact records the source-touching commit on this history", () => {
   const { source } = readCommitted();
   assert.equal(source.repo, "dyegolara/skillbook");
-  assert.equal(source.commit, "fc569b7b81d5bd76b9eff227f88c306c75bfacf6");
+  assert.equal(source.commit, "5e5fe7c19b03f0ee1ebaf4ba73c0aec3f2e15192");
   assert.equal(source.sha256, "d00d33191d20294bda7b05a853fef4bdf4f93cf7b5d8f81de4da66e0346d8055");
 
   const before = readFileSync(CONTRACT_PATH, "utf8");
@@ -126,7 +126,7 @@ test("buildContract records the source object it was given", () => {
   const source = {
     repo: "dyegolara/skillbook",
     path: SOURCE_PATH,
-    commit: "fc569b7b81d5bd76b9eff227f88c306c75bfacf6",
+    commit: "5e5fe7c19b03f0ee1ebaf4ba73c0aec3f2e15192",
     sha256: "d00d33191d20294bda7b05a853fef4bdf4f93cf7b5d8f81de4da66e0346d8055",
   };
   const contract = buildContract(source);

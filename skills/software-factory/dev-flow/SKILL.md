@@ -18,9 +18,9 @@ implementation. The stage is non-interactive: the spec is the authority, the
 blocking edges are the review, and there is no granularity quiz.
 
 **Model pin**: `opencode-go/glm-5.3`, `--thinking max`. It runs headless as a
-pi session that the pack helper launches into a visible Kepler terminal from
-the shared worktree, started by `grill-with-spec` or directly with `/dev-flow`
-on a spec issue.
+session on the stage's agent that the pack helper launches into a visible
+Kepler terminal from the shared worktree, started by `grill-with-spec` or
+directly with `/dev-flow` on a spec issue.
 
 **Standalone entry**: `/dev-flow` without a task or a spec asks the user
 which one — the spec issue, or the tracker issue at hand — before it starts.
@@ -78,7 +78,8 @@ The chain's rules apply at this stage and every later one:
 - Context travels as pointers to durable artifacts — the spec issue, tickets,
   ADRs, `GLOSSARY.md`, the review report — never as conversation.
 - Every stage is a new session. No stage inherits this session's context.
-- The pi stages launch through the pack helper from the shared worktree:
+- Each launch stage runs as the stage's agent and launches through the pack
+  helper from the shared worktree:
   `node "<skill-dir>/scripts/launch-stage.mjs" <stage> <spec> '<pointers>'`.
   The helper starts a visible `chain #<spec>: <stage>` Kepler terminal, injects
   the stage's pinned command under a retry wrapper and prints the terminal id.
@@ -93,7 +94,8 @@ The chain's rules apply at this stage and every later one:
   API and never after
   `POST /terminal/start` succeeded — a reachable API never silently degrades —
   and it preserves `error.message` while reporting which path it took.
-- Every spawned `pi` command — the stage launch and each sub-agent — carries
+- When the stage's agent is pi, every spawned `pi` command — the stage launch
+  and each sub-agent — carries
   an explicit `--provider`, `--model` and `--thinking`; never rely on pi's
   ambient default (the kimi-k3 incident: three un-pinned spawns burned the
   most expensive model in the account — the ambient default is an environment

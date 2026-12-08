@@ -4,7 +4,7 @@ import { readFileSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { buildWakePrompt, main, wakeLabel } from "./open-wake-session.mjs";
-import { DEFAULTS } from "./env-defaults.mjs";
+import { AGENT_COMMANDS, DEFAULTS } from "./env-defaults.mjs";
 import { failureLines } from "./launch-stage.mjs";
 
 // A realistic pinned resume command, expressed from the defaults module (the
@@ -44,7 +44,8 @@ test("the wake-session helper delegates to the shared runSessionHelper and pins 
   assert.match(source, /import\s*{[^}]*\bstageKey\b[^}]*}\s*from\s*"\.\/env-defaults\.mjs"/); // the stage guard, from its real target
   assert.match(source, /import\s*{[^}]*\brunSessionHelper\b[^}]*}\s*from\s*"\.\/launch-stage\.mjs"/); // the shared route shell stays shared
   assert.doesNotMatch(source, /import\s*{[^}]*\bstageKey\b[^}]*}\s*from\s*"\.\/launch-stage\.mjs"/); // no pass-through route
-  assert.doesNotMatch(source, /\bresolve(?:Provider|Model|Effort|Agent|Key)\b/); // the wake resolves no pins at all
+  assert.match(source, /\bresolveAgent\b/); // the wake resolves the stage's agent only (ADR-0016)
+  assert.doesNotMatch(source, /\bresolve(?:Provider|Model|Effort|Key)\b/); // not model, effort, or provider
   assert.doesNotMatch(source, /\bsession-config-option\b/); // the wake pins nothing, by decision
   assert.doesNotMatch(source, /\breachApi\b/); // the shared shell owns the reach step now
   assert.doesNotMatch(source, /\bisConnectionError\b/); // and the never-fallback guard
@@ -71,7 +72,7 @@ test("the full flow creates, renames, and sends the wake prompt verbatim", async
       url: "http://api.test/agent/sessions",
       method: "POST",
       body: {
-        adapterId: "opencode",
+        adapterId: AGENT_COMMANDS.pi.adapterId,
         worktreePath: "/work/tree",
         repoId: "r",
         worktreeId: "w",
@@ -173,13 +174,51 @@ test("with no id flags the create body reuses the chain-labeled anchor terminal'
   assert.equal(calls[0].method, "GET");
   const create = calls.find((call) => call.url.endsWith("/agent/sessions"));
   assert.deepEqual(create.body, {
-    adapterId: "opencode",
+    adapterId: AGENT_COMMANDS.pi.adapterId,
     worktreePath,
     repoId: "repo-chain",
     worktreeId: "worktree-chain",
     taskId: "task-chain",
   });
 });
+
+test("with no DEV_ENV_AGENT_<STAGE> the session create names the stage default agent (pi)", async () => {
+  const { fetchImpl, calls } = mockAgentApi({ sessionId: "sess-pi" });
+  await main(["dev-flow", "55", RESUME_COMMAND, "--repo-id", "r", "--worktree-id", "w", "--task-id", "t"], {
+    env: {},
+    apiBase: "http://api.test",
+    fetchImpl,
+    write: () => {},
+  });
+  const create = calls.find((call) => call.url.endsWith("/agent/sessions"));
+  assert.equal(create.body.adapterId, AGENT_COMMANDS.pi.adapterId);
+  assert.equal(create.body.model, undefined);
+  assert.equal(create.body.effort, undefined);
+  assert.equal(calls.some((call) => call.url.endsWith("/agent/session-config-option")), false);
+});
+
+for (const { agent, stage, envKey } of [
+  { agent: "cursor-cli", stage: "dev-flow", envKey: "DEV_ENV_AGENT_DEV_FLOW" },
+  { agent: "codex", stage: "code-review-loop", envKey: "DEV_ENV_AGENT_CODE_REVIEW_LOOP" },
+  { agent: "claude-code", stage: "implement-spec", envKey: "DEV_ENV_AGENT_IMPLEMENT_SPEC" },
+  { agent: "grok", stage: "create-pr", envKey: "DEV_ENV_AGENT_CREATE_PR" },
+  { agent: "opencode", stage: "dev-flow", envKey: "DEV_ENV_AGENT_DEV_FLOW" },
+]) {
+  test(`with ${envKey}=${agent} the session create names the ${agent} adapter`, async () => {
+    const { fetchImpl, calls } = mockAgentApi({ sessionId: "sess-agent" });
+    await main([stage, "55", RESUME_COMMAND, "--repo-id", "r", "--worktree-id", "w", "--task-id", "t"], {
+      env: { [envKey]: agent },
+      apiBase: "http://api.test",
+      fetchImpl,
+      write: () => {},
+    });
+    const create = calls.find((call) => call.url.endsWith("/agent/sessions"));
+    assert.equal(create.body.adapterId, AGENT_COMMANDS[agent].adapterId);
+    assert.equal(create.body.model, undefined);
+    assert.equal(create.body.effort, undefined);
+    assert.equal(calls.some((call) => call.url.endsWith("/agent/session-config-option")), false);
+  });
+}
 
 test("explicit id flags bootstrap a fresh run with no terminal/list call", async () => {
   const { fetchImpl, calls } = mockAgentApi({

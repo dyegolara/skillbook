@@ -603,16 +603,17 @@ export function failureLines(toolName, error) {
 
 /**
  * The shared session-create orchestration for the two session routes (the
- * grill's pin step and the wake's plain create): create an opencode session on
- * the task, rename it to the route's label, run the route's optional pre-send
- * step, then send the route's prompt. The route-specific pieces are exactly
- * the label, the prompt and `beforeSend` — the routes keep those in their own
- * modules (ADR-0006's route separation). A create response without a
- * sessionId is a hard error before any session exists; every failure after
- * creation carries the session's id (`error.sessionId`) and is a hard error,
- * so a caller must never fall back once a session exists.
+ * grill's pin step and the wake's plain create): create a session on the task
+ * with the caller's adapter, rename it to the route's label, run the route's
+ * optional pre-send step, then send the route's prompt. The route-specific
+ * pieces are exactly the label, the prompt, the adapter and `beforeSend` —
+ * the routes keep those in their own modules (ADR-0006's route separation). A
+ * missing adapter is a hard error before any request. A create response
+ * without a sessionId is a hard error before any session exists; every failure
+ * after creation carries the session's id (`error.sessionId`) and is a hard
+ * error, so a caller must never fall back once a session exists.
  *
- * @param {{ label: string, prompt: string, beforeSend?: (sessionId: string) => Promise<void>, ids: TaskIds, worktreePath: string, apiBase: string, fetchImpl?: typeof fetch, adapterId?: string }} options
+ * @param {{ label: string, prompt: string, beforeSend?: (sessionId: string) => Promise<void>, ids: TaskIds, worktreePath: string, apiBase: string, fetchImpl?: typeof fetch, adapterId: string }} options
  * @returns {Promise<{ sessionId: string, label: string }>}
  */
 export async function createLabeledSession({
@@ -623,8 +624,9 @@ export async function createLabeledSession({
   worktreePath,
   apiBase,
   fetchImpl = fetch,
-  adapterId = "opencode",
+  adapterId,
 }) {
+  if (!adapterId) throw new Error("createLabeledSession requires adapterId");
   const created = await requestJson(fetchImpl, `${apiBase}/agent/sessions`, {
     method: "POST",
     headers: { "content-type": "application/json" },

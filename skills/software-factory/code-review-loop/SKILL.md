@@ -18,10 +18,10 @@ You did not write this code. Read durable artifacts only; do not reconstruct
 the implementer's reasoning from the handoff doc.
 
 **Model pin**: `opencode-go/mimo-v2.6-pro`, `--thinking high` — the model's
-highest available effort (`max` clamps to it). It runs headless as a pi
-session that the pack helper launches into a visible Kepler terminal from the
-shared worktree, started at the end of the implement-spec session or
-standalone with `/code-review-loop`.
+highest available effort (`max` clamps to it). It runs headless as a
+session on the stage's agent that the pack helper launches into a visible
+Kepler terminal from the shared worktree, started at the end of the
+implement-spec session or standalone with `/code-review-loop`.
 
 **Standalone entry**: `/code-review-loop` without a task or a spec asks the
 user which one — the spec issue, or the tracker issue at hand — before it
@@ -106,13 +106,13 @@ Classify the findings, then take exactly one route:
 Always call the Skill tool for `handoff-step` first, tailored to the chosen stage.
 It points at the review report, the spec issue, the tickets and the PR.
 
-- **dev-flow** — launch a new pi session:
+- **dev-flow** — launch a new session on the stage's agent:
 
   ```bash
   node "<skill-dir>/scripts/launch-stage.mjs" dev-flow <spec> 'Run the dev-flow skill for spec #<n>: read ~/.claude/skills/dev-flow/SKILL.md or ~/.agents/skills/dev-flow/SKILL.md and follow it. Do not call the Skill tool for dev-flow. Read the handoff doc at <path> and the review report at <path>. Publish the findings as fix tickets.'
   ```
 
-- **create-pr** — launch a new pi session:
+- **create-pr** — launch a new session on the stage's agent:
 
   ```bash
   node "<skill-dir>/scripts/launch-stage.mjs" create-pr <spec> 'Run the create-pr skill for spec #<n>: read ~/.claude/skills/create-pr/SKILL.md or ~/.agents/skills/create-pr/SKILL.md and follow it. Do not call the Skill tool for create-pr. Read the handoff doc at <path> and the review report at <path>.'
@@ -125,8 +125,8 @@ It points at the review report, the spec issue, the tickets and the PR.
   node "<skill-dir>/scripts/open-grill-session.mjs" <spec> '<re-entry prompt>'
   ```
 
-  The helper creates the opencode session on the task, labels it `chain
-  #<spec>: grill-with-spec`, pins its model and effort, and sends the re-entry
+  The helper creates, on the task, a session on the grill's agent, labels it
+  `chain #<spec>: grill-with-spec`, pins its model and effort, and sends the re-entry
   prompt — so a fresh grilling session lands `unread` on the maintainer's
   task. The re-entry prompt tells that session to read
   ~/.claude/skills/grill-with-spec/SKILL.md or
@@ -155,7 +155,8 @@ The chain's rules apply at this stage and every later one:
 - Context travels as pointers to durable artifacts — the spec issue, tickets,
   ADRs, `GLOSSARY.md`, the review report — never as conversation.
 - Every stage is a new session. No stage inherits this session's context.
-- The pi stages launch through the pack helper from the shared worktree:
+- Each launch stage runs as the stage's agent and launches through the pack
+  helper from the shared worktree:
   `node "<skill-dir>/scripts/launch-stage.mjs" <stage> <spec> '<pointers>'`.
   The helper starts a visible `chain #<spec>: <stage>` Kepler terminal, injects
   the stage's pinned command under a retry wrapper and prints the terminal id.
@@ -170,7 +171,8 @@ The chain's rules apply at this stage and every later one:
   API and never after
   `POST /terminal/start` succeeded — a reachable API never silently degrades —
   and it preserves `error.message` while reporting which path it took.
-- Every spawned `pi` command — the stage launch and each sub-agent — carries
+- When the stage's agent is pi, every spawned `pi` command — the stage launch
+  and each sub-agent — carries
   an explicit `--provider`, `--model` and `--thinking`; never rely on pi's
   ambient default (the kimi-k3 incident: three un-pinned spawns burned the
   most expensive model in the account — the ambient default is an environment
