@@ -77,7 +77,7 @@ from npm, no files vendored:
 
 ```bash
 npm install          # fetches lnurl-auth + nostr-auth from the npm registry
-npm run verify       # checks every reference resolves (npm / skills.sh / ClawHub)
+npm run verify       # contract, channel references, pstack and software-factory pack contracts
 ```
 
 </details>

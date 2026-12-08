@@ -24,11 +24,15 @@
  * second timeout, a close failure or a start failure is a hard error carrying
  * `error.message`. Closing the wedged terminal is what makes the
  * no-double-launch guarantee structural — a late first injection cannot run
- * a second stage command in a closed terminal. On exhaustion the
- * wrapper prints the FAILED marker (stage, spec, the exact resume command —
- * the launch-helper invocation, so a resume re-enters the retry wrapper and
- * the helper's post-injection check, never the bare pinned command)
- * into the buffer and actuates the sibling wake helper; the terminal stays
+ * a second stage command in a closed terminal. The wrapper walks the filled
+ * Provider slots in order: a program that fails before the stage has begun
+ * its work (its first minute) steps to the next slot, a later failure stays
+ * on its Provider for the retries. On the last failure the wrapper prints the
+ * FAILED marker (Provider, launch error, stage, spec, the exact resume
+ * command — the launch-helper invocation, so a resume re-enters the retry
+ * wrapper and the helper's post-injection check, never the bare pinned
+ * command) into the buffer and actuates the sibling wake helper on that
+ * slot's Agent; the terminal stays
  * open after the stage exits, and its buffer is the stage log. The detached
  * `nohup` fallback fires only on a connection-level failure to the terminal
  * API — never after `POST /terminal/start` succeeded, so a reachable API
@@ -77,17 +81,23 @@ export function missingProviderError(stage) {
 }
 
 /**
- * The first filled slot's pin, in the shape `buildStageCommand` takes. A
- * crossed model id is a hard error here; the retry wrapper steps past such a
- * slot, so only the single-command callers (the detached fallback) see this
- * error.
+ * The first usable filled slot's pin, in the shape `buildStageCommand`
+ * takes: a crossed model id is skipped like the retry wrapper skips it. Only
+ * when every filled slot is crossed does this throw, naming the first
+ * problem.
  */
 export function stagePin(stage, env = process.env) {
+  const slot = firstUsableSlot(stage, env);
+  return { provider: slot.provider, model: slot.model, effort: slot.effort, agent: slot.agent };
+}
+
+/** The first filled slot without a problem; an empty or all-crossed order throws. */
+function firstUsableSlot(stage, env) {
   const slots = stagePins(stage, env);
   if (slots.length === 0) throw missingProviderError(stage);
-  const [slot] = slots;
-  if (slot.problem) throw new Error(slot.problem);
-  return { provider: slot.provider, model: slot.model, effort: slot.effort, agent: slot.agent };
+  const slot = slots.find((candidate) => !candidate.problem);
+  if (!slot) throw new Error(slots[0].problem);
+  return slot;
 }
 
 export function shellQuote(value) {
@@ -144,19 +154,15 @@ export function buildSlotCommand(slot, pointers) {
 }
 
 /**
- * The first filled slot's pinned command — the shape a single-command caller
- * (the detached fallback) uses. The retry wrapper builds every slot's command
- * so it can step; this function is the one-slot form. The launch never checks
- * the Provider key and never inspects the terminal for a login prompt
- * (ADR-0018). An empty order names the missing provider; a crossed model id
- * names the model and the Provider.
+ * The first usable filled slot's pinned command — the shape a single-command
+ * caller (the detached fallback) uses. The retry wrapper builds every slot's
+ * command so it can step; this function is the one-slot form. The launch never
+ * checks the Provider key and never inspects the terminal for a login prompt
+ * (ADR-0018). An empty order names the missing provider; an order whose every
+ * filled slot has a crossed model id names the first problem.
  */
 export function buildStageCommand(stage, pointers, env = process.env) {
-  const slots = stagePins(stage, env);
-  if (slots.length === 0) throw missingProviderError(stage);
-  const [slot] = slots;
-  if (slot.problem) throw new Error(slot.problem);
-  return buildSlotCommand(slot, pointers);
+  return buildSlotCommand(firstUsableSlot(stage, env), pointers);
 }
 
 /**
@@ -370,10 +376,12 @@ export function buildResumeCommand({ stage, spec, pointers, worktreePath, env = 
  * Each slot runs up to `RETRY_ATTEMPTS` times with the doubling backoff. A
  * program that exits non-zero inside its first `workBegunSeconds` of life
  * failed before the stage began its work: the wrapper steps to the next
- * filled slot. A program that exits after that window stays on its Provider
- * with the retries. A slot whose model id crossed the Provider fails before
- * the program starts and steps too. An empty slot is never in this list. On
- * the last failure the wrapper prints the FAILED marker — spec, stage, the
+ * filled slot. That signal latches for the slot: once an attempt has run past
+ * the window, later failures stay on that Provider with the retries. A slot whose model id crossed the Provider fails before
+ * the program starts and steps too. An empty slot is never in this list. The
+ * command text keeps its shell quoting inside `chain_command`, so the wrapper
+ * runs it through `eval` instead of letting a variable expansion re-split it.
+ * On the last failure the wrapper prints the FAILED marker — spec, stage, the
  * slot's Provider and launch error, then the exact resume command, one
  * greppable line each — into the terminal buffer, then actuates the wake on
  * the failing slot's Agent (`--agent`); the wake's output and exit status are
@@ -422,13 +430,15 @@ export function buildRetryWrapper(
     'if [ -n "$chain_problem" ]; then ' +
     "chain_status=1; chain_reason=$chain_problem; chain_outcome=3; " +
     "else " +
+    "chain_begun=0; " +
     `chain_attempt=1; while [ "$chain_attempt" -le ${RETRY_ATTEMPTS} ]; do ` +
     "chain_started=$(date +%s); " +
     'eval "$chain_command"; chain_status=$?; ' +
     '[ "$chain_status" -eq 0 ] && { chain_outcome=1; break; }; ' +
     'chain_elapsed=$(( $(date +%s) - chain_started )); ' +
-    `if [ "$chain_elapsed" -lt ${workBegunSeconds} ]; then ` +
+    `if [ "$chain_begun" -eq 0 ] && [ "$chain_elapsed" -lt ${workBegunSeconds} ]; then ` +
     'chain_reason="exited $chain_status before work began"; chain_outcome=3; break; fi; ' +
+    `[ "$chain_elapsed" -ge ${workBegunSeconds} ] && chain_begun=1; ` +
     `case "$chain_attempt" in ${sleepCases} esac; ` +
     "chain_attempt=$((chain_attempt+1)); done; " +
     `[ "$chain_outcome" -eq 0 ] && { chain_reason="exited $chain_status after ${RETRY_ATTEMPTS} attempts"; chain_outcome=2; }; ` +

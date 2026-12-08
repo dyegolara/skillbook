@@ -84,17 +84,22 @@ export const PROVIDER_SLOTS = Object.freeze([
 /** Allowed effort values for `DEV_ENV_EFFORT_<STAGE>`, in one list. */
 export const EFFORTS = ["max", "xhigh", "high"];
 
-/** Allowed agents for `DEV_ENV_AGENT_<STAGE>`, in one list. */
+/**
+ * The Agent roster: every program a Provider can run as. The contract
+ * publishes it; `PROVIDER_AGENTS` is the pairing, and there is no per-stage
+ * agent variable.
+ */
 export const AGENTS = ["pi", "opencode", "codex", "grok-build", "claude-code", "copilot", "hermes"];
 
 /**
  * The model-id emission formats, keyed by the name each `AGENT_COMMANDS` row
  * declares in `modelIdFormat` (ADR-0011). `provider/model` passes the
- * canonical id through unchanged; `bare` strips the first `provider/`
- * segment — only the first, so a nested id keeps its remainder
- * (`openrouter/anthropic/claude-x` becomes `anthropic/claude-x`) and an id
- * without `/` passes through unchanged. This is emission, not validation:
- * `DEV_ENV_MODEL_<STAGE>` keeps its canonical form.
+ * canonical id through unchanged; `bare` strips the slot Provider's whole
+ * prefix — not just its first segment, so `nousresearch/portal/<model>`
+ * keeps `<model>` — and falls back to stripping the first segment when the
+ * id does not start with the Provider. An id without `/` passes through
+ * unchanged. This is emission, not validation: the slot's model variable
+ * keeps its canonical form.
  */
 const MODEL_ID_FORMATS = Object.freeze({
   "provider/model": (model) => model,
@@ -108,9 +113,10 @@ const MODEL_ID_FORMATS = Object.freeze({
 });
 
 /**
- * Today's pins per ticket #161 / ADR-0006: the global provider and each
- * stage's model, effort and agent. Unset `DEV_ENV_` variables resolve to
- * these, so a bare environment behaves exactly as the chain does today.
+ * Each Stage's suggested model and effort — the dashboard's suggestion, kept
+ * for the contract (ADR-0019). The launch reads a slot's own stage variables
+ * and never substitutes these when the slot omits them. The grill still
+ * resolves its own pin from here. There is no default Provider.
  */
 export const DEFAULTS = {
   stages: {

@@ -700,27 +700,41 @@ const THREE_SLOTS = {
  * event log as `pi <argv>`, sleeps return immediately, and `pi` exits 0 only
  * for the model ids named in `succeed`. `node` (the wake) is stubbed too.
  */
-function slotStubEnvironment({ succeed = [] } = {}) {
+function slotStubEnvironment({ succeed = [], slowFirstSeconds = 0 } = {}) {
   const dir = mkdtempSync(join(tmpdir(), "launch-stage-slots-"));
   const log = join(dir, "events.log");
+  const count = join(dir, "pi.count");
+  const slow =
+    slowFirstSeconds === 0
+      ? ""
+      : `n=0; [ -f ${shellQuote(count)} ] && n=$(cat ${shellQuote(count)}); n=$((n+1)); echo "$n" > ${shellQuote(count)}\n` +
+        `if [ "$n" -eq 1 ]; then end=$(( $(date +%s) + ${slowFirstSeconds} )); while [ "$(date +%s)" -lt "$end" ]; do :; done; fi\n`;
   writeStub(
     dir,
     "pi",
     `#!/bin/sh
-echo "pi $*" >> ${shellQuote(log)}
+${slow}echo "pi $*" >> ${shellQuote(log)}
 case "$*" in ${succeed
       .map((model) => `*${shellQuote(model)}*) exit 0;;`)
       .join(" ")} esac
 exit 1
 `
   );
-  writeStub(dir, "sleep", `#!/bin/sh
+  writeStub(
+    dir,
+    "sleep",
+    `#!/bin/sh
 exit 0
-`);
-  writeStub(dir, "node", `#!/bin/sh
+`
+  );
+  writeStub(
+    dir,
+    "node",
+    `#!/bin/sh
 echo "wake $*" >> ${shellQuote(log)}
 exit 0
-`);
+`
+  );
   return { dir, log, env: { ...process.env, PATH: `${dir}:${process.env.PATH}` } };
 }
 
@@ -780,6 +794,11 @@ test("a crossed model id fails that slot before the program starts and the next 
     DEV_ENV_PROVIDER_FALLBACK_1: "openrouter",
     DEV_ENV_MODEL_FALLBACK_1_DEV_FLOW: "openrouter/two",
   };
+  assert.equal(
+    buildStageCommand("dev-flow", "p", env),
+    "pi --print --provider openrouter --model openrouter/two 'p'",
+    "the single-command form launches the first usable slot"
+  );
   const { dir, log, env: pathEnv } = slotStubEnvironment({ succeed: ["openrouter/two"] });
   try {
     const result = runSlotWrapper("dev-flow", "55", "pointers", pathEnv, env, { workBegunSeconds: 60 });
@@ -830,6 +849,22 @@ test("a failure after work has begun stays on that Provider with today's retry s
     assert.ok(commands.every((line) => line.includes("openrouter/one")), "no step to the later slots");
     assert.ok(result.stdout.includes("FAILED: launch error: exited 1 after 5 attempts"));
     assert.match(readFileSync(log, "utf8"), /wake .*--agent pi/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("once work has begun, a later fast failure stays on that Provider", () => {
+  const { dir, log, env } = slotStubEnvironment({ slowFirstSeconds: 2 });
+  try {
+    const result = runSlotWrapper("dev-flow", "55", "pointers", env, THREE_SLOTS, { workBegunSeconds: 1 });
+    const commands = readFileSync(log, "utf8")
+      .trim()
+      .split("\n")
+      .filter((line) => line.startsWith("pi "));
+    assert.equal(commands.length, RETRY_ATTEMPTS, "the first Provider keeps today's five retries");
+    assert.ok(commands.every((line) => line.includes("openrouter/one")), "no step to the later slots");
+    assert.ok(result.stdout.includes("FAILED: launch error: exited 1 after 5 attempts"));
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -1799,6 +1834,46 @@ test("the grill stage is not a launch stage and fails hard before any launch pat
   );
   assert.equal(fetched, false);
   assert.equal(spawnCalls.length, 0);
+});
+
+test("an empty order fails before any fetch or spawn and names the missing provider", async () => {
+  let fetched = false;
+  const { spawnImpl, calls: spawnCalls } = spawnRecorder();
+  await assert.rejects(
+    main(["dev-flow", "55", "pointers"], {
+      env: NO_ENV,
+      apiBase: "http://api.test",
+      fetchImpl: async () => {
+        fetched = true;
+        return okResponse([]);
+      },
+      spawnImpl,
+      write: () => {},
+    }),
+    /no provider slot is filled for dev-flow .*DEV_ENV_PROVIDER/
+  );
+  assert.equal(fetched, false);
+  assert.equal(spawnCalls.length, 0);
+});
+
+test("a set DEV_ENV_AGENT_<STAGE> changes nothing at the launch seam and errors nothing", async () => {
+  const slot = openRouterSlotEnv("dev-flow");
+  const inputs = [];
+  for (const agent of [undefined, "", "gemini", "cursor-cli"]) {
+    const { fetchImpl, inputs: inputBodies } = mockKeplerApi({
+      terminals: [{ worktreePath: "/work/tree", label: "Terminal 1", repoId: "r", worktreeId: "w", taskId: "t" }],
+    });
+    const result = await main(["dev-flow", "55", "pointers"], {
+      env: { ...slot, DEV_ENV_AGENT_DEV_FLOW: agent },
+      apiBase: "http://api.test",
+      fetchImpl,
+      worktreePath: "/work/tree",
+      write: () => {},
+    });
+    assert.equal(result.path, "api", String(agent));
+    inputs.push(inputBodies()[0].input);
+  }
+  for (const input of inputs) assert.equal(input, inputs[0]);
 });
 
 test("an invalid spec argument fails hard before any launch path is taken", async () => {
