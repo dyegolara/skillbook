@@ -42,8 +42,6 @@ import {
 } from "./launch-stage.mjs";
 import { AGENT_COMMANDS, resolveAgent, stageKey } from "./env-defaults.mjs";
 
-/** @typedef {import("./launch-stage.mjs").TaskIds} TaskIds */
-
 /** The session label: the chain spec plus the failed stage, not another stage's name. */
 export function wakeLabel(spec, stage) {
   return stageLabel(spec, `wake — ${stage}`);
