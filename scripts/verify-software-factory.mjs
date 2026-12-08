@@ -806,7 +806,7 @@ function checkPinnedCommand(problems, text, defaultsText) {
   }
   const commands = agentCommandsBlock(defaultsText);
   const trustFlag =
-    /\B(?:--trust|--allow-all\w*|--always-approve|--approve|--auto|--dangerously-skip-permissions)\b/.exec(
+    /\B(?:--trust|--allow-all\w*|--always-approve|--yolo|--approve|--auto|--dangerously-skip-permissions)\b/.exec(
       commands ?? ""
     );
   if (trustFlag) {

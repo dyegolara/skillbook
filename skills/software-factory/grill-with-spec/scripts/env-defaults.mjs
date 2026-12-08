@@ -11,8 +11,8 @@
  * (`PROVIDER_AGENTS`, ADR-0019), the defaults (today's pins, per ticket #161
  * and ADR-0006), the allowed values, the documented Provider key map
  * (`PROVIDER_KEY_VARS`) with its deprecated aliases (`PROVIDER_KEY_ALIASES`),
- * the resolution helpers for both (`resolveProviderKey`, `providerKeyNames`,
- * `allProviderKeyNames`), the agent→launch table, and the resolution rules.
+ * the key-name helpers (`providerKeyNames`, `allProviderKeyNames`), the
+ * agent→launch table, and the resolution rules.
  * The key names are also the strip set that keeps credentials out of child
  * agents. Resolution is environment-injectable: the functions take an `env`
  * object defaulting to `process.env`, so tests need no global mutation.
@@ -367,22 +367,6 @@ export function providerKeyNames(provider) {
  */
 export function allProviderKeyNames() {
   return Object.keys(PROVIDER_KEY_VARS).flatMap((provider) => providerKeyNames(provider));
-}
-
-/**
- * Resolve a Provider's key from an injected environment: the first name in
- * `providerKeyNames` order that resolves wins, so the documented spelling
- * beats a deprecated alias when both are set and the old spelling alone still
- * resolves. `readEnv`'s rule applies to each name — unset, empty and
- * whitespace-only are absent, any other value is trimmed. No key, or an
- * unknown Provider, resolves to null.
- */
-export function resolveProviderKey(provider, env = process.env) {
-  for (const name of providerKeyNames(provider)) {
-    const value = readEnv(env, name);
-    if (value !== null) return { name, value };
-  }
-  return null;
 }
 
 /**

@@ -4,7 +4,7 @@
 
 **Context**: Each stage resolved its own agent. Grill defaulted to `opencode` and the four launch stages defaulted to `pi`, both against `opencode-go`. A provider had no single program. The dashboard stores three provider slots per dev-server and does not send `DEV_ENV_AGENT_*`.
 
-**Decision**: The definition binds one agent to each provider. Every stage that runs a provider uses that agent. A set `DEV_ENV_AGENT_<STAGE>` is ignored.
+**Decision**: The definition binds one agent to each provider. Every stage that runs a provider uses that agent. A set `DEV_ENV_AGENT_<STAGE>` is ignored. No Agent row carries a workspace-trust or approval flag.
 
 | Provider | Agent |
 | --- | --- |

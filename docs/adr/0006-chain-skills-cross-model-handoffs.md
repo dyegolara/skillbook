@@ -154,7 +154,9 @@ context is not independent.
   `open-wake-session.mjs`, packaged byte-identically beside
   `launch-stage.mjs` in every launching skill, actuated by the wrapper
   as `node "<skill-dir>/scripts/open-wake-session.mjs" <stage> <spec>
-  '<resume command>'` — not a failure mode of `open-grill-session.mjs`,
+  '<resume command>' --agent <agent>` — the wrapper passes the Agent of
+  the slot that gave up (ADR-0016), not a failure mode of
+  `open-grill-session.mjs`,
   because the wake has its own label, prompt and session config and a
   mode flag would couple two routes in one module. It creates an
   opencode session on the task (ADR-0016 is the current rule for the wake's
@@ -196,12 +198,14 @@ context is not independent.
   registry (verified 2026-10-16 and named in the `AGENT_COMMANDS` row
   comment); matching the spec text would break the registry contract.
 - Every spawned `pi` command — the stage launch and each sub-agent —
-  carries an explicit `--provider`, `--model` and `--thinking`; never rely
-  on pi's ambient default (the kimi-k3 incident: three un-pinned spawns
-  burned the most expensive model in the account — the ambient default is
-  an environment fact, not a chain decision). Sub-agents run headless
-  inside their stage's terminal — one terminal per stage, none per
-  sub-agent — carrying the stage's pin.
+  carries the pins of the slot that launches it: `--provider`, `--model`
+  and `--thinking` when the slot supplies them, and the Agent row omits the
+  flag a slot does not carry (ADR-0019); never rely on pi's ambient default
+  (the kimi-k3 incident: three un-pinned spawns burned the most expensive
+  model in the account — the ambient default is an environment fact, not a
+  chain decision). Sub-agents run headless inside their stage's terminal —
+  one terminal per stage, none per sub-agent — carrying the launching
+  slot's pins.
 - The pause path needs no MCP (pi has none configured): on a
   decision-forcing finding the terminal chain stops with a durable review
   report and handoff doc, and the pausing stage opens the grilling session

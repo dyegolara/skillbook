@@ -19,6 +19,8 @@ const RECORDED_GRILL_PIN = {
 const NO_ENV = {};
 /** A filled Provider slot: the grill's program comes from its Provider. */
 const GRILL_ENV = { DEV_ENV_PROVIDER: DEFAULT_PROVIDER };
+/** The one Agent with no Kepler adapter (ADR-0019): the manual pause route. */
+const HERMES_ENV = { DEV_ENV_PROVIDER: "nousresearch/portal" };
 const RE_ENTRY_PROMPT =
   "Re-enter the grill for spec #55: read skills/software-factory/grill-with-spec/SKILL.md and the review report at /r/review.md.";
 const RE_ENTRY_PROMPT_WITH_RUN_PINS = withRunPinContext(RE_ENTRY_PROMPT, GRILL_ENV);
@@ -282,6 +284,34 @@ test("an invalid grill pin fails before API discovery or the offline pause fallb
     /DEV_ENV_EFFORT_GRILL/
   );
   assert.equal(fetched, false);
+});
+
+test("a hermes grill falls back to the manual pause before any fetch", async () => {
+  const lines = [];
+  let fetched = false;
+  const result = await main(["55", RE_ENTRY_PROMPT], {
+    env: HERMES_ENV,
+    apiBase: "http://api.test",
+    fetchImpl: async () => {
+      fetched = true;
+      throw new Error("fetch must not be called for a hermes grill");
+    },
+    write: (line) => lines.push(line),
+  });
+
+  assert.equal(fetched, false);
+  assert.equal(result.path, "pause");
+  assert.match(result.reason, /hermes has no Kepler adapter/);
+  assert.deepEqual(
+    lines,
+    buildPauseLines({
+      label: "chain #55: grill-with-spec",
+      prompt: withRunPinContext(RE_ENTRY_PROMPT, HERMES_ENV),
+      reason: result.reason,
+    })
+  );
+  assert.match(lines[0], /hermes/);
+  assert.equal(lines[2], withRunPinContext(RE_ENTRY_PROMPT, HERMES_ENV));
 });
 
 test("missing positional arguments are a hard usage error", async () => {

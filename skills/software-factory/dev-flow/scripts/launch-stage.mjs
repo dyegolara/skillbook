@@ -944,8 +944,9 @@ export async function launchInTerminal({
  * credential-like environment variables.
  */
 export function launchDetached({ stage, pointers, spawnImpl = spawn, env = process.env }) {
-  const command = buildStageCommand(stage, pointers, env);
-  const log = `/tmp/skillbook-${stage}-${firstUsableSlot(stage, env).agent}.log`;
+  const slot = firstUsableSlot(stage, env);
+  const command = buildSlotCommand(slot, pointers);
+  const log = `/tmp/skillbook-${stage}-${slot.agent}.log`;
   const child = spawnImpl("sh", ["-c", `nohup ${command} > ${log} 2>&1 &`], {
     detached: true,
     stdio: "ignore",

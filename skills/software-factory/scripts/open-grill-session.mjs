@@ -23,7 +23,10 @@
  * A connection-level failure to the agent API before a session exists is
  * reported with `error.message` preserved and the pause falls back to the
  * manual re-entry route: print the pause with the re-entry prompt and wait
- * for `/grill-with-spec`. Never degrade silently. Every non-connection
+ * for `/grill-with-spec`. An Agent with no Kepler adapter — hermes — takes
+ * that same manual route before any fetch, naming the Agent; every other pin
+ * failure (an empty order, an off-list effort, an unknown Provider) stays a
+ * hard error. Never degrade silently. Every non-connection
  * failure (HTTP error responses, malformed bodies) and every failure after
  * the session exists is a hard error; when a session was already created its
  * id is printed so nothing is lost silently.
@@ -54,13 +57,21 @@ import {
 /** @typedef {import("./launch-stage.mjs").TaskIds} TaskIds */
 
 /**
+ * The error code `grillPin` sets when the slot's Agent has no Kepler adapter.
+ * The route catches exactly this code and takes the manual pause; every other
+ * pin failure stays a hard error.
+ */
+export const NO_KEPLER_ADAPTER = "NO_KEPLER_ADAPTER";
+
+/**
  * The grill's resolved pin: the grill stage's model and effort from
  * `env-defaults.mjs` plus `DEV_ENV_MODEL_GRILL`/`DEV_ENV_EFFORT_GRILL`, and
  * the Kepler adapter of the first filled Provider slot's Agent (ADR-0019).
  * The grill's model and effort stay the grill stage's own pin; only the
  * program follows the Provider. `DEV_ENV_AGENT_GRILL` is ignored. An empty
  * order names the missing Provider; an Agent with no Kepler adapter — hermes
- * — fails before any session exists, naming that Agent.
+ * — fails before any session exists, naming that Agent and carrying
+ * `NO_KEPLER_ADAPTER` so the route can fall back to the manual pause.
  */
 export function grillPin(env = process.env) {
   const slots = resolveProviderSlots("GRILL", env);
@@ -72,9 +83,11 @@ export function grillPin(env = process.env) {
   }
   const row = AGENT_COMMANDS[slot.agent];
   if (row.adapterId === undefined) {
-    throw new Error(
+    const error = new Error(
       `${slot.agent} has no Kepler adapter — the grill cannot open a session on the ${slot.provider} Provider`
     );
+    error.code = NO_KEPLER_ADAPTER;
+    throw error;
   }
   return {
     model: resolveModel("GRILL", env),
@@ -149,10 +162,21 @@ export async function createGrillSession({
  * @param {{ spec: number|string, prompt: string, flags?: Object, deps?: Object }} options
  */
 export async function openGrillSession({ spec, prompt, flags, deps = {} }) {
-  grillPin(deps.env);
+  const label = stageLabel(spec, "grill-with-spec"); // a bad spec is a hard error before any fetch
   const reEntryPrompt = withRunPinContext(prompt, deps.env);
+  const write = deps.write ?? ((line) => process.stdout.write(`${line}\n`));
+  try {
+    grillPin(deps.env);
+  } catch (error) {
+    // An Agent with no Kepler adapter (hermes) pauses manually: print the
+    // pause and the re-entry prompt, and do not touch the agent API.
+    if (error.code !== NO_KEPLER_ADAPTER) throw error;
+    const paused = { path: "pause", label, reason: error.message };
+    for (const line of buildPauseLines({ label, prompt: reEntryPrompt, reason: error.message })) write(line);
+    return paused;
+  }
   return runSessionHelper({
-    label: stageLabel(spec, "grill-with-spec"), // a bad spec is a hard error before any fetch
+    label,
     prompt: reEntryPrompt,
     flags,
     deps,

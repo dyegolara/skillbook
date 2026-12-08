@@ -30,6 +30,10 @@
   terminal's input path silently truncated, leaving the shell at a
   continuation prompt. The sentinel check, stepping, retries, FAILED markers
   and the `resume with:` command are unchanged (#257, #268).
+- A hermes grill — the Provider's Agent has no Kepler adapter — falls back to
+  the manual re-entry pause before any fetch: the pause names hermes and
+  prints the re-entry prompt, while every other pin failure stays a hard
+  error (ADR-0019, #257, #261).
 
 ## 1.5.1
 
