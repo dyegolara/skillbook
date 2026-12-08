@@ -1,12 +1,11 @@
 {
-  "contractVersion": 1,
+  "contractVersion": 2,
   "source": {
     "repo": "dyegolara/skillbook",
     "path": "skills/software-factory/scripts/env-defaults.mjs",
-    "commit": "a3c5c4dd687992e369983001f729f7cea19ba276",
-    "sha256": "73b3fa8ae9ac12b2d18f65382f4cbd1427e20d075bc1ad4cb33208105399cb52"
+    "commit": "25b249b18f297d4d7686c1a36815dd44f2658667",
+    "sha256": "4e8531ce38c27e805f3aec1c54fdb0524177ba37934c7aa4f34a7b286df09c1e"
   },
-  "defaultProvider": "opencode-go",
   "providers": [
     "openrouter",
     "opencode-go",
@@ -25,6 +24,26 @@
     "copilot": "copilot",
     "nousresearch/portal": "hermes"
   },
+  "providerSlots": [
+    {
+      "key": "provider",
+      "providerVar": "DEV_ENV_PROVIDER",
+      "modelVar": "DEV_ENV_MODEL_<STAGE>",
+      "effortVar": "DEV_ENV_EFFORT_<STAGE>"
+    },
+    {
+      "key": "fallback_1",
+      "providerVar": "DEV_ENV_PROVIDER_FALLBACK_1",
+      "modelVar": "DEV_ENV_MODEL_FALLBACK_1_<STAGE>",
+      "effortVar": "DEV_ENV_EFFORT_FALLBACK_1_<STAGE>"
+    },
+    {
+      "key": "fallback_2",
+      "providerVar": "DEV_ENV_PROVIDER_FALLBACK_2",
+      "modelVar": "DEV_ENV_MODEL_FALLBACK_2_<STAGE>",
+      "effortVar": "DEV_ENV_EFFORT_FALLBACK_2_<STAGE>"
+    }
+  ],
   "efforts": [
     "max",
     "xhigh",
