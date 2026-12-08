@@ -333,15 +333,31 @@ test("the pi row builds today's exact pinned-command shape", () => {
   );
 });
 
-// ADR-0011: `pi` and `opencode` take the canonical `provider/model` id, so
-// their argv is byte-identical to the pre-emission shape.
-test("pi and opencode receive the provider/model id byte-identically", () => {
+// `opencode run` (2.4.6) has no `--variant` flag: the effort rides the model
+// id. Without an effort the suffix drops; without a model the effort has no
+// carrier, so neither the model flag nor the effort is emitted.
+test("the opencode row rides the effort on the model id and drops both with an absent model", () => {
+  const pin = { provider: "opencode-go", model: "opencode-go/glm-5.3", pointers: "p" };
+  assert.deepEqual(buildAgentCommand("opencode", { ...pin, effort: "max" }), [
+    "opencode", "run", "--model", "opencode-go/glm-5.3#max", "p",
+  ]);
+  assert.deepEqual(buildAgentCommand("opencode", { ...pin, effort: null }), [
+    "opencode", "run", "--model", "opencode-go/glm-5.3", "p",
+  ]);
+  assert.deepEqual(buildAgentCommand("opencode", { ...pin, model: null, effort: "max" }), [
+    "opencode", "run", "p",
+  ]);
+});
+
+// ADR-0011: `pi` and `opencode` take the canonical `provider/model` id; on
+// opencode the effort rides that id as a `#variant` suffix.
+test("pi receives the provider/model id byte-identically and opencode carries the effort on it", () => {
   const pin = { provider: "opencode-go", model: "opencode-go/glm-5.3", effort: "max", pointers: "p" };
   assert.deepEqual(buildAgentCommand("pi", pin), [
     "pi", "--print", "--provider", "opencode-go", "--model", "opencode-go/glm-5.3", "--thinking", "max", "p",
   ]);
   assert.deepEqual(buildAgentCommand("opencode", pin), [
-    "opencode", "run", "--model", "opencode-go/glm-5.3", "--variant", "max", "p",
+    "opencode", "run", "--model", "opencode-go/glm-5.3#max", "p",
   ]);
 });
 
@@ -363,7 +379,8 @@ test("claude-code, codex, grok-build, copilot and hermes receive the bare model 
 test("a model id without a `/` passes through unchanged for every agent", () => {
   for (const agent of AGENTS) {
     const argv = buildAgentCommand(agent, { provider: "opencode-go", model: "glm-5.3", effort: "max", pointers: "p" });
-    assert.equal(argv[argv.indexOf("--model") + 1], "glm-5.3", agent);
+    // opencode appends the effort to the id after `#`; the id itself is unchanged.
+    assert.equal(argv[argv.indexOf("--model") + 1].split("#")[0], "glm-5.3", agent);
   }
 });
 
@@ -418,7 +435,8 @@ test("every AGENT_COMMANDS row declares its model-id format and applies it to th
       effort: "max",
       pointers: "p",
     });
-    const emitted = argv[argv.indexOf("--model") + 1];
+    // opencode appends the effort to the id after `#`; the id itself is unchanged.
+    const emitted = argv[argv.indexOf("--model") + 1].split("#")[0];
     assert.equal(emitted, row.modelIdFormat === "bare" ? "glm-5.3" : "opencode-go/glm-5.3", agent);
   }
 });
@@ -448,7 +466,7 @@ test("every AGENT_COMMANDS row carries a binary, a doc source and an args builde
 test("each external row builds its documented headless command from the pins", () => {
   const pin = { provider: "opencode-go", model: "vendor/model-x", effort: "high", pointers: "p" };
   assert.deepEqual(buildAgentCommand("opencode", pin), [
-    "opencode", "run", "--model", "vendor/model-x", "--variant", "high", "p",
+    "opencode", "run", "--model", "vendor/model-x#high", "p",
   ]);
   assert.deepEqual(buildAgentCommand("codex", pin), [
     "codex", "exec", "--model", "model-x", "-c", "model_reasoning_effort=high", "p",
@@ -476,7 +494,6 @@ test("an absent model or effort drops its flag in every row", () => {
       pointers: "p",
     });
     assert.ok(!argv.includes("--model"), `${agent}: the model flag drops`);
-    assert.ok(!argv.includes("--variant"), `${agent}: the variant flag drops`);
     assert.ok(!argv.includes("--effort"), `${agent}: the effort flag drops`);
     assert.ok(!argv.includes("--thinking"), `${agent}: the thinking flag drops`);
     assert.ok(!argv.includes("--reasoning-effort"), `${agent}: the reasoning-effort flag drops`);
@@ -537,9 +554,11 @@ test("every stage's resolved pins compose into its Provider's Agent command", ()
     });
     const modelIndex = argv.indexOf("--model");
     const pinModel = TODAYS_PINS.stages[stage].model;
-    const expectedModel = AGENT_COMMANDS[agent].modelIdFormat === "bare"
+    const formatModel = AGENT_COMMANDS[agent].modelIdFormat === "bare"
       ? pinModel.slice(pinModel.indexOf("/") + 1)
       : pinModel;
+    // opencode carries the effort on the model id; the other rows use a flag.
+    const expectedModel = agent === "opencode" ? `${formatModel}#${resolveEffort(stage, {})}` : formatModel;
     assert.equal(argv[modelIndex + 1], expectedModel, stage);
     assert.equal(argv.at(-1), "p", stage);
   }

@@ -20,6 +20,11 @@
   once, in a helper the rows call; the launch helper's slot resolvers are
   named for what they return (`stageSlots`, `firstUsableSlot`); and the
   test-only `resolveProvider` middle man is gone (#267).
+- The opencode launch row emits the reasoning effort on the model id —
+  `--model provider/model#variant` — because the installed `opencode run`
+  (2.4.6) has no `--variant` flag. A missing effort drops the suffix; a
+  missing model passes neither, since the id is the effort's only carrier
+  (ADR-0011, #269).
 
 ## 1.5.1
 

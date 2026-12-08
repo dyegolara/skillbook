@@ -11,7 +11,7 @@ import { failureLines } from "./launch-stage.mjs";
 // code-review-loop stage's resolved pin) — no pin literals.
 const CODE_REVIEW_PIN = DEFAULTS.stages.CODE_REVIEW_LOOP;
 const DEFAULT_PROVIDER = DEFAULTS.stages.DEV_FLOW.model.split("/")[0];
-const RESUME_COMMAND = `opencode run --model ${CODE_REVIEW_PIN.model} --variant ${CODE_REVIEW_PIN.effort} 'Re-run the code-review-loop stage for spec #55: read the review report at /r/review.md.'`;
+const RESUME_COMMAND = `opencode run --model ${CODE_REVIEW_PIN.model}#${CODE_REVIEW_PIN.effort} 'Re-run the code-review-loop stage for spec #55: read the review report at /r/review.md.'`;
 
 test("the wake label names the spec and the failed stage", () => {
   assert.equal(wakeLabel("55", "code-review-loop"), "chain #55: wake — code-review-loop");

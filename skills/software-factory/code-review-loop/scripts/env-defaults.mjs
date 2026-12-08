@@ -219,10 +219,14 @@ export const AGENT_COMMANDS = {
     ],
   },
   // `opencode run` is the documented non-interactive command; `--model` takes
-  // the `provider/model` id and `--variant` selects the provider-specific
-  // reasoning effort. Docs (2026-10-16): https://opencode.ai/docs/cli/ (run
-  // flags) and https://opencode.ai/docs/models/ (built-in variants include
-  // `high`, `xhigh`, `max`).
+  // the `provider/model` id and the provider-specific reasoning effort rides
+  // it as a `#variant` suffix — `--model provider/model#variant`. Verified
+  // 2026-12-08 against `opencode run --help` (opencode 2.4.6): there is no
+  // `--variant` flag. Docs: https://opencode.ai/docs/cli/ (run flags) and
+  // https://opencode.ai/docs/models/ (built-in variants include `high`,
+  // `xhigh`, `max`). A missing effort drops the suffix; a missing model has
+  // no id to carry the variant, so neither the model flag nor the effort is
+  // passed.
   opencode: {
     binary: "opencode",
     adapterId: "opencode",
@@ -231,8 +235,7 @@ export const AGENT_COMMANDS = {
     modelIdFormat: "provider/model",
     args: ({ model, effort, pointers }) => [
       "run",
-      ...flag("--model", model),
-      ...flag("--variant", effort),
+      ...flag("--model", model, (id) => (isAbsent(effort) ? id : `${id}#${effort}`)),
       pointers,
     ],
   },

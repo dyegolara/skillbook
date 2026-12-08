@@ -111,10 +111,10 @@ function piCommand(pin, pointers) {
   return `pi --print --provider ${pin.provider} --model ${pin.model} --thinking ${pin.effort} ${shellQuote(pointers)}`;
 }
 
-/** The default slot's command: opencode's documented headless shape. */
+/** The default slot's command: opencode's documented headless shape, effort on the model id. */
 function defaultCommand(stage, pointers) {
   const pin = defaultPin(stage);
-  return `opencode run --model ${pin.model} --variant ${pin.effort} ${shellQuote(pointers)}`;
+  return `opencode run --model '${pin.model}#${pin.effort}' ${shellQuote(pointers)}`;
 }
 
 // The worktree the wrapper tests resume from; the resume command cds into it.

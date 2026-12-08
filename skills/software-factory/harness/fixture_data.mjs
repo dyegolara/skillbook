@@ -105,10 +105,10 @@ export function piCommand({ provider, model, effort }, pointers = FIXTURE.pointe
   return `pi --print --provider ${provider} --model ${model} --thinking ${effort} '${pointers}'`;
 }
 
-/** The default slot's command: its paired Agent's documented headless shape. */
+/** The default slot's command: its paired Agent's documented headless shape, effort on the model id. */
 export function defaultCommand(stage) {
   const pin = defaultPin(stage);
-  return `opencode run --model ${pin.model} --variant ${pin.effort} '${FIXTURE.pointers}'`;
+  return `opencode run --model '${pin.model}#${pin.effort}' '${FIXTURE.pointers}'`;
 }
 
 /**
@@ -145,7 +145,7 @@ export const LAUNCH_SCENARIOS = {
       {
         stage: "dev-flow",
         expectedCommand:
-          `opencode run --model ${DEFAULT_PROVIDER}/deepseek-v4.1 --variant high '${FIXTURE.pointers}'`,
+          `opencode run --model '${DEFAULT_PROVIDER}/deepseek-v4.1#high' '${FIXTURE.pointers}'`,
       },
       // The sibling stage has no saved assignment in this env: its slot
       // launches with no model and no effort, never the per-stage default.
