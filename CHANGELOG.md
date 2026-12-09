@@ -56,6 +56,12 @@
   the filled Provider slots in order, and the last failure stopped it. It no
   longer claims retries a pre-work failure or an all-crossed order never made;
   the resume command still travels verbatim (stories 24–25, #274).
+- The wake's parked sentence is picked by the give-up route the retry wrapper
+  hands it as `--outcome`: a slot step keeps the walked-slots story, and
+  exhausted retries tell the stayed story — the stage's work had begun on the
+  Provider it launched with, and its retries stopped it. The notice still
+  names the stage and the spec, hands the resume command verbatim and tells
+  the maintainer to run nothing (#257, #279).
 
 ## 1.5.1
 
