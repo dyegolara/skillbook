@@ -203,7 +203,12 @@ context is not independent.
   flag a slot does not carry (ADR-0019); never rely on pi's ambient default
   (the kimi-k3 incident: three un-pinned spawns burned the most expensive
   model in the account — the ambient default is an environment fact, not a
-  chain decision). Sub-agents run headless inside their stage's terminal —
+  chain decision). Amended 2026-12-09, spec #257's second pause: the
+  carried-pin rule has one recorded exception — an Agent row whose command
+  shape has no flag for a pin the slot supplies drops that pin deliberately;
+  `hermes` carries no effort flag, so a slot's present effort does not ride
+  the command and the program runs at its own default effort (ADR-0019
+  records the decision and its rejected alternatives). Sub-agents run headless inside their stage's terminal —
   one terminal per stage, none per sub-agent — carrying the launching
   slot's pins.
 - The pause path needs no MCP (pi has none configured): on a

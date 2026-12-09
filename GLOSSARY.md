@@ -40,8 +40,10 @@ _Avoid_: pipeline, workflow.
 
 **Effort**:
 The reasoning effort of one stage on one slot. When that slot sends it, the
-launch passes it. When the slot omits it, the launch passes no effort. A sent
-value is `max`, `xhigh`, or `high`.
+launch passes it — unless the slot's Agent has no flag for it, in which case
+the effort does not ride the command and the Agent runs at its own default
+(ADR-0019; `hermes` is that Agent). When the slot omits it, the launch passes
+no effort. A sent value is `max`, `xhigh`, or `high`.
 _Avoid_: thinking level, effort level.
 
 **Model pin**:
