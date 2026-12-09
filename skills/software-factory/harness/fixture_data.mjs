@@ -16,8 +16,8 @@
  *
  * Plain ESM per ADR-0002, zero dependencies beyond Node.
  */
+import { AGENT_COMMANDS } from "../scripts/agent-commands.mjs";
 import {
-  AGENT_COMMANDS,
   DEFAULTS,
   EFFORTS,
   LAUNCH_STAGES,

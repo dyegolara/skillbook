@@ -93,8 +93,9 @@ _Avoid_: preset, mapping.
 
 **Definition**:
 skillbook owns the definition. It is the variable names, the legal value lists,
-the stage and agent sets, the defaults, and the emission rules in
-`skills/software-factory/scripts/env-defaults.mjs`. The generated artifact is
+the stage and agent sets, and the defaults in
+`skills/software-factory/scripts/env-defaults.mjs`, plus the emission rules in
+`skills/software-factory/scripts/agent-commands.mjs`. The generated artifact is
 `contracts/dev-env.contract.json`. The dashboard reads that artifact directly
 and keeps no copy of it.
 _Avoid_: pin, vendored copy.

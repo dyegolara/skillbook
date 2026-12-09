@@ -50,8 +50,8 @@ import {
   shellQuote,
   stageLabel,
 } from "./launch-stage.mjs";
+import { AGENT_COMMANDS } from "./agent-commands.mjs";
 import {
-  AGENT_COMMANDS,
   resolveEffort,
   resolveModel,
   resolveProviderSlots,

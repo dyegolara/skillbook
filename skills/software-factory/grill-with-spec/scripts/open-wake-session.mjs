@@ -41,7 +41,8 @@ import {
   runSessionHelper,
   stageLabel,
 } from "./launch-stage.mjs";
-import { AGENT_COMMANDS, stageKey } from "./env-defaults.mjs";
+import { AGENT_COMMANDS } from "./agent-commands.mjs";
+import { stageKey } from "./env-defaults.mjs";
 
 /** The session label: the chain spec plus the failed stage, not another stage's name. */
 export function wakeLabel(spec, stage) {
