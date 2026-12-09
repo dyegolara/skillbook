@@ -70,9 +70,9 @@ _Avoid_: api secret, key file.
 
 **Model id**:
 The exact `provider/model` string a stage runs on for one slot of the provider
-order. It belongs to the Provider in its prefix. When a Provider's catalog
-lists an id under another prefix, that id belongs to the Provider that listed
-it. It is emitted in the form that Provider's Agent accepts.
+order. It belongs to the Provider in its prefix: a present id whose prefix is
+not the slot's Provider fails that slot before the program starts. It is
+emitted in the form that Provider's Agent accepts.
 _Avoid_: model name, model slug.
 
 **Agent**:

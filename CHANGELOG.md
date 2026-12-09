@@ -43,6 +43,9 @@
   the glossary's Provider entry and ADR-0019 — point at the owner,
   `PROVIDER_SLOTS` in `skills/software-factory/scripts/env-defaults.mjs`; no
   name changes and no doc becomes a second definition (ADR-0012, #271).
+- The glossary's Model id entry matches the definition: a present id whose
+  prefix is not the slot's Provider fails that slot before the program
+  starts, and nothing grants ownership by catalog listing (story 26, #272).
 
 ## 1.5.1
 
