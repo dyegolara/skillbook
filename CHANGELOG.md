@@ -71,6 +71,11 @@
   model id is a surface, so its Effort rides `--model provider/model#variant`.
   The glossary, ADR-0006's carried-pin amendment and the chain skills' rule
   sentence say it the same way, with no behavior change (spec #257, #280).
+- The grill helper stops re-exporting the launch helper's no-Kepler-adapter
+  code: its callers import the code from `launch-stage.mjs`, where the check
+  and the error live, and the grill's route still catches that shared code.
+  A hermes grill still pauses before any session exists, naming the Agent, and
+  the manual re-entry route is unchanged (#278).
 
 ## 1.5.1
 

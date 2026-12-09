@@ -5,8 +5,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { AGENT_COMMANDS } from "./agent-commands.mjs";
 import { DEFAULTS, providerAgent } from "./env-defaults.mjs";
-import { buildPauseLines, grillPin, main, NO_KEPLER_ADAPTER, withRunPinContext } from "./open-grill-session.mjs";
-import { failureLines, missingProviderError } from "./launch-stage.mjs";
+import { buildPauseLines, grillPin, main, withRunPinContext } from "./open-grill-session.mjs";
+import { failureLines, missingProviderError, NO_KEPLER_ADAPTER } from "./launch-stage.mjs";
 
 // The grill's default pin, read from the defaults module — no pin literals.
 const GRILL_DEFAULTS = DEFAULTS.stages.GRILL;
@@ -109,6 +109,21 @@ test("the grill-session helper delegates to the shared runSessionHelper and reso
   assert.doesNotMatch(source, /\bisConnectionError\b/); // and the never-fallback guard
   assert.doesNotMatch(source, /\bresolveIds\b/);
   assert.doesNotMatch(source, /\breadKeplerApiBase\b/);
+});
+
+test("the grill helper does not re-export the no-adapter code", async () => {
+  const grill = await import("./open-grill-session.mjs");
+  assert.equal(Object.hasOwn(grill, "NO_KEPLER_ADAPTER"), false); // the launch helper owns the code
+  const launch = await import("./launch-stage.mjs");
+  assert.equal(launch.NO_KEPLER_ADAPTER, "NO_KEPLER_ADAPTER");
+  // The route still catches that one code: a hermes grill carries it.
+  let thrown;
+  try {
+    grill.grillPin(HERMES_ENV);
+  } catch (error) {
+    thrown = error;
+  }
+  assert.equal(thrown?.code, "NO_KEPLER_ADAPTER");
 });
 
 test("the full flow creates, renames, pins model and effort, and sends the prompt with run context", async () => {
