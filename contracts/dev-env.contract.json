@@ -3,8 +3,8 @@
   "source": {
     "repo": "dyegolara/skillbook",
     "path": "skills/software-factory/scripts/env-defaults.mjs",
-    "commit": "0339ddb46ec011e4444ec7ce2a636ecd81b8e9ab",
-    "sha256": "324346afcd0ade78fb262ee1b7976b8c5b0016e832d48662b262cf90794e1449"
+    "commit": "ffa1b15621476728a974e6109c75f52935257114",
+    "sha256": "6fba90e7681068db37473ea64d137ae10cdb6a0db7b9e6be3a0963af0a8f6b0e"
   },
   "providers": [
     "openrouter",
