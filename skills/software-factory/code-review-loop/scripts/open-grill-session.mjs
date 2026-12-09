@@ -60,14 +60,6 @@ import {
 /** @typedef {import("./launch-stage.mjs").TaskIds} TaskIds */
 
 /**
- * The no-Kepler-adapter code the grill's route catches: it takes the manual
- * pause on exactly this code, and every other pin failure stays a hard error.
- * The code and the error live in the launch helper (`keplerAdapterId`); this
- * re-export keeps the grill helper's surface.
- */
-export { NO_KEPLER_ADAPTER };
-
-/**
  * The grill's resolved pin: the grill stage's model and effort from
  * `env-defaults.mjs` plus `DEV_ENV_MODEL_GRILL`/`DEV_ENV_EFFORT_GRILL`, and
  * the Kepler adapter of the first filled Provider slot's Agent (ADR-0019).
@@ -165,7 +157,9 @@ export async function openGrillSession({ spec, prompt, flags, deps = {} }) {
     grillPin(deps.env);
   } catch (error) {
     // An Agent with no Kepler adapter (hermes) pauses manually: print the
-    // pause and the re-entry prompt, and do not touch the agent API.
+    // pause and the re-entry prompt, and do not touch the agent API. The code
+    // and the error live in the launch helper (`keplerAdapterId`); this route
+    // catches that shared code, and every other pin failure stays a hard error.
     if (error.code !== NO_KEPLER_ADAPTER) throw error;
     const paused = { path: "pause", label, reason: error.message };
     for (const line of buildPauseLines({ label, prompt: reEntryPrompt, reason: error.message })) write(line);

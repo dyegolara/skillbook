@@ -70,6 +70,11 @@
   Effort into the id, its only carrier (ADR-0011 as amended, #269), and a
   reader now sees the fold named at the hook and at the row. The same argv,
   the same missing-Effort and missing-model drops (#277).
+- The grill helper stops re-exporting the launch helper's no-Kepler-adapter
+  code: its callers import the code from `launch-stage.mjs`, where the check
+  and the error live, and the grill's route still catches that shared code.
+  A hermes grill still pauses before any session exists, naming the Agent, and
+  the manual re-entry route is unchanged (#278).
 - The wake's parked sentence is picked by the give-up route the retry wrapper
   hands it as `--outcome`: a slot step keeps the walked-slots story, and
   exhausted retries tell the stayed story — the stage's work had begun on the
