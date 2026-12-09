@@ -37,7 +37,7 @@
  *     --agent <agent> --outcome <code> [--repo-id <id> --worktree-id <id> --task-id <id>]
  */
 import {
-  CHAIN_OUTCOMES,
+  GIVE_UP_ROUTES,
   createLabeledSession,
   keplerAdapterId,
   parseIdFlags,
@@ -53,42 +53,39 @@ export function wakeLabel(spec, stage) {
   return stageLabel(spec, `wake — ${stage}`);
 }
 
-/** The wrapper's give-up codes as they arrive on argv. */
-const RETRIES_EXHAUSTED = String(CHAIN_OUTCOMES.retriesExhausted);
-const SLOT_STEP = String(CHAIN_OUTCOMES.slotStep);
-
 /**
- * The give-up code the wrapper handed the wake, or a hard error naming the
- * value. The wake fires only after a give-up: success never wakes, so its code
- * and every unknown value are errors before any session exists.
+ * The give-up route the wrapper handed the wake, or a hard error naming the
+ * value. Accepts the numeric `CHAIN_OUTCOMES` codes and their string forms
+ * (the CLI receives strings). The wake fires only after a give-up: success
+ * never wakes, so its code and every unknown value are errors before any
+ * session exists.
  */
 function giveUpOutcome(outcome) {
-  if (outcome === RETRIES_EXHAUSTED || outcome === SLOT_STEP) return outcome;
+  if (Object.hasOwn(GIVE_UP_ROUTES, outcome)) return GIVE_UP_ROUTES[outcome];
   throw new Error(
     `unknown outcome "${outcome}" — the wake fires only after a give-up (a slot step or exhausted retries)`
   );
 }
 
 /**
- * The parked sentence for the route the wrapper's outcome names. The stayed
- * route (`chain_retries_exhausted`) tells the truth of a failure after the
- * stage's work began: it stayed on the Provider it launched with, and its
+ * The sentence each give-up route adds after the shared parked prefix. The
+ * stayed route (`chain_retries_exhausted`) tells the truth of a failure after
+ * the stage's work began: it stayed on the Provider it launched with, and its
  * retries stopped it. The walked route (`chain_slot_step`) is the existing
  * story — a pre-work failure or a crossed model id stopped the last filled
  * slot after the chain tried the filled Provider slots in order (stories
  * 24–25).
  */
-function parkedSentence({ stage, spec, outcome }) {
-  const code = giveUpOutcome(outcome);
-  if (code === RETRIES_EXHAUSTED) {
-    return (
-      `The chain parked: the ${stage} stage gave up on spec #${spec} — ` +
-      "its work had begun on the Provider it launched with, and its retries stopped it."
-    );
-  }
+const PARKED_ROUTE_SENTENCES = Object.freeze({
+  retriesExhausted: "its work had begun on the Provider it launched with, and its retries stopped it.",
+  slotStep: "the chain tried the filled Provider slots in order, and the last failure stopped it.",
+});
+
+/** The parked sentence for the narrowed give-up route. */
+function parkedSentence({ stage, spec, route }) {
   return (
     `The chain parked: the ${stage} stage gave up on spec #${spec} — ` +
-    "the chain tried the filled Provider slots in order, and the last failure stopped it."
+    PARKED_ROUTE_SENTENCES[route]
   );
 }
 
@@ -98,10 +95,10 @@ function parkedSentence({ stage, spec, outcome }) {
  * hands over as `--outcome`, so it never claims work or slots the chain did
  * not run.
  */
-export function buildWakePrompt({ stage, spec, resumeCommand, outcome }) {
+export function buildWakePrompt({ stage, spec, resumeCommand, route }) {
   return [
     "WAKE NOTICE — this session is a notice for the maintainer; do not run any command or tool.",
-    parkedSentence({ stage, spec, outcome }),
+    parkedSentence({ stage, spec, route }),
     "The maintainer resumes it with this exact command:",
     "",
     resumeCommand,
@@ -143,10 +140,10 @@ export function parseOutcomeFlag(argv = []) {
     throw new Error("open-wake-session.mjs requires --outcome <code> — the give-up route the retry wrapper took");
   }
   const outcome = argv[index + 1];
-  if (outcome === undefined || outcome.startsWith("--")) {
+  if (outcome === undefined || (typeof outcome === "string" && outcome.startsWith("--"))) {
     throw new Error("missing value for --outcome");
   }
-  return giveUpOutcome(outcome); // a success or unknown code is a hard error, naming it
+  return giveUpOutcome(outcome); // the narrowed route; a success or unknown code is a hard error, naming it
 }
 
 /**
@@ -154,16 +151,16 @@ export function parseOutcomeFlag(argv = []) {
  * a plain labeled session, no pre-send step), handed to the shared
  * `runSessionHelper`. `stageKey` is the stage guard. The wake opens on the
  * adapter of the Agent the wrapper hands it — it is a notice on the task, not
- * an agent stage — and its parked sentence follows the `outcome` route.
+ * an agent stage — and its parked sentence follows the narrowed `route`.
  *
- * @param {{ stage: string, spec: number|string, resumeCommand: string, agent: string, outcome: string, flags?: Object, deps?: Object }} options
+ * @param {{ stage: string, spec: number|string, resumeCommand: string, agent: string, route: string, flags?: Object, deps?: Object }} options
  */
-export async function openWakeSession({ stage, spec, resumeCommand, agent, outcome, flags, deps = {} }) {
+export async function openWakeSession({ stage, spec, resumeCommand, agent, route, flags, deps = {} }) {
   stageKey(stage); // a bad stage is a hard error before any fetch
   const adapterId = agentAdapter(agent); // and an Agent without an adapter too
   return runSessionHelper({
     label: wakeLabel(spec, stage), // a bad spec too
-    prompt: buildWakePrompt({ stage, spec, resumeCommand, outcome }),
+    prompt: buildWakePrompt({ stage, spec, resumeCommand, route }),
     flags,
     deps,
     fallbackExtra: { resumeCommand },
@@ -194,7 +191,7 @@ export async function main(argv = process.argv.slice(2), deps = {}) {
     spec,
     resumeCommand,
     agent: parseAgentFlag(argv.slice(3)),
-    outcome: parseOutcomeFlag(argv.slice(3)),
+    route: parseOutcomeFlag(argv.slice(3)),
     flags: parseIdFlags(argv.slice(3)),
     deps,
   });

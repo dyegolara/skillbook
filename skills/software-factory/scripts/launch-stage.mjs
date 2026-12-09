@@ -220,6 +220,17 @@ export const CHAIN_OUTCOMES = Object.freeze({
 });
 
 /**
+ * The wake's give-up routes keyed by their numeric `CHAIN_OUTCOMES` code:
+ * `retriesExhausted` is the stayed route (the stage's work had begun),
+ * `slotStep` the walked route. Success is not a give-up route. The wake's CLI
+ * receives the codes as strings, so its parser looks both forms up here.
+ */
+export const GIVE_UP_ROUTES = Object.freeze({
+  [CHAIN_OUTCOMES.retriesExhausted]: "retriesExhausted",
+  [CHAIN_OUTCOMES.slotStep]: "slotStep",
+});
+
+/**
  * The post-injection check's parameters: the wrapper prints the sentinel as
  * its first action, and the helper polls the terminal buffer every 250 ms for
  * up to 5000 ms before calling the launch wedged. A timed-out wait closes the

@@ -7,6 +7,7 @@ import { join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import {
   CHAIN_OUTCOMES,
+  GIVE_UP_ROUTES,
   ConnectionError,
   INJECTED_LINE_LIMIT_BYTES,
   KEPLER_DATA_DIR,
@@ -138,9 +139,16 @@ const LAUNCH_ENV = { DEV_ENV_PROVIDER: "openrouter", [PROVIDER_KEY_VARS.openrout
 const WRAPPER_ENV = openRouterSlotEnv("dev-flow");
 const CODE_REVIEW_WRAPPER_ENV = openRouterSlotEnv("code-review-loop");
 
-// The wrapper's give-up outcomes, as the shell hands them to the wake.
-const RETRIES_EXHAUSTED = String(CHAIN_OUTCOMES.retriesExhausted);
-const SLOT_STEP = String(CHAIN_OUTCOMES.slotStep);
+// The wrapper's give-up codes as the shell hands them to the wake (strings),
+// read from the shared route map instead of projecting CHAIN_OUTCOMES by hand.
+function giveUpCode(route) {
+  const code = Object.keys(GIVE_UP_ROUTES).find((value) => GIVE_UP_ROUTES[value] === route);
+  assert.ok(code, `no give-up route ${route}`);
+  return code;
+}
+
+const RETRIES_EXHAUSTED = giveUpCode("retriesExhausted");
+const SLOT_STEP = giveUpCode("slotStep");
 
 /** The deprecated `opencode-go` Provider key spelling, still read during the transition. */
 const DEPRECATED_KEY_VARIABLE = "OPENCODE_GO_API_KEY";

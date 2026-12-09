@@ -53,7 +53,7 @@ const helper = [
   "    `${command}; chain_status=$?; [ $chain_status -eq 0 ] && break; ` +",
   "    `chain_attempt=$((chain_attempt+1)); done; ` +",
   "    `[ $chain_status -ne 0 ] && echo ${marker}; ` +",
-  "    `node ${wakeHelperPath()} ${stage} ${spec} ${command}`",
+  '    `node ${wakeHelperPath()} ${stage} ${spec} ${command} --agent "$chain_agent" --outcome "$chain_outcome"`',
   "  );",
   "}",
   "",
@@ -78,6 +78,10 @@ const wakeHelper = [
   'import { AGENT_COMMANDS } from "./agent-commands.mjs";',
   "",
   "export function wakeLabel() {}",
+  "",
+  "export function parseOutcomeFlag(argv = []) {",
+  '  return argv[argv.indexOf("--outcome") + 1];',
+  "}",
   "",
 ].join("\n");
 
@@ -1042,6 +1046,35 @@ test("rejects a wake helper that does not import agent-commands", () => {
   );
 });
 
+test("rejects a wake invocation that does not hand the slot's Agent", () => {
+  const problems = verify(
+    makeRepo({ helperText: helper.replace(' --agent "$chain_agent"', "") })
+  );
+  assert.deepEqual(problems, [
+    "skills/software-factory/scripts/launch-stage.mjs: give-up path does not hand the wake the slot's Agent (--agent)",
+  ]);
+});
+
+test("rejects a wake invocation that does not hand the give-up route", () => {
+  const problems = verify(
+    makeRepo({ helperText: helper.replace(' --outcome "$chain_outcome"', "") })
+  );
+  assert.deepEqual(problems, [
+    "skills/software-factory/scripts/launch-stage.mjs: give-up path does not hand the wake the give-up route (--outcome)",
+  ]);
+});
+
+test("rejects a wake helper that does not parse the give-up outcome", () => {
+  const withoutParser = wakeHelper.replace(
+    'export function parseOutcomeFlag(argv = []) {\n  return argv[argv.indexOf("--outcome") + 1];\n}\n',
+    ""
+  );
+  const problems = verify(makeRepo({ wakeHelperText: withoutParser }));
+  assert.deepEqual(problems, [
+    "skills/software-factory/scripts/open-wake-session.mjs: does not parse --outcome",
+  ]);
+});
+
 test("rejects a grill helper whose grillPin resolver cannot be read", () => {
   const problems = verify(makeRepo({ grillHelperText: "export function nothing() {}\n" }));
   assert.ok(
@@ -1511,7 +1544,7 @@ test("rejects a retry wrapper whose give-up path drops the wake reference", () =
   const problems = verify(
     makeRepo({
       helperText: helper.replace(
-        "    `node ${wakeHelperPath()} ${stage} ${spec} ${command}`",
+        '    `node ${wakeHelperPath()} ${stage} ${spec} ${command} --agent "$chain_agent" --outcome "$chain_outcome"`',
         "    `echo done`"
       ),
     })

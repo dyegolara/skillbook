@@ -3,10 +3,10 @@ import assert from "node:assert/strict";
 import { readFileSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { buildWakePrompt, main, wakeLabel } from "./open-wake-session.mjs";
+import { buildWakePrompt, main, parseOutcomeFlag, wakeLabel } from "./open-wake-session.mjs";
 import { AGENT_COMMANDS } from "./agent-commands.mjs";
 import { DEFAULTS } from "./env-defaults.mjs";
-import { CHAIN_OUTCOMES, failureLines } from "./launch-stage.mjs";
+import { CHAIN_OUTCOMES, GIVE_UP_ROUTES, failureLines } from "./launch-stage.mjs";
 
 // A realistic pinned resume command, expressed from the defaults module (the
 // code-review-loop stage's resolved pin) — no pin literals.
@@ -14,10 +14,17 @@ const CODE_REVIEW_PIN = DEFAULTS.stages.CODE_REVIEW_LOOP;
 const DEFAULT_PROVIDER = DEFAULTS.stages.DEV_FLOW.model.split("/")[0];
 const RESUME_COMMAND = `opencode run --model ${CODE_REVIEW_PIN.model}#${CODE_REVIEW_PIN.effort} 'Re-run the code-review-loop stage for spec #55: read the review report at /r/review.md.'`;
 
-// The retry wrapper's give-up outcome codes, as the wake receives them.
-const SUCCESS = String(CHAIN_OUTCOMES.success);
-const RETRIES_EXHAUSTED = String(CHAIN_OUTCOMES.retriesExhausted);
-const SLOT_STEP = String(CHAIN_OUTCOMES.slotStep);
+// The retry wrapper's give-up codes as the CLI receives them (strings), read
+// from the shared route map instead of projecting CHAIN_OUTCOMES by hand.
+function giveUpCode(route) {
+  const code = Object.keys(GIVE_UP_ROUTES).find((value) => GIVE_UP_ROUTES[value] === route);
+  assert.ok(code, `no give-up route ${route}`);
+  return code;
+}
+
+const SUCCESS = CHAIN_OUTCOMES.success;
+const RETRIES_EXHAUSTED = giveUpCode("retriesExhausted");
+const SLOT_STEP = giveUpCode("slotStep");
 const WAKE_IDS = ["--repo-id", "r", "--worktree-id", "w", "--task-id", "t"];
 
 test("the wake label names the spec and the failed stage", () => {
@@ -31,7 +38,7 @@ test("the wake prompt tells the walked-slots story on a slot-step give-up", () =
     stage: "code-review-loop",
     spec: "55",
     resumeCommand: RESUME_COMMAND,
-    outcome: SLOT_STEP,
+    route: "slotStep",
   });
   assert.equal(
     prompt,
@@ -50,7 +57,7 @@ test("the wake prompt tells the stayed story when the slot's retries exhausted",
     stage: "code-review-loop",
     spec: "55",
     resumeCommand: RESUME_COMMAND,
-    outcome: RETRIES_EXHAUSTED,
+    route: "retriesExhausted",
   });
   assert.equal(
     prompt,
@@ -64,10 +71,17 @@ test("the wake prompt tells the stayed story when the slot's retries exhausted",
   );
 });
 
-test("the wake prompt rejects any outcome that is not a give-up, naming the value", () => {
+test("the outcome flag narrows a give-up code to its route, numeric or string", () => {
+  assert.equal(parseOutcomeFlag(["--outcome", SLOT_STEP]), "slotStep");
+  assert.equal(parseOutcomeFlag(["--outcome", CHAIN_OUTCOMES.slotStep]), "slotStep");
+  assert.equal(parseOutcomeFlag(["--outcome", RETRIES_EXHAUSTED]), "retriesExhausted");
+  assert.equal(parseOutcomeFlag(["--outcome", CHAIN_OUTCOMES.retriesExhausted]), "retriesExhausted");
+});
+
+test("the outcome flag rejects any outcome that is not a give-up, naming the value", () => {
   for (const outcome of [SUCCESS, "0", "9", "success"]) {
     assert.throws(
-      () => buildWakePrompt({ stage: "dev-flow", spec: "55", resumeCommand: RESUME_COMMAND, outcome }),
+      () => parseOutcomeFlag(["--outcome", outcome]),
       new RegExp(`unknown outcome "${outcome}"`)
     );
   }
@@ -137,7 +151,7 @@ test("the full flow creates, renames, and sends the wake prompt verbatim", async
           stage: "code-review-loop",
           spec: "55",
           resumeCommand: RESUME_COMMAND,
-          outcome: SLOT_STEP,
+          route: "slotStep",
         }),
       },
     },
@@ -153,7 +167,7 @@ test("the full flow sends the stayed sentence on a retries-exhausted wake", asyn
   const send = calls.find((call) => call.url.endsWith("/agent/send-prompt"));
   assert.equal(
     send.body.prompt,
-    buildWakePrompt({ stage: "dev-flow", spec: "55", resumeCommand: RESUME_COMMAND, outcome: RETRIES_EXHAUSTED })
+    buildWakePrompt({ stage: "dev-flow", spec: "55", resumeCommand: RESUME_COMMAND, route: "retriesExhausted" })
   );
   assert.match(send.body.prompt, /its work had begun on the Provider it launched with, and its retries stopped it/);
 });

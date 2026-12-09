@@ -606,7 +606,9 @@ function checkGrillMechanism(problems, packDir) {
     problems.push(`${GRILL_HELPER_FILE}: missing the grillPin resolver`);
     return;
   }
-  for (const source of ["resolveModel", "resolveEffort", "resolveProviderSlots", "keplerAdapterId"]) {
+  // `keplerAdapterId` has its own call-site check below; listing it here
+  // would report the same missing hand-off twice.
+  for (const source of ["resolveModel", "resolveEffort", "resolveProviderSlots"]) {
     if (!body.includes(source)) {
       problems.push(`${GRILL_HELPER_FILE}: grillPin does not resolve through ${source}`);
     }
@@ -622,6 +624,12 @@ function checkGrillMechanism(problems, packDir) {
   }
 }
 
+/**
+ * The wake's handoff (ADR-0006): the launch helper's give-up path actuates the
+ * wake with the slot's Agent and the give-up route (`--agent`, `--outcome`),
+ * and the wake helper parses the outcome. The import check keeps the wake on
+ * the moved Agent roster; these keep the documented invocation honest.
+ */
 function checkWakeMechanism(problems, packDir) {
   const helperPath = join(packDir, "scripts", "open-wake-session.mjs");
   if (!existsSync(helperPath)) {
@@ -631,6 +639,26 @@ function checkWakeMechanism(problems, packDir) {
   const text = readFileSync(helperPath, "utf8");
   if (!/from\s+"\.\/agent-commands\.mjs"/.test(text)) {
     problems.push(`${WAKE_HELPER_FILE}: does not import ${AGENT_COMMANDS_FILE}`);
+  }
+  const launchPath = join(packDir, "scripts", "launch-stage.mjs");
+  const wrapper = existsSync(launchPath)
+    ? functionBody(readFileSync(launchPath, "utf8"), "buildRetryWrapper")
+    : null;
+  // The missing-invocation case belongs to checkWakeReference; when the
+  // wrapper does call the wake, the documented flags must be on the call.
+  const callsWake =
+    wrapper !== null &&
+    (wrapper.includes("open-wake-session.mjs") || /\bwakeHelperPath\s*\(/.test(wrapper));
+  if (callsWake) {
+    if (!wrapper.includes("--agent")) {
+      problems.push(`${HELPER_FILE}: give-up path does not hand the wake the slot's Agent (--agent)`);
+    }
+    if (!wrapper.includes("--outcome")) {
+      problems.push(`${HELPER_FILE}: give-up path does not hand the wake the give-up route (--outcome)`);
+    }
+  }
+  if (functionBody(text, "parseOutcomeFlag") === null || !text.includes('"--outcome"')) {
+    problems.push(`${WAKE_HELPER_FILE}: does not parse --outcome`);
   }
 }
 
