@@ -154,22 +154,32 @@ context is not independent.
   `open-wake-session.mjs`, packaged byte-identically beside
   `launch-stage.mjs` in every launching skill, actuated by the wrapper
   as `node "<skill-dir>/scripts/open-wake-session.mjs" <stage> <spec>
-  '<resume command>' --agent <agent>` — the wrapper passes the Agent of
-  the slot that gave up (ADR-0016), not a failure mode of
-  `open-grill-session.mjs`,
+  '<resume command>' --agent <agent> --outcome <code>` — the wrapper passes
+  the Agent of the slot that gave up (ADR-0016) and the give-up outcome it
+  names (`chain_retries_exhausted=2`, `chain_slot_step=3`), not a failure
+  mode of `open-grill-session.mjs`,
   because the wake has its own label, prompt and session config and a
   mode flag would couple two routes in one module. It creates an
   opencode session on the task (ADR-0016 is the current rule for the wake's
   agent), labels it `chain #<spec>: wake —
   <stage>` (spec and stage are explicit arguments, never parsed from
   another label), and sends the wake prompt — `WAKE NOTICE — this session is
-  a notice for the maintainer; do not run any command or tool. The chain
-  parked: the <stage> stage gave up on spec #<spec> — the chain tried the
-  filled Provider slots in order, and the last failure stopped it. The
-  maintainer resumes it with this exact command:` plus the resume command
-  verbatim. The notice wording is deliberate: send-prompt starts an agent
-  turn, so the prompt forbids tools and names the maintainer as the actor,
-  instead of inviting the wake session to resume the chain itself. It pins
+  a notice for the maintainer; do not run any command or tool.` then `The
+  chain parked: the <stage> stage gave up on spec #<spec> — <the route's
+  sentence>. The maintainer resumes it with this exact command:` plus the
+  resume command verbatim. The route's sentence is picked by the handed
+  outcome: after a slot step (a pre-work failure or a crossed model id
+  stopped the last filled slot) it reads `the chain tried the filled
+  Provider slots in order, and the last failure stopped it`; after exhausted
+  retries — the stage's work had begun on that Provider — it reads `its work
+  had begun on the Provider it launched with, and its retries stopped it`,
+  with no claim to slots the chain never tried. The notice wording is
+  deliberate: send-prompt starts an
+  agent turn, so the prompt forbids tools and names the maintainer as the
+  actor, instead of inviting the wake session to resume the chain itself.
+  Recorded 2026-12-09, spec #257's fix wave (ticket #279): the wake takes
+  the wrapper's named give-up outcome and the parked sentence follows that
+  route. It pins
   no model or effort: the wake is a notice on the task, not a stage, so
   the pin-every-spawn rule does not reach it. Amended 2026-12-07,
   maintainer decision (ADR-0016): the wake opens on the exhausted stage's
