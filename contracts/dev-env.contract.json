@@ -4,7 +4,17 @@
     "repo": "dyegolara/skillbook",
     "path": "skills/software-factory/scripts/env-defaults.mjs",
     "commit": "ffa1b15621476728a974e6109c75f52935257114",
-    "sha256": "6fba90e7681068db37473ea64d137ae10cdb6a0db7b9e6be3a0963af0a8f6b0e"
+    "sha256": "6fba90e7681068db37473ea64d137ae10cdb6a0db7b9e6be3a0963af0a8f6b0e",
+    "files": [
+      {
+        "path": "skills/software-factory/scripts/env-defaults.mjs",
+        "sha256": "6fba90e7681068db37473ea64d137ae10cdb6a0db7b9e6be3a0963af0a8f6b0e"
+      },
+      {
+        "path": "skills/software-factory/scripts/agent-commands.mjs",
+        "sha256": "4fac04ed4102c025be9b4d1f0d5757d68221986c480044846a09043f3ede39fe"
+      }
+    ]
   },
   "providers": [
     "openrouter",
