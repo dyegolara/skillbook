@@ -56,8 +56,9 @@ The service a chain stage runs models against. The definition binds one Agent
 to each Provider: `openrouter` runs as `pi`, `opencode-go` as `opencode`,
 `openai` as `codex`, `xai` as `grok-build`, `anthropic` as `claude-code`,
 `copilot` as `copilot`, and `nousresearch/portal` as `hermes`. The first slot
-is `DEV_ENV_PROVIDER`. An empty slot is absent. An order with no filled slot
-does not launch.
+is `DEV_ENV_PROVIDER`; the slot names live in `PROVIDER_SLOTS` in
+`skills/software-factory/scripts/env-defaults.mjs`. An empty slot is absent.
+An order with no filled slot does not launch.
 _Avoid_: model vendor, engine.
 
 **Provider key**:

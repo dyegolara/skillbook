@@ -39,6 +39,10 @@
   error. The row comment, the test and the chain rules' exception clause carry
   the code-side record; a stage's sub-agents are recorded as running headless
   inside its terminal, on the launching slot's Agent and pin (ADR-0019, #270).
+- The docs that spell the slot variable scheme — the `.env.example` header,
+  the glossary's Provider entry and ADR-0019 — point at the owner,
+  `PROVIDER_SLOTS` in `skills/software-factory/scripts/env-defaults.mjs`; no
+  name changes and no doc becomes a second definition (ADR-0012, #271).
 
 ## 1.5.1
 
