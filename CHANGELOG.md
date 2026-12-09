@@ -64,6 +64,12 @@
   generator, the harness and the tests import the new module directly, it
   joins the packaged byte-identical set, and neither module re-exports the
   other's names (ADR-0021, #275).
+- The wake's parked sentence is picked by the give-up route the retry wrapper
+  hands it as `--outcome`: a slot step keeps the walked-slots story, and
+  exhausted retries tell the stayed story — the stage's work had begun on the
+  Provider it launched with, and its retries stopped it. The notice still
+  names the stage and the spec, hands the resume command verbatim and tells
+  the maintainer to run nothing (#257, #279).
 - The recorded Effort drop rule takes ADR-0011's formulation: a slot's
   present Effort drops deliberately only when its Agent has no effort
   surface — neither a flag nor a model id carrying the `#variant` suffix —
@@ -71,6 +77,12 @@
   model id is a surface, so its Effort rides `--model provider/model#variant`.
   The glossary, ADR-0006's carried-pin amendment and the chain skills' rule
   sentence say it the same way, with no behavior change (spec #257, #280).
+- The flag helper's hook is named for what it does: its `shape` argument
+  shapes the emitted flag value and may read a second slot field the row
+  supplies. The `opencode` row's model flag deliberately folds the slot's
+  Effort into the id, its only carrier (ADR-0011 as amended, #269), and a
+  reader now sees the fold named at the hook and at the row. The same argv,
+  the same missing-Effort and missing-model drops (#277).
 - The launch helper's adapter check takes the Agent and looks its own row up
   in the Agent launch table. The grill and the wake hand it the Agent only —
   not the row they already resolved — and every failure keeps its text and

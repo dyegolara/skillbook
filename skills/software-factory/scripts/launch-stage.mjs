@@ -207,6 +207,19 @@ export const RETRY_SLEEPS_SECONDS = [40, 80, 160, 320];
 export const WORK_BEGUN_SECONDS = 60;
 
 /**
+ * The retry wrapper's give-up outcome codes, named in its shell as
+ * `chain_success`/`chain_retries_exhausted`/`chain_slot_step` and handed to the
+ * wake as `--outcome`. `retriesExhausted` is the stayed route (the stage's
+ * work had begun on that Provider); `slotStep` is the walked route (a pre-work
+ * failure or a crossed model id stopped the last filled slot).
+ */
+export const CHAIN_OUTCOMES = Object.freeze({
+  success: 1,
+  retriesExhausted: 2,
+  slotStep: 3,
+});
+
+/**
  * The post-injection check's parameters: the wrapper prints the sentinel as
  * its first action, and the helper polls the terminal buffer every 250 ms for
  * up to 5000 ms before calling the launch wedged. A timed-out wait closes the
@@ -440,14 +453,15 @@ export function buildRetryWrapper(
     `printf '%s\\n' \"FAILED: ${chainCore(spec, stage)} gave up on provider '$chain_provider'\"; `,
     `printf '%s\\n' \"FAILED: launch error: $chain_reason\"; `,
     `printf '%s\\n' ${shellQuote(`FAILED: resume with: ${resumeCommand}`)}; `,
-    `node ${shellQuote(wakeHelperPath())} ${stage} ${spec} ${shellQuote(resumeCommand)} --agent "$chain_agent";`,
+    `node ${shellQuote(wakeHelperPath())} ${stage} ${spec} ${shellQuote(resumeCommand)} ` +
+      `--agent "$chain_agent" --outcome "$chain_outcome";`,
   ].join("");
   return (
     `printf '%s\\n' ${shellQuote(sentinel)}; ` +
     `${assignments ? `export ${assignments}; ` : ""}` +
     `chain_slot=1; chain_total=${slots.length}; chain_outcome=0; chain_status=1; chain_reason=''; ` +
     // The wrapper's outcome codes, named once so the comparisons read.
-    "chain_success=1; chain_retries_exhausted=2; chain_slot_step=3; " +
+    `chain_success=${CHAIN_OUTCOMES.success}; chain_retries_exhausted=${CHAIN_OUTCOMES.retriesExhausted}; chain_slot_step=${CHAIN_OUTCOMES.slotStep}; ` +
     'while [ "$chain_slot" -le "$chain_total" ]; do ' +
     `case "$chain_slot" in ${cases} esac; ` +
     "chain_outcome=0; " +
