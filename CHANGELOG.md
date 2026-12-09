@@ -34,8 +34,8 @@
   the manual re-entry pause before any fetch: the pause names hermes and
   prints the re-entry prompt, while every other pin failure stays a hard
   error (ADR-0019, #257, #261).
-- A slot's present Effort drops deliberately when its Agent's command carries
-  no effort flag: `hermes` runs at its own default effort, with no step and no
+- A slot's present Effort drops deliberately when its Agent has no effort
+  surface: `hermes` runs at its own default effort, with no step and no
   error. The row comment, the test and the chain rules' exception clause carry
   the code-side record; a stage's sub-agents are recorded as running headless
   inside its terminal, on the launching slot's Agent and pin (ADR-0019, #270).
@@ -56,6 +56,13 @@
   the filled Provider slots in order, and the last failure stopped it. It no
   longer claims retries a pre-work failure or an all-crossed order never made;
   the resume command still travels verbatim (stories 24–25, #274).
+- The recorded Effort drop rule takes ADR-0011's formulation: a slot's
+  present Effort drops deliberately only when its Agent has no effort
+  surface — neither a flag nor a model id carrying the `#variant` suffix —
+  and `hermes` runs at its own default effort. The `opencode` row's emitted
+  model id is a surface, so its Effort rides `--model provider/model#variant`.
+  The glossary, ADR-0006's carried-pin amendment and the chain skills' rule
+  sentence say it the same way, with no behavior change (spec #257, #280).
 
 ## 1.5.1
 

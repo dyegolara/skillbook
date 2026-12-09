@@ -205,13 +205,16 @@ context is not independent.
   (the kimi-k3 incident: three un-pinned spawns burned the most expensive
   model in the account — the ambient default is an environment fact, not a
   chain decision). Amended 2026-12-09, spec #257's second pause: the
-  carried-pin rule has one recorded exception — an Agent row whose command
-  shape has no flag for a pin the slot supplies drops that pin deliberately;
-  `hermes` carries no effort flag, so a slot's present effort does not ride
-  the command and the program runs at its own default effort (ADR-0019
-  records the decision and its rejected alternatives). Sub-agents run headless
-  inside their stage's terminal — one terminal per stage, none per sub-agent —
-  carrying the launching slot's pins.
+  carried-pin rule has one recorded exception — an Agent with no effort
+  surface, no effort flag and no model id carrying the `#variant` suffix,
+  drops a supplied effort deliberately. `hermes` has no effort surface, so a
+  slot's present effort does not ride the command and the program runs at its
+  own default effort (ADR-0019 records the decision and its rejected
+  alternatives). The `opencode` row has no effort flag either, but its
+  emitted model id is a surface: the effort rides
+  `--model provider/model#variant` (ADR-0011, amended with #269). Sub-agents
+  run headless inside their stage's terminal — one terminal per stage, none
+  per sub-agent — carrying the launching slot's pins.
 - The pause path needs no MCP (pi has none configured): on a
   decision-forcing finding the terminal chain stops with a durable review
   report and handoff doc, and the pausing stage opens the grilling session

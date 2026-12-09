@@ -40,10 +40,13 @@ _Avoid_: pipeline, workflow.
 
 **Effort**:
 The reasoning effort of one stage on one slot. When that slot sends it, the
-launch passes it — unless the slot's Agent has no flag for it, in which case
-the effort does not ride the command and the Agent runs at its own default
-(ADR-0019; `hermes` is that Agent). When the slot omits it, the launch passes
-no effort. A sent value is `max`, `xhigh`, or `high`.
+launch passes it through the Agent's effort surface — the row's effort flag,
+or, for a row with no effort flag (`opencode`), the emitted model id,
+`--model provider/model#variant` (ADR-0011). Only an Agent with no effort
+surface — neither a flag nor a model id that carries the `#variant` suffix —
+drops a sent effort, and then the Agent runs at its own default (ADR-0019;
+`hermes` is that Agent today). When the slot omits it, the launch passes no
+effort. A sent value is `max`, `xhigh`, or `high`.
 _Avoid_: thinking level, effort level.
 
 **Model pin**:

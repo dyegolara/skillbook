@@ -102,14 +102,17 @@ The chain's rules apply at this stage and every later one:
 - Every spawned command — the launch and each sub-agent — passes the launching
   slot's explicit pins when the slot carries them; for `pi` that is
   `--provider`, plus `--model` and `--thinking` when the stage sets those
-  variables. When a slot omits its model or effort, its Agent row omits that
-  flag and the program uses its own default (ADR-0019). Never drop a pin the
-  slot carries (the kimi-k3 incident: three un-pinned spawns burned the most
-  expensive model in the account — the ambient default is an environment fact,
-  not a chain decision). The one exception is the pin whose flag the Agent row
-  does not carry: it drops deliberately, so a `hermes` slot's present Effort
-  does not ride the command and `hermes` runs at its own default effort
-  (ADR-0019).
+  variables. When a slot omits its model or effort, the command passes no
+  such value for that pin and the program uses its own default (ADR-0019).
+  Never drop a pin the slot carries (the kimi-k3 incident: three un-pinned
+  spawns burned the most expensive model in the account — the ambient default
+  is an environment fact, not a chain decision). The one exception is the
+  Effort on an Agent that offers no effort surface: neither an effort flag
+  nor a model id carrying the `#variant` suffix. A `hermes` slot's present
+  Effort does not ride the command: it drops deliberately, and the program
+  runs at its own default effort (ADR-0019). The `opencode` row has no effort
+  flag either, but its emitted model id is a surface: the Effort rides
+  `--model provider/model#variant` (ADR-0011).
 - Sub-agents run headless inside their stage's terminal, on the Agent of the
   slot their stage launched with and carrying that slot's pin — one terminal
   per stage, none per sub-agent.
