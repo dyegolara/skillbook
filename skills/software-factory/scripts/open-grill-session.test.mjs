@@ -68,11 +68,15 @@ test("grillPin rejects an off-list effort, an empty order and an Agent with no a
       return true;
     }
   );
-  // The no-adapter error carries the code the manual pause route reads.
+  // The no-adapter error names the slot's Provider and carries the code the
+  // manual pause route reads.
   assert.throws(
     () => grillPin({ DEV_ENV_PROVIDER: "nousresearch/portal" }),
     (error) => {
-      assert.match(error.message, /hermes has no Kepler adapter/);
+      assert.equal(
+        error.message,
+        "hermes has no Kepler adapter — the grill cannot open a session on the nousresearch/portal Provider"
+      );
       assert.equal(error.code, NO_KEPLER_ADAPTER);
       return true;
     }

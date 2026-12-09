@@ -64,6 +64,12 @@
   generator, the harness and the tests import the new module directly, it
   joins the packaged byte-identical set, and neither module re-exports the
   other's names (ADR-0021, #275).
+- The launch helper's adapter check takes the Agent and looks its own row up
+  in the Agent launch table. The grill and the wake hand it the Agent only —
+  not the row they already resolved — and every failure keeps its text and
+  code: the grill names the slot's Provider, the wake's unknown Agent fails
+  first with its own message, and hermes still fails before any session
+  (ADR-0019, #276).
 - The flag helper's hook is named for what it does: its `shape` argument
   shapes the emitted flag value and may read a second slot field the row
   supplies. The `opencode` row's model flag deliberately folds the slot's

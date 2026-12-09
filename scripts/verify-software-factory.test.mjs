@@ -60,15 +60,15 @@ const helper = [
 ].join("\n");
 
 const grillHelper = [
-  'import { AGENT_COMMANDS } from "./agent-commands.mjs";',
+  'import { keplerAdapterId } from "./launch-stage.mjs";',
   'import { resolveEffort, resolveModel, resolveProviderSlots } from "./env-defaults.mjs";',
   "",
   "export function grillPin(env = process.env) {",
-  '  const agent = resolveProviderSlots("GRILL", env)[0].agent;',
+  '  const slot = resolveProviderSlots("GRILL", env)[0];',
   "  return {",
   '    model: resolveModel("GRILL", env),',
   '    effort: resolveEffort("GRILL", env),',
-  "    adapterId: AGENT_COMMANDS[agent].adapterId,",
+  '    adapterId: keplerAdapterId(slot.agent, "the grill cannot open a session on the " + slot.provider + " Provider"),',
   "  };",
   "}",
   "",
@@ -1018,13 +1018,13 @@ test("rejects a grill helper that does not import env-defaults", () => {
   );
 });
 
-test("rejects a grill helper that does not import agent-commands", () => {
-  const importLine = 'import { AGENT_COMMANDS } from "./agent-commands.mjs";\n';
+test("rejects a grill helper that does not import the launch helper's adapter check", () => {
+  const importLine = 'import { keplerAdapterId } from "./launch-stage.mjs";\n';
   const problems = verify(makeRepo({ grillHelperText: grillHelper.replace(importLine, "") }));
   assert.ok(
     problems.some((problem) =>
       problem.includes(
-        "skills/software-factory/scripts/open-grill-session.mjs: does not import skills/software-factory/scripts/agent-commands.mjs"
+        "skills/software-factory/scripts/open-grill-session.mjs: does not import the launch helper's keplerAdapterId check"
       )
     )
   );
@@ -1051,13 +1051,27 @@ test("rejects a grill helper whose grillPin resolver cannot be read", () => {
   );
 });
 
-test("rejects a grillPin resolver that does not use the AGENT_COMMANDS table", () => {
+test("rejects a grillPin resolver that does not hand the launch helper's check the slot's Agent", () => {
   const problems = verify(
-    makeRepo({ grillHelperText: grillHelper.replace("AGENT_COMMANDS[agent].adapterId", '"opencode"') })
+    makeRepo({ grillHelperText: grillHelper.replace("keplerAdapterId(slot.agent,", 'keplerAdapterId("pi",') })
   );
   assert.ok(
     problems.some((problem) =>
-      problem.includes("skills/software-factory/scripts/open-grill-session.mjs: grillPin does not resolve through AGENT_COMMANDS")
+      problem.includes(
+        "skills/software-factory/scripts/open-grill-session.mjs: grillPin does not hand the adapter check the slot's Agent"
+      )
+    )
+  );
+});
+
+test("rejects a grillPin resolver that carries a literal adapter table", () => {
+  const literal = '"the grill cannot open a session on the " + slot.provider + " Provider"';
+  const problems = verify(
+    makeRepo({ grillHelperText: grillHelper.replace(`keplerAdapterId(slot.agent, ${literal})`, '"opencode"') })
+  );
+  assert.ok(
+    problems.some((problem) =>
+      problem.includes("skills/software-factory/scripts/open-grill-session.mjs: grillPin carries a literal adapter table")
     )
   );
 });

@@ -45,7 +45,7 @@ import {
   runSessionHelper,
   stageLabel,
 } from "./launch-stage.mjs";
-import { AGENT_COMMANDS } from "./agent-commands.mjs";
+import { AGENTS } from "./agent-commands.mjs";
 import { stageKey } from "./env-defaults.mjs";
 
 /** The session label: the chain spec plus the failed stage, not another stage's name. */
@@ -113,13 +113,14 @@ export function buildWakePrompt({ stage, spec, resumeCommand, outcome }) {
  * amended by ADR-0019). The wake resolves no Agent on its own and reads no
  * `DEV_ENV_AGENT_<STAGE>`: the slot the stage was on supplies it. An Agent
  * with no Kepler adapter — hermes — fails before any session exists, naming
- * the Agent.
+ * the Agent. The roster check stays here, before the launch helper's adapter
+ * check, so an unknown Agent fails with the wake's own message.
  */
 function agentAdapter(agent) {
-  if (!Object.hasOwn(AGENT_COMMANDS, agent)) {
+  if (!AGENTS.includes(agent)) {
     throw new Error(`unknown agent "${agent}" — the wake needs the Agent of the slot that gave up`);
   }
-  return keplerAdapterId(agent, AGENT_COMMANDS[agent], "the wake cannot open a session for that Provider");
+  return keplerAdapterId(agent, "the wake cannot open a session for that Provider");
 }
 
 /** The `--agent <agent>` flag the retry wrapper hands the wake. */
