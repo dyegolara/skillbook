@@ -32,7 +32,8 @@ function piSpawn(stage, pointers) {
 const RETRY_ATTEMPTS = 5;
 
 const helper = [
-  'import { buildAgentCommand } from "./env-defaults.mjs";',
+  'import { buildAgentCommand } from "./agent-commands.mjs";',
+  'import { stageKey } from "./env-defaults.mjs";',
   "",
   `export const RETRY_ATTEMPTS = ${RETRY_ATTEMPTS};`,
   "",
@@ -59,7 +60,8 @@ const helper = [
 ].join("\n");
 
 const grillHelper = [
-  'import { AGENT_COMMANDS, resolveEffort, resolveModel, resolveProviderSlots } from "./env-defaults.mjs";',
+  'import { AGENT_COMMANDS } from "./agent-commands.mjs";',
+  'import { resolveEffort, resolveModel, resolveProviderSlots } from "./env-defaults.mjs";',
   "",
   "export function grillPin(env = process.env) {",
   '  const agent = resolveProviderSlots("GRILL", env)[0].agent;',
@@ -72,7 +74,12 @@ const grillHelper = [
   "",
 ].join("\n");
 
-const wakeHelper = ["export function wakeLabel() {}", ""].join("\n");
+const wakeHelper = [
+  'import { AGENT_COMMANDS } from "./agent-commands.mjs";',
+  "",
+  "export function wakeLabel() {}",
+  "",
+].join("\n");
 
 const GRILL_ROUTE = [
   "Decision-forcing findings open the grilling session instead of waiting:",
@@ -194,11 +201,15 @@ function chainMapWith(stage, mutate) {
   return packReadme.replace(chainMapRows(), mutated);
 }
 
-// The real defaults module's source text: the fixture pack carries it so the
-// verifier reads the same table it checks the real pack against. Its bytes are
-// the test's source of truth for every expected default.
+// The real definition and launch-table source text: the fixture pack carries
+// them so the verifier reads the same tables it checks the real pack against.
+// Their bytes are the test's source of truth for every expected default.
 const DEFAULTS_SOURCE = readFileSync(
   new URL("../skills/software-factory/scripts/env-defaults.mjs", import.meta.url),
+  "utf8"
+);
+const AGENT_COMMANDS_SOURCE = readFileSync(
+  new URL("../skills/software-factory/scripts/agent-commands.mjs", import.meta.url),
   "utf8"
 );
 
@@ -330,6 +341,8 @@ function makeRepo({
   helperText = helper,
   omitDefaults = false,
   defaultsText = DEFAULTS_SOURCE,
+  omitAgentCommands = false,
+  agentCommandsText = AGENT_COMMANDS_SOURCE,
   omitGrillHelper = false,
   grillHelperText = grillHelper,
   omitWakeHelper = false,
@@ -368,6 +381,9 @@ function makeRepo({
     if (name !== "create-pr" && !omitDefaults) {
       write(root, `skills/software-factory/${name}/scripts/env-defaults.mjs`, defaultsText);
     }
+    if (name !== "create-pr" && !omitAgentCommands) {
+      write(root, `skills/software-factory/${name}/scripts/agent-commands.mjs`, agentCommandsText);
+    }
   }
   if (!omitHelper) write(root, "skills/software-factory/scripts/launch-stage.mjs", helperText);
   if (!omitGrillHelper) {
@@ -375,6 +391,9 @@ function makeRepo({
   }
   if (!omitWakeHelper) write(root, "skills/software-factory/scripts/open-wake-session.mjs", wakeHelperText);
   if (!omitDefaults) write(root, "skills/software-factory/scripts/env-defaults.mjs", defaultsText);
+  if (!omitAgentCommands) {
+    write(root, "skills/software-factory/scripts/agent-commands.mjs", agentCommandsText);
+  }
   if (!omitAdr) write(root, "docs/adr/0006-chain-skills-cross-model-handoffs.md", adrText);
   if (!skipPackReadme) write(root, "skills/software-factory/README.md", packReadmeText);
   write(
@@ -881,6 +900,31 @@ test("rejects a packaged env-defaults module that drifts from its shared source"
   );
 });
 
+test("rejects a missing shared agent-commands module", () => {
+  const problems = verify(makeRepo({ omitAgentCommands: true }));
+  assert.ok(problems.some((problem) => problem.includes("skills/software-factory/scripts/agent-commands.mjs: missing")));
+});
+
+test("rejects a launching skill missing its packaged agent-commands module", () => {
+  const pack = makeRepo();
+  rmSync(join(pack, "dev-flow/scripts/agent-commands.mjs"));
+  assert.ok(
+    verify(pack).some((problem) =>
+      problem.includes("dev-flow/scripts/agent-commands.mjs: missing packaged helper")
+    )
+  );
+});
+
+test("rejects a packaged agent-commands module that drifts from its shared source", () => {
+  const pack = makeRepo();
+  writeFileSync(join(pack, "code-review-loop/scripts/agent-commands.mjs"), "export const AGENTS = [];\n");
+  assert.ok(
+    verify(pack).some((problem) =>
+      problem.includes("code-review-loop/scripts/agent-commands.mjs: differs")
+    )
+  );
+});
+
 test("rejects an env-defaults module whose DEFAULTS table cannot be read", () => {
   const problems = verify(makeRepo({ defaultsText: "export const DEFAULTS = {};\n" }));
   assert.ok(
@@ -901,11 +945,11 @@ test("rejects an env-defaults module whose LAUNCH_STAGES map cannot be read", ()
   ]);
 });
 
-test("rejects an env-defaults module whose pi AGENT_COMMANDS row cannot be read", () => {
-  const problems = verify(makeRepo({ defaultsText: DEFAULTS_SOURCE.replace("pi: {", "processor: {") }));
+test("rejects an agent-commands module whose pi AGENT_COMMANDS row cannot be read", () => {
+  const problems = verify(makeRepo({ agentCommandsText: AGENT_COMMANDS_SOURCE.replace("pi: {", "processor: {") }));
   assert.ok(
     problems.some((problem) =>
-      problem.includes("skills/software-factory/scripts/env-defaults.mjs: cannot read the AGENT_COMMANDS pi row")
+      problem.includes("skills/software-factory/scripts/agent-commands.mjs: cannot read the AGENT_COMMANDS pi row")
     )
   );
 });
@@ -963,12 +1007,36 @@ test("rejects a grill helper that still carries the GRILL_PIN literal table", ()
 
 test("rejects a grill helper that does not import env-defaults", () => {
   const importLine =
-    'import { AGENT_COMMANDS, resolveEffort, resolveModel, resolveProviderSlots } from "./env-defaults.mjs";\n\n';
+    'import { resolveEffort, resolveModel, resolveProviderSlots } from "./env-defaults.mjs";\n\n';
   const problems = verify(makeRepo({ grillHelperText: grillHelper.replace(importLine, "") }));
   assert.ok(
     problems.some((problem) =>
       problem.includes(
         "skills/software-factory/scripts/open-grill-session.mjs: does not import skills/software-factory/scripts/env-defaults.mjs"
+      )
+    )
+  );
+});
+
+test("rejects a grill helper that does not import agent-commands", () => {
+  const importLine = 'import { AGENT_COMMANDS } from "./agent-commands.mjs";\n';
+  const problems = verify(makeRepo({ grillHelperText: grillHelper.replace(importLine, "") }));
+  assert.ok(
+    problems.some((problem) =>
+      problem.includes(
+        "skills/software-factory/scripts/open-grill-session.mjs: does not import skills/software-factory/scripts/agent-commands.mjs"
+      )
+    )
+  );
+});
+
+test("rejects a wake helper that does not import agent-commands", () => {
+  const importLine = 'import { AGENT_COMMANDS } from "./agent-commands.mjs";\n';
+  const problems = verify(makeRepo({ wakeHelperText: wakeHelper.replace(importLine, "") }));
+  assert.ok(
+    problems.some((problem) =>
+      problem.includes(
+        "skills/software-factory/scripts/open-wake-session.mjs: does not import skills/software-factory/scripts/agent-commands.mjs"
       )
     )
   );
@@ -1367,12 +1435,24 @@ test("accepts a pinned sub-agent spawn that is not a stage launch", () => {
 });
 
 test("rejects a launch helper that does not import env-defaults", () => {
-  const importLine = 'import { buildAgentCommand } from "./env-defaults.mjs";\n\n';
+  const importLine = 'import { stageKey } from "./env-defaults.mjs";\n';
   const problems = verify(makeRepo({ helperText: helper.replace(importLine, "") }));
   assert.ok(
     problems.some((problem) =>
       problem.includes(
         "skills/software-factory/scripts/launch-stage.mjs: does not import skills/software-factory/scripts/env-defaults.mjs"
+      )
+    )
+  );
+});
+
+test("rejects a launch helper that does not import agent-commands", () => {
+  const importLine = 'import { buildAgentCommand } from "./agent-commands.mjs";\n';
+  const problems = verify(makeRepo({ helperText: helper.replace(importLine, "") }));
+  assert.ok(
+    problems.some((problem) =>
+      problem.includes(
+        "skills/software-factory/scripts/launch-stage.mjs: does not import skills/software-factory/scripts/agent-commands.mjs"
       )
     )
   );
@@ -1428,7 +1508,7 @@ test("rejects a retry wrapper whose give-up path drops the wake reference", () =
 });
 
 test("rejects a grok-build AGENT_COMMANDS row that does not launch the grok binary", () => {
-  const problems = verify(makeRepo({ defaultsText: DEFAULTS_SOURCE.replace('binary: "grok"', 'binary: "agent"') }));
+  const problems = verify(makeRepo({ agentCommandsText: AGENT_COMMANDS_SOURCE.replace('binary: "grok"', 'binary: "agent"') }));
   assert.ok(
     problems.some((problem) => problem.includes("grok-build row does not launch the grok binary")),
     problems.join("\n")
@@ -1436,7 +1516,7 @@ test("rejects a grok-build AGENT_COMMANDS row that does not launch the grok bina
 });
 
 test("rejects an AGENT_COMMANDS row that carries a trust or approval flag", () => {
-  const problems = verify(makeRepo({ defaultsText: DEFAULTS_SOURCE.replace('"grok-build": {', '"grok-build": {\n    trust: "--trust",') }));
+  const problems = verify(makeRepo({ agentCommandsText: AGENT_COMMANDS_SOURCE.replace('"grok-build": {', '"grok-build": {\n    trust: "--trust",') }));
   assert.ok(
     problems.some((problem) => problem.includes("carries --trust")),
     problems.join("\n")
@@ -1444,9 +1524,9 @@ test("rejects an AGENT_COMMANDS row that carries a trust or approval flag", () =
 });
 
 test("rejects a pi AGENT_COMMANDS row that drops an explicit pin flag", () => {
-  const problems = verify(makeRepo({ defaultsText: DEFAULTS_SOURCE.replace('"--model",', "") }));
+  const problems = verify(makeRepo({ agentCommandsText: AGENT_COMMANDS_SOURCE.replace('"--model",', "") }));
   assert.deepEqual(problems, [
-    "skills/software-factory/scripts/env-defaults.mjs: the pi row drops the explicit --model",
+    "skills/software-factory/scripts/agent-commands.mjs: the pi row drops the explicit --model",
   ]);
 });
 

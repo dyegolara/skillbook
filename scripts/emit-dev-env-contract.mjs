@@ -62,9 +62,8 @@ import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { AGENTS, AGENT_COMMANDS } from "../skills/software-factory/scripts/agent-commands.mjs";
 import {
-  AGENTS,
-  AGENT_COMMANDS,
   DEFAULTS,
   EFFORTS,
   LAUNCH_STAGES,

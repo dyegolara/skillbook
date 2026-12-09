@@ -4,7 +4,8 @@ import { readFileSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { buildWakePrompt, main, wakeLabel } from "./open-wake-session.mjs";
-import { AGENT_COMMANDS, DEFAULTS } from "./env-defaults.mjs";
+import { AGENT_COMMANDS } from "./agent-commands.mjs";
+import { DEFAULTS } from "./env-defaults.mjs";
 import { failureLines } from "./launch-stage.mjs";
 
 // A realistic pinned resume command, expressed from the defaults module (the

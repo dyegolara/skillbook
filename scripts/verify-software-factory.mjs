@@ -23,11 +23,13 @@
  *      --task-id` flags (re-entry and mid-chain launches stay unpinned),
  *      code-review-loop's decision-forcing
  *      route goes through open-grill-session.mjs, and every launching skill
- *      packages launch-stage.mjs, open-wake-session.mjs and env-defaults.mjs
- *      byte-identically to their shared sources;
- *   6. the launch and grill helpers resolve through env-defaults.mjs: both
- *      import it and carry no literal pin tables — the grill helper's resolved
- *      pin (model, effort, the grill agent's adapterId) comes from the same
+ *      packages launch-stage.mjs, open-wake-session.mjs, env-defaults.mjs and
+ *      agent-commands.mjs byte-identically to their shared sources;
+ *   6. the launch, grill and wake helpers resolve through env-defaults.mjs and
+ *      agent-commands.mjs: the pin helpers import the definition, the moved
+ *      Agent names import the launch table directly, and neither helper
+ *      carries a literal pin table — the grill helper's resolved pin (model,
+ *      effort, the grill agent's adapterId) comes from the same
  *      DEFAULTS/AGENT_COMMANDS tables the chain skills' frontmatter is
  *      checked against;
  *   7. every inline `pi` spawn snippet carries an explicit --model — checked
@@ -85,9 +87,10 @@ const HELPER_FILE = "skills/software-factory/scripts/launch-stage.mjs";
 const GRILL_HELPER_FILE = "skills/software-factory/scripts/open-grill-session.mjs";
 const WAKE_HELPER_FILE = "skills/software-factory/scripts/open-wake-session.mjs";
 const DEFAULTS_FILE = "skills/software-factory/scripts/env-defaults.mjs";
-// The defaults module is packaged with the two helpers beside the launch helper
-// in every skill that launches a stage.
-const PACKAGED_HELPERS = ["launch-stage.mjs", "open-wake-session.mjs", "env-defaults.mjs"];
+const AGENT_COMMANDS_FILE = "skills/software-factory/scripts/agent-commands.mjs";
+// The definition and the Agent launch table are packaged with the two helpers
+// beside the launch helper in every skill that launches a stage.
+const PACKAGED_HELPERS = ["launch-stage.mjs", "open-wake-session.mjs", "env-defaults.mjs", "agent-commands.mjs"];
 const ADR_FILE = "docs/adr/0006-chain-skills-cross-model-handoffs.md";
 const PACK_README_FILE = "skills/software-factory/README.md";
 // The grill stage is not a launch stage (LAUNCH_STAGES omits it), yet ADR-0006
@@ -102,6 +105,7 @@ export function verifySoftwareFactoryPack(packDir) {
   const repoRoot = resolve(packDir, "../..");
   const registered = readRegisteredSkills(repoRoot, problems);
   const defaults = readDefaults(packDir, problems);
+  const agentCommandsText = readAgentCommands(packDir, problems);
   const launchStageEntries = readLaunchStages(packDir, problems);
   const launchStages = launchStageEntries.map((entry) => entry.stage);
   const PIN_STAGES = [GRILL_STAGE, ...launchStageEntries];
@@ -149,7 +153,7 @@ export function verifySoftwareFactoryPack(packDir) {
 
   checkAdrPins(problems, repoRoot, defaults, PIN_STAGES);
   checkReadmeChainMapPins(problems, repoRoot, defaults, PIN_STAGES);
-  checkLaunchMechanism(problems, packDir, repoRoot, defaultsSource(packDir));
+  checkLaunchMechanism(problems, packDir, repoRoot, agentCommandsText);
   checkGrillMechanism(problems, packDir);
   checkWakeMechanism(problems, packDir);
   checkHandoffRules(problems, packDir);
@@ -505,10 +509,17 @@ function readDefaults(packDir, problems) {
   return defaults;
 }
 
-/** The shared defaults module's source text, or "" when it is missing. */
-function defaultsSource(packDir) {
-  const path = join(packDir, "scripts", "env-defaults.mjs");
-  return existsSync(path) ? readFileSync(path, "utf8") : "";
+/**
+ * Read the shared agent-commands module's source text; a missing module is
+ * reported here once and returns "".
+ */
+function readAgentCommands(packDir, problems) {
+  const path = join(packDir, "scripts", "agent-commands.mjs");
+  if (!existsSync(path)) {
+    problems.push(`${AGENT_COMMANDS_FILE}: missing`);
+    return "";
+  }
+  return readFileSync(path, "utf8");
 }
 
 /**
@@ -582,6 +593,9 @@ function checkGrillMechanism(problems, packDir) {
   if (!/from\s+"\.\/env-defaults\.mjs"/.test(text)) {
     problems.push(`${GRILL_HELPER_FILE}: does not import ${DEFAULTS_FILE}`);
   }
+  if (!/from\s+"\.\/agent-commands\.mjs"/.test(text)) {
+    problems.push(`${GRILL_HELPER_FILE}: does not import ${AGENT_COMMANDS_FILE}`);
+  }
   if (text.includes("GRILL_PIN")) {
     problems.push(`${GRILL_HELPER_FILE}: still carries the GRILL_PIN literal table`);
   }
@@ -601,8 +615,14 @@ function checkGrillMechanism(problems, packDir) {
 }
 
 function checkWakeMechanism(problems, packDir) {
-  if (!existsSync(join(packDir, "scripts", "open-wake-session.mjs"))) {
+  const helperPath = join(packDir, "scripts", "open-wake-session.mjs");
+  if (!existsSync(helperPath)) {
     problems.push(`${WAKE_HELPER_FILE}: missing`);
+    return;
+  }
+  const text = readFileSync(helperPath, "utf8");
+  if (!/from\s+"\.\/agent-commands\.mjs"/.test(text)) {
+    problems.push(`${WAKE_HELPER_FILE}: does not import ${AGENT_COMMANDS_FILE}`);
   }
 }
 
@@ -637,7 +657,7 @@ function checkHandoffRules(problems, packDir) {
   }
 }
 
-function checkLaunchMechanism(problems, packDir, repoRoot, defaultsText) {
+function checkLaunchMechanism(problems, packDir, repoRoot, agentCommandsText) {
   const helperPath = join(packDir, "scripts", "launch-stage.mjs");
   if (!existsSync(helperPath)) {
     problems.push(`${HELPER_FILE}: missing`);
@@ -647,13 +667,16 @@ function checkLaunchMechanism(problems, packDir, repoRoot, defaultsText) {
   if (!/from\s+"\.\/env-defaults\.mjs"/.test(text)) {
     problems.push(`${HELPER_FILE}: does not import ${DEFAULTS_FILE}`);
   }
+  if (!/from\s+"\.\/agent-commands\.mjs"/.test(text)) {
+    problems.push(`${HELPER_FILE}: does not import ${AGENT_COMMANDS_FILE}`);
+  }
   if (text.includes("STAGE_PINS")) {
     problems.push(`${HELPER_FILE}: still carries the STAGE_PINS literal table`);
   }
 
   const wrapper = checkRetryWrapper(problems, text);
   checkWakeReference(problems, repoRoot, text, wrapper);
-  checkPinnedCommand(problems, text, defaultsText);
+  checkPinnedCommand(problems, text, agentCommandsText);
 }
 
 /**
@@ -765,12 +788,12 @@ function checkWakeReference(problems, repoRoot, text, wrapper) {
 /**
  * (c) The resolved command is built through the resolved agent's
  * AGENT_COMMANDS row, and the `pi` row keeps its explicit pins: the provider,
- * model and thinking flags are emitted from env-defaults.mjs's table, not from
- * the helper. The `grok-build` row launches the unified `grok` binary with
- * `-p` (ADR-0017), and no row carries a trust or approval flag (ADR-0019).
- * The wrapper's use of the builder is check (a)'s contract.
+ * model and thinking flags are emitted from agent-commands.mjs's table, not
+ * from the helper. The `grok-build` row launches the unified `grok` binary
+ * with `-p` (ADR-0017), and no row carries a trust or approval flag
+ * (ADR-0019). The wrapper's use of the builder is check (a)'s contract.
  */
-function checkPinnedCommand(problems, text, defaultsText) {
+function checkPinnedCommand(problems, text, agentCommandsText) {
   const body = functionBody(text, "buildStageCommand");
   if (body === null) {
     problems.push(`${HELPER_FILE}: missing the buildStageCommand pinned-command builder`);
@@ -783,34 +806,34 @@ function checkPinnedCommand(problems, text, defaultsText) {
   if (!buildsThroughRows) {
     problems.push(`${HELPER_FILE}: pinned command does not build through the AGENT_COMMANDS rows`);
   }
-  const piRow = agentCommandRow(defaultsText, "pi");
+  const piRow = agentCommandRow(agentCommandsText, "pi");
   if (piRow === null) {
-    problems.push(`${DEFAULTS_FILE}: cannot read the AGENT_COMMANDS pi row`);
+    problems.push(`${AGENT_COMMANDS_FILE}: cannot read the AGENT_COMMANDS pi row`);
     return;
   }
   for (const flag of ["--provider", "--model", "--thinking"]) {
     if (!piRow.includes(flag)) {
-      problems.push(`${DEFAULTS_FILE}: the pi row drops the explicit ${flag}`);
+      problems.push(`${AGENT_COMMANDS_FILE}: the pi row drops the explicit ${flag}`);
     }
   }
-  const grokRow = agentCommandRow(defaultsText, "grok-build");
+  const grokRow = agentCommandRow(agentCommandsText, "grok-build");
   if (grokRow === null) {
-    problems.push(`${DEFAULTS_FILE}: cannot read the AGENT_COMMANDS grok-build row`);
+    problems.push(`${AGENT_COMMANDS_FILE}: cannot read the AGENT_COMMANDS grok-build row`);
     return;
   }
   if (!/binary\s*:\s*"grok"/.test(grokRow)) {
-    problems.push(`${DEFAULTS_FILE}: the grok-build row does not launch the grok binary`);
+    problems.push(`${AGENT_COMMANDS_FILE}: the grok-build row does not launch the grok binary`);
   }
   if (!grokRow.includes('"-p"')) {
-    problems.push(`${DEFAULTS_FILE}: the grok-build row drops the unified CLI's -p headless flag`);
+    problems.push(`${AGENT_COMMANDS_FILE}: the grok-build row drops the unified CLI's -p headless flag`);
   }
-  const commands = agentCommandsBlock(defaultsText);
+  const commands = agentCommandsBlock(agentCommandsText);
   const trustFlag =
     /\B(?:--trust|--allow-all\w*|--always-approve|--yolo|--approve|--auto|--dangerously-skip-permissions)\b/.exec(
       commands ?? ""
     );
   if (trustFlag) {
-    problems.push(`${DEFAULTS_FILE}: an AGENT_COMMANDS row carries ${trustFlag[0]}`);
+    problems.push(`${AGENT_COMMANDS_FILE}: an AGENT_COMMANDS row carries ${trustFlag[0]}`);
   }
 }
 

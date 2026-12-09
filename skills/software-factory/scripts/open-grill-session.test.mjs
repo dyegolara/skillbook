@@ -3,7 +3,8 @@ import assert from "node:assert/strict";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { AGENT_COMMANDS, DEFAULTS, providerAgent } from "./env-defaults.mjs";
+import { AGENT_COMMANDS } from "./agent-commands.mjs";
+import { DEFAULTS, providerAgent } from "./env-defaults.mjs";
 import { buildPauseLines, grillPin, main, NO_KEPLER_ADAPTER, withRunPinContext } from "./open-grill-session.mjs";
 import { failureLines, missingProviderError } from "./launch-stage.mjs";
 

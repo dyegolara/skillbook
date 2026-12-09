@@ -50,11 +50,13 @@ import {
 import {
   AGENTS,
   AGENT_COMMANDS,
+  buildAgentCommand,
+} from "./agent-commands.mjs";
+import {
   DEFAULTS,
   PROVIDER_AGENTS,
   PROVIDER_KEY_VARS,
   PROVIDER_SLOTS,
-  buildAgentCommand,
   providerAgent,
   stageKey,
 } from "./env-defaults.mjs";

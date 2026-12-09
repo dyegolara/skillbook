@@ -56,6 +56,14 @@
   the filled Provider slots in order, and the last failure stopped it. It no
   longer claims retries a pre-work failure or an all-crossed order never made;
   the resume command still travels verbatim (stories 24–25, #274).
+- The definition splits along its two tasks, with no behavior change: the Agent
+  launch table and its emission (`AGENTS`, `AGENT_COMMANDS`,
+  `MODEL_ID_FORMATS`, `buildAgentCommand`, `flag`, `isAbsent`) live in
+  `agent-commands.mjs`, while the pin definition and its resolution stay in
+  `env-defaults.mjs`. The launch, grill and wake helpers, the contract
+  generator, the harness and the tests import the new module directly, it
+  joins the packaged byte-identical set, and neither module re-exports the
+  other's names (ADR-0021, #275).
 - The recorded Effort drop rule takes ADR-0011's formulation: a slot's
   present Effort drops deliberately only when its Agent has no effort
   surface — neither a flag nor a model id carrying the `#variant` suffix —
