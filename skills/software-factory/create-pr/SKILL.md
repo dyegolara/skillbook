@@ -27,6 +27,12 @@ closes. Standalone invocations are outside the chain's contract; `create-pr`
 is the chain's last stage and launches nothing, so no ids resolve and no
 helper flags apply on this path.
 
+## Chain rules
+
+- Sub-agents run headless inside their stage's terminal, on the Agent of the
+  slot their stage launched with and carrying that slot's pin — one terminal
+  per stage, none per sub-agent.
+
 ## Process
 
 1. Read the handoff doc and its pointers: the spec issue, the tickets, the

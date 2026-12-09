@@ -482,11 +482,28 @@ test("no AGENT_COMMANDS row carries a trust or approval flag", () => {
   }
 });
 
-test("hermes does not invent an effort flag the Hermes docs do not document", () => {
-  const argv = buildAgentCommand("hermes", { provider: "nousresearch/portal", model: "m", effort: "max", pointers: "p" });
-  assert.ok(!argv.includes("--effort"));
-  assert.ok(!argv.includes("--thinking"));
-  assert.ok(!argv.join(" ").includes("max"));
+// ADR-0019: the hermes row carries no effort flag, so a slot's present Effort
+// drops deliberately — not a slot failure, not a step — and the program runs
+// at its own default effort. Assert the drop from a resolved slot, so the
+// test fails if the row ever grows an effort surface without the decision
+// changing.
+test("a hermes slot that carries an Effort launches with no effort in its argv", () => {
+  const slots = resolveProviderSlots("DEV_FLOW", {
+    DEV_ENV_PROVIDER: "nousresearch/portal",
+    DEV_ENV_MODEL_DEV_FLOW: "nousresearch/portal/hermes-4-405b",
+    DEV_ENV_EFFORT_DEV_FLOW: "max",
+  });
+  assert.equal(slots[0].agent, "hermes");
+  assert.equal(slots[0].effort, "max");
+
+  const argv = buildAgentCommand(slots[0].agent, { ...slots[0], pointers: "p" });
+  assert.deepEqual(argv, [
+    "hermes", "chat", "--provider", "nous", "--model", "hermes-4-405b", "-q", "p",
+  ]);
+  for (const flag of ["--effort", "--thinking", "--reasoning-effort"]) {
+    assert.ok(!argv.includes(flag), `${flag} does not ride the hermes command`);
+  }
+  assert.ok(!argv.join(" ").includes("max"), "the Effort value does not ride the hermes command");
 });
 
 test("an unknown agent is a hard error naming the agent and the allowed values", () => {

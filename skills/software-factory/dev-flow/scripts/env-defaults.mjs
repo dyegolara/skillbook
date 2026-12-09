@@ -320,9 +320,13 @@ export const AGENT_COMMANDS = {
   },
   // Hermes Agent (Nous Portal): `hermes chat -q` is the one-prompt form and
   // `--provider nous` selects Nous Portal. Docs:
-  // https://github.com/NousResearch/hermes-agent. No Kepler adapter exists in
-  // the local registry, so this row carries no `adapterId` (ADR-0019): a grill
-  // or wake for this Provider fails the slot instead of inventing one.
+  // https://github.com/NousResearch/hermes-agent. This row carries no effort
+  // flag because the Hermes docs document none, so a slot's present Effort
+  // drops deliberately and the program runs at its own default effort: the
+  // drop is neither a slot failure nor a step (ADR-0019 records the decision
+  // and its rejected alternatives). No Kepler adapter exists in the local
+  // registry, so this row carries no `adapterId` (ADR-0019): a grill or wake
+  // for this Provider fails the slot instead of inventing one.
   hermes: {
     binary: "hermes",
     docs: ["https://github.com/NousResearch/hermes-agent"],

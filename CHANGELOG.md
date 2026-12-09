@@ -34,6 +34,11 @@
   the manual re-entry pause before any fetch: the pause names hermes and
   prints the re-entry prompt, while every other pin failure stays a hard
   error (ADR-0019, #257, #261).
+- A slot's present Effort drops deliberately when its Agent's command carries
+  no effort flag: `hermes` runs at its own default effort, with no step and no
+  error. The row comment, the test and the chain rules' exception clause carry
+  the code-side record; a stage's sub-agents are recorded as running headless
+  inside its terminal, on the launching slot's Agent and pin (ADR-0019, #270).
 
 ## 1.5.1
 

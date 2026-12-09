@@ -106,7 +106,10 @@ The chain's rules apply at this stage and every later one:
   flag and the program uses its own default (ADR-0019). Never drop a pin the
   slot carries (the kimi-k3 incident: three un-pinned spawns burned the most
   expensive model in the account — the ambient default is an environment fact,
-  not a chain decision).
+  not a chain decision). The one exception is the pin whose flag the Agent row
+  does not carry: it drops deliberately, so a `hermes` slot's present Effort
+  does not ride the command and `hermes` runs at its own default effort
+  (ADR-0019).
 - Sub-agents run headless inside their stage's terminal, on the Agent of the
   slot their stage launched with and carrying that slot's pin — one terminal
   per stage, none per sub-agent.
