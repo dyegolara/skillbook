@@ -209,9 +209,9 @@ context is not independent.
   shape has no flag for a pin the slot supplies drops that pin deliberately;
   `hermes` carries no effort flag, so a slot's present effort does not ride
   the command and the program runs at its own default effort (ADR-0019
-  records the decision and its rejected alternatives). Sub-agents run headless inside their stage's terminal —
-  one terminal per stage, none per sub-agent — carrying the launching
-  slot's pins.
+  records the decision and its rejected alternatives). Sub-agents run headless
+  inside their stage's terminal — one terminal per stage, none per sub-agent —
+  carrying the launching slot's pins.
 - The pause path needs no MCP (pi has none configured): on a
   decision-forcing finding the terminal chain stops with a durable review
   report and handoff doc, and the pausing stage opens the grilling session

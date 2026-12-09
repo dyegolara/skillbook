@@ -60,10 +60,10 @@ import {
 /** @typedef {import("./launch-stage.mjs").TaskIds} TaskIds */
 
 /**
- * The error code `grillPin` sets when the slot's Agent has no Kepler adapter.
- * The route catches exactly this code and takes the manual pause; every other
- * pin failure stays a hard error. The code and the error live in the launch
- * helper (`keplerAdapterId`); this re-export keeps the grill helper's surface.
+ * The no-Kepler-adapter code the grill's route catches: it takes the manual
+ * pause on exactly this code, and every other pin failure stays a hard error.
+ * The code and the error live in the launch helper (`keplerAdapterId`); this
+ * re-export keeps the grill helper's surface.
  */
 export { NO_KEPLER_ADAPTER };
 
