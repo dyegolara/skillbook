@@ -3,12 +3,13 @@
  * agent-commands.mjs — the Agent launch table and its emission.
  *
  * Plain ESM per ADR-0002, zero dependencies beyond Node. The launch helper
- * (`launch-stage.mjs`), the grill helper (`open-grill-session.mjs`), the wake
- * helper (`open-wake-session.mjs`) and the contract generator import it:
- * every Agent's binary, Kepler adapter and argv build from here, and the
- * model-id emission formats live beside the table (ADR-0011). The pin
- * definition and its resolution stay in `env-defaults.mjs` (ADR-0021); this
- * module re-exports none of them.
+ * (`launch-stage.mjs`), the wake helper (`open-wake-session.mjs`) and the
+ * contract generator import it directly: every Agent's binary, Kepler adapter
+ * and argv build from here, and the model-id emission formats live beside the
+ * table (ADR-0011). The grill helper (`open-grill-session.mjs`) resolves its
+ * adapter through the launch helper's `keplerAdapterId` check with the slot's
+ * Agent. The pin definition and its resolution stay in `env-defaults.mjs`
+ * (ADR-0021); this module re-exports none of them.
  */
 
 /**

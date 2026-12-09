@@ -60,8 +60,9 @@
   launch table and its emission (`AGENTS`, `AGENT_COMMANDS`,
   `MODEL_ID_FORMATS`, `buildAgentCommand`, `flag`, `isAbsent`) live in
   `agent-commands.mjs`, while the pin definition and its resolution stay in
-  `env-defaults.mjs`. The launch, grill and wake helpers, the contract
-  generator, the harness and the tests import the new module directly, it
+  `env-defaults.mjs`. The launch and wake helpers, the contract generator,
+  the harness and the tests import the new module directly; the grill resolves
+  its adapter through the launch helper's check with the slot's Agent. It
   joins the packaged byte-identical set, and neither module re-exports the
   other's names (ADR-0021, #275).
 - The launch helper's adapter check takes the Agent and looks its own row up
