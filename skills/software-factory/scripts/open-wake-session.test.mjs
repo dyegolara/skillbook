@@ -25,7 +25,7 @@ test("the wake prompt carries the stage, the spec and the exact resume command",
     prompt,
     [
       "WAKE NOTICE — this session is a notice for the maintainer; do not run any command or tool.",
-      "The chain parked: the code-review-loop stage gave up on spec #55 after its retries.",
+      "The chain parked: the code-review-loop stage gave up on spec #55 — the chain tried the filled Provider slots in order, and the last failure stopped it.",
       "The maintainer resumes it with this exact command:",
       "",
       RESUME_COMMAND,

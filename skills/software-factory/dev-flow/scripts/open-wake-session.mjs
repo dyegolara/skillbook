@@ -48,11 +48,18 @@ export function wakeLabel(spec, stage) {
   return stageLabel(spec, `wake — ${stage}`);
 }
 
-/** The wake prompt: a notice for the maintainer, plus the resume command verbatim. */
+/**
+ * The wake prompt: a notice for the maintainer, plus the resume command
+ * verbatim. The parked sentence describes the real give-up route — the wrapper
+ * walked the filled slots in order and the last failure stopped it — so it
+ * stays true when the last slot's retries exhausted, when a pre-work failure
+ * stopped the first attempt, and when an all-crossed order never launched
+ * anything (stories 24–25).
+ */
 export function buildWakePrompt({ stage, spec, resumeCommand }) {
   return [
     "WAKE NOTICE — this session is a notice for the maintainer; do not run any command or tool.",
-    `The chain parked: the ${stage} stage gave up on spec #${spec} after its retries.`,
+    `The chain parked: the ${stage} stage gave up on spec #${spec} — the chain tried the filled Provider slots in order, and the last failure stopped it.`,
     "The maintainer resumes it with this exact command:",
     "",
     resumeCommand,

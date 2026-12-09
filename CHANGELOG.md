@@ -52,6 +52,10 @@
   compares them, and the terminal input's per-line guard is documented as the
   defensive bound it is — no stepping, retry, marker, wake or grill behavior
   changes (#273).
+- The wake's parked notice describes the real give-up route: the chain tried
+  the filled Provider slots in order, and the last failure stopped it. It no
+  longer claims retries a pre-work failure or an all-crossed order never made;
+  the resume command still travels verbatim (stories 24–25, #274).
 
 ## 1.5.1
 

@@ -164,7 +164,8 @@ context is not independent.
   <stage>` (spec and stage are explicit arguments, never parsed from
   another label), and sends the wake prompt — `WAKE NOTICE — this session is
   a notice for the maintainer; do not run any command or tool. The chain
-  parked: the <stage> stage gave up on spec #<spec> after its retries. The
+  parked: the <stage> stage gave up on spec #<spec> — the chain tried the
+  filled Provider slots in order, and the last failure stopped it. The
   maintainer resumes it with this exact command:` plus the resume command
   verbatim. The notice wording is deliberate: send-prompt starts an agent
   turn, so the prompt forbids tools and names the maintainer as the actor,
