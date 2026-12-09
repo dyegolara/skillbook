@@ -50,7 +50,6 @@ import {
   shellQuote,
   stageLabel,
 } from "./launch-stage.mjs";
-import { AGENT_COMMANDS } from "./agent-commands.mjs";
 import {
   resolveEffort,
   resolveModel,
@@ -86,7 +85,6 @@ export function grillPin(env = process.env) {
     effort: resolveEffort("GRILL", env),
     adapterId: keplerAdapterId(
       slot.agent,
-      AGENT_COMMANDS[slot.agent],
       `the grill cannot open a session on the ${slot.provider} Provider`
     ),
   };
@@ -111,7 +109,7 @@ export function withRunPinContext(prompt, env = process.env) {
 /**
  * The grill's route-specific create step: the shared create orchestration
  * plus the grill's pre-send pin step — model and effort from `grillPin`, and
- * the grill agent's `adapterId` from the same `AGENT_COMMANDS` table. The pin
+ * the grill agent's `adapterId` from the launch helper's adapter check. The pin
  * lives in the grill's own module (ADR-0006: the wake pins nothing). A
  * failure here carries the session's id and is a hard error.
  *

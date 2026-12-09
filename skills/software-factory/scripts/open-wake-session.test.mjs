@@ -242,6 +242,24 @@ test("hermes has no Kepler adapter: the wake fails before any session, naming he
   assert.equal(fetched, false);
 });
 
+test("an unknown agent fails before any fetch, naming the agent", async () => {
+  let fetched = false;
+  await assert.rejects(
+    main(
+      ["dev-flow", "55", RESUME_COMMAND, "--agent", "gemini", "--repo-id", "r", "--worktree-id", "w", "--task-id", "t"],
+      {
+        apiBase: "http://api.test",
+        fetchImpl: async () => {
+          fetched = true;
+        },
+        write: () => {},
+      }
+    ),
+    { message: 'unknown agent "gemini" — the wake needs the Agent of the slot that gave up' }
+  );
+  assert.equal(fetched, false);
+});
+
 test("a missing --agent is a hard usage error before any fetch", async () => {
   let fetched = false;
   await assert.rejects(

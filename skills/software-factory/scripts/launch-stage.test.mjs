@@ -9,6 +9,7 @@ import {
   ConnectionError,
   INJECTED_LINE_LIMIT_BYTES,
   KEPLER_DATA_DIR,
+  NO_KEPLER_ADAPTER,
   RETRY_ATTEMPTS,
   RETRY_SLEEPS_SECONDS,
   SENTINEL_PREFIX,
@@ -29,6 +30,7 @@ import {
   failureLines,
   firstUsableSlot,
   isConnectionError,
+  keplerAdapterId,
   launchHelperPath,
   main,
   parseIdFlags,
@@ -321,6 +323,21 @@ test("an off-list provider or effort is a hard error naming its variable", () =>
 test("an unknown stage is a hard error before any environment is read", () => {
   assert.throws(() => firstUsableSlot("grill-with-spec", { DEV_ENV_PROVIDER: "wat" }), /unknown stage/i);
   assert.throws(() => buildStageCommand("made-up", "pointers", NO_ENV), /unknown stage/i);
+});
+
+test("the adapter check takes the Agent and looks its own row up: hermes carries no adapter", () => {
+  for (const agent of AGENTS) {
+    if (agent === "hermes") continue;
+    assert.equal(keplerAdapterId(agent, "the test consequence"), AGENT_COMMANDS[agent].adapterId);
+  }
+  assert.throws(
+    () => keplerAdapterId("hermes", "the test consequence"),
+    (error) => {
+      assert.equal(error.message, "hermes has no Kepler adapter — the test consequence");
+      assert.equal(error.code, NO_KEPLER_ADAPTER);
+      return true;
+    }
+  );
 });
 
 // --- the command: built through the resolved agent's AGENT_COMMANDS row ---

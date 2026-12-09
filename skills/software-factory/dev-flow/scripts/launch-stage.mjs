@@ -95,10 +95,12 @@ export const NO_KEPLER_ADAPTER = "NO_KEPLER_ADAPTER";
  * The Agent row's Kepler adapter id, or the one no-Kepler-adapter error naming
  * the Agent and the caller's consequence. `hermes` has no adapter (ADR-0019),
  * so the grill and the wake share this check and this message shape instead of
- * each keeping a wording of its own.
+ * each keeping a wording of its own. The check takes the Agent and looks its
+ * own row up in the launch table: the Agent and its row are one value, so no
+ * caller passes a row it already resolved.
  */
-export function keplerAdapterId(agent, row, consequence) {
-  const adapterId = row?.adapterId;
+export function keplerAdapterId(agent, consequence) {
+  const adapterId = AGENT_COMMANDS[agent]?.adapterId;
   if (adapterId === undefined) {
     const error = new Error(`${agent} has no Kepler adapter — ${consequence}`);
     error.code = NO_KEPLER_ADAPTER;

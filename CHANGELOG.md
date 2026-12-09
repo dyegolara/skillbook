@@ -71,6 +71,12 @@
   model id is a surface, so its Effort rides `--model provider/model#variant`.
   The glossary, ADR-0006's carried-pin amendment and the chain skills' rule
   sentence say it the same way, with no behavior change (spec #257, #280).
+- The launch helper's adapter check takes the Agent and looks its own row up
+  in the Agent launch table. The grill and the wake hand it the Agent only —
+  not the row they already resolved — and every failure keeps its text and
+  code: the grill names the slot's Provider, the wake's unknown Agent fails
+  first with its own message, and hermes still fails before any session
+  (ADR-0019, #276).
 
 ## 1.5.1
 

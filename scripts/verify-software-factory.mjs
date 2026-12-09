@@ -579,9 +579,11 @@ function bracedBlock(text, open) {
  * fixture-friendly source-text approach: it must import the module, carry no
  * GRILL_PIN literal, and its grillPin resolver must read the grill model and
  * effort from the shared defaults and the adapter from the first filled
- * Provider slot's Agent (ADR-0019), never from a per-stage agent. The
- * frontmatter comparison against DEFAULTS.stages.GRILL happens in the
- * chain-skill loop.
+ * Provider slot's Agent (ADR-0019), never from a per-stage agent. The adapter
+ * comes from the launch helper's check, which looks the Agent's row up
+ * itself: the grill hands over the slot's Agent, not a table row and not a
+ * literal adapter. The frontmatter comparison against DEFAULTS.stages.GRILL
+ * happens in the chain-skill loop.
  */
 function checkGrillMechanism(problems, packDir) {
   const helperPath = join(packDir, "scripts", "open-grill-session.mjs");
@@ -593,8 +595,8 @@ function checkGrillMechanism(problems, packDir) {
   if (!/from\s+"\.\/env-defaults\.mjs"/.test(text)) {
     problems.push(`${GRILL_HELPER_FILE}: does not import ${DEFAULTS_FILE}`);
   }
-  if (!/from\s+"\.\/agent-commands\.mjs"/.test(text)) {
-    problems.push(`${GRILL_HELPER_FILE}: does not import ${AGENT_COMMANDS_FILE}`);
+  if (!/import\s*\{[^}]*\bkeplerAdapterId\b[^}]*\}\s*from\s*"\.\/launch-stage\.mjs"/.test(text)) {
+    problems.push(`${GRILL_HELPER_FILE}: does not import the launch helper's keplerAdapterId check`);
   }
   if (text.includes("GRILL_PIN")) {
     problems.push(`${GRILL_HELPER_FILE}: still carries the GRILL_PIN literal table`);
@@ -604,10 +606,16 @@ function checkGrillMechanism(problems, packDir) {
     problems.push(`${GRILL_HELPER_FILE}: missing the grillPin resolver`);
     return;
   }
-  for (const source of ["resolveModel", "resolveEffort", "resolveProviderSlots", "AGENT_COMMANDS"]) {
+  for (const source of ["resolveModel", "resolveEffort", "resolveProviderSlots", "keplerAdapterId"]) {
     if (!body.includes(source)) {
       problems.push(`${GRILL_HELPER_FILE}: grillPin does not resolve through ${source}`);
     }
+  }
+  if (!/\bkeplerAdapterId\(\s*slot\.agent\b/.test(body)) {
+    problems.push(`${GRILL_HELPER_FILE}: grillPin does not hand the adapter check the slot's Agent`);
+  }
+  if (body.includes("AGENT_COMMANDS") || /\badapterId\s*:\s*["'`]/.test(body)) {
+    problems.push(`${GRILL_HELPER_FILE}: grillPin carries a literal adapter table`);
   }
   if (body.includes("resolveAgent")) {
     problems.push(`${GRILL_HELPER_FILE}: grillPin still resolves a per-stage agent`);
