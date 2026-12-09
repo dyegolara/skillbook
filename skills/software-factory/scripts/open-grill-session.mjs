@@ -39,6 +39,9 @@
  */
 import {
   createLabeledSession,
+  keplerAdapterId,
+  missingProviderError,
+  NO_KEPLER_ADAPTER,
   parseIdFlags,
   requestJson,
   runPinEnvironment,
@@ -59,9 +62,10 @@ import {
 /**
  * The error code `grillPin` sets when the slot's Agent has no Kepler adapter.
  * The route catches exactly this code and takes the manual pause; every other
- * pin failure stays a hard error.
+ * pin failure stays a hard error. The code and the error live in the launch
+ * helper (`keplerAdapterId`); this re-export keeps the grill helper's surface.
  */
-export const NO_KEPLER_ADAPTER = "NO_KEPLER_ADAPTER";
+export { NO_KEPLER_ADAPTER };
 
 /**
  * The grill's resolved pin: the grill stage's model and effort from
@@ -76,23 +80,15 @@ export const NO_KEPLER_ADAPTER = "NO_KEPLER_ADAPTER";
 export function grillPin(env = process.env) {
   const slots = resolveProviderSlots("GRILL", env);
   const slot = slots[0];
-  if (!slot) {
-    throw new Error(
-      "no provider slot is filled for grill-with-spec — set DEV_ENV_PROVIDER, DEV_ENV_PROVIDER_FALLBACK_1 or DEV_ENV_PROVIDER_FALLBACK_2"
-    );
-  }
-  const row = AGENT_COMMANDS[slot.agent];
-  if (row.adapterId === undefined) {
-    const error = new Error(
-      `${slot.agent} has no Kepler adapter — the grill cannot open a session on the ${slot.provider} Provider`
-    );
-    error.code = NO_KEPLER_ADAPTER;
-    throw error;
-  }
+  if (!slot) throw missingProviderError("grill-with-spec");
   return {
     model: resolveModel("GRILL", env),
     effort: resolveEffort("GRILL", env),
-    adapterId: row.adapterId,
+    adapterId: keplerAdapterId(
+      slot.agent,
+      AGENT_COMMANDS[slot.agent],
+      `the grill cannot open a session on the ${slot.provider} Provider`
+    ),
   };
 }
 

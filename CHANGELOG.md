@@ -46,6 +46,12 @@
 - The glossary's Model id entry matches the definition: a present id whose
   prefix is not the slot's Provider fails that slot before the program
   starts, and nothing grants ownership by catalog listing (story 26, #272).
+- The chain scripts' derivable maintenance, second round: the missing-Provider
+  and no-Kepler-adapter errors live once in the launch helper and the grill
+  and wake call them, the retry wrapper's outcome codes are named where it
+  compares them, and the terminal input's per-line guard is documented as the
+  defensive bound it is — no stepping, retry, marker, wake or grill behavior
+  changes (#273).
 
 ## 1.5.1
 

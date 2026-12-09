@@ -53,6 +53,7 @@ import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
+  AGENT_COMMANDS,
   allProviderKeyNames,
   buildAgentCommand,
   DEFAULTS,
@@ -80,6 +81,28 @@ export function missingProviderError(stage) {
   return new Error(
     `no provider slot is filled for ${stage} — set DEV_ENV_PROVIDER, DEV_ENV_PROVIDER_FALLBACK_1 or DEV_ENV_PROVIDER_FALLBACK_2`
   );
+}
+
+/**
+ * The one no-Kepler-adapter error code: the grill's route reads it to take
+ * the manual pause; every other caller treats the error as a hard error.
+ */
+export const NO_KEPLER_ADAPTER = "NO_KEPLER_ADAPTER";
+
+/**
+ * The Agent row's Kepler adapter id, or the one no-Kepler-adapter error naming
+ * the Agent and the caller's consequence. `hermes` has no adapter (ADR-0019),
+ * so the grill and the wake share this check and this message shape instead of
+ * each keeping a wording of its own.
+ */
+export function keplerAdapterId(agent, row, consequence) {
+  const adapterId = row?.adapterId;
+  if (adapterId === undefined) {
+    const error = new Error(`${agent} has no Kepler adapter — ${consequence}`);
+    error.code = NO_KEPLER_ADAPTER;
+    throw error;
+  }
+  return adapterId;
 }
 
 /**
@@ -419,31 +442,33 @@ export function buildRetryWrapper(
     `printf '%s\\n' ${shellQuote(sentinel)}; ` +
     `${assignments ? `export ${assignments}; ` : ""}` +
     `chain_slot=1; chain_total=${slots.length}; chain_outcome=0; chain_status=1; chain_reason=''; ` +
+    // The wrapper's outcome codes, named once so the comparisons read.
+    "chain_success=1; chain_retries_exhausted=2; chain_slot_step=3; " +
     'while [ "$chain_slot" -le "$chain_total" ]; do ' +
     `case "$chain_slot" in ${cases} esac; ` +
     "chain_outcome=0; " +
     'if [ -n "$chain_problem" ]; then ' +
-    "chain_status=1; chain_reason=$chain_problem; chain_outcome=3; " +
+    "chain_status=1; chain_reason=$chain_problem; chain_outcome=$chain_slot_step; " +
     "else " +
     "chain_begun=0; " +
     `chain_attempt=1; while [ "$chain_attempt" -le ${RETRY_ATTEMPTS} ]; do ` +
     "chain_started=$(date +%s); " +
     'eval "$chain_command"; chain_status=$?; ' +
-    '[ "$chain_status" -eq 0 ] && { chain_outcome=1; break; }; ' +
+    '[ "$chain_status" -eq 0 ] && { chain_outcome=$chain_success; break; }; ' +
     'chain_elapsed=$(( $(date +%s) - chain_started )); ' +
     `if [ "$chain_begun" -eq 0 ] && [ "$chain_elapsed" -lt ${workBegunSeconds} ]; then ` +
-    'chain_reason="exited $chain_status before work began"; chain_outcome=3; break; fi; ' +
+    'chain_reason="exited $chain_status before work began"; chain_outcome=$chain_slot_step; break; fi; ' +
     `[ "$chain_elapsed" -ge ${workBegunSeconds} ] && chain_begun=1; ` +
     `case "$chain_attempt" in ${sleepCases} esac; ` +
     "chain_attempt=$((chain_attempt+1)); done; " +
-    `[ "$chain_outcome" -eq 0 ] && { chain_reason="exited $chain_status after ${RETRY_ATTEMPTS} attempts"; chain_outcome=2; }; ` +
+    `[ "$chain_outcome" -eq 0 ] && { chain_reason="exited $chain_status after ${RETRY_ATTEMPTS} attempts"; chain_outcome=$chain_retries_exhausted; }; ` +
     "fi; " +
-    'if [ "$chain_outcome" -ne 1 ] && [ "$chain_outcome" -ne 2 ] && [ "$chain_slot" -lt "$chain_total" ]; then ' +
+    'if [ "$chain_outcome" -ne "$chain_success" ] && [ "$chain_outcome" -ne "$chain_retries_exhausted" ] && [ "$chain_slot" -lt "$chain_total" ]; then ' +
     providerFailure +
     "chain_slot=$((chain_slot+1)); continue; fi; " +
     "break; " +
     "done; " +
-    'if [ "$chain_outcome" -ne 1 ]; then ' +
+    'if [ "$chain_outcome" -ne "$chain_success" ]; then ' +
     marker +
     " fi"
   );
@@ -490,6 +515,14 @@ export function writeLaunchScript(
   return scriptPath;
 }
 
+/**
+ * The terminal input for a launch script: one short `bash <file>` line.
+ *
+ * The per-line limit guard below is a defensive bound, not an expected path:
+ * the input is always one short line, so it can only fire on a pathological
+ * temp path. It stays because ticket #268's criterion requires the bound;
+ * deleting it would drop the guard the line-limit fix promised.
+ */
 export function buildTerminalInput(scriptPath) {
   const input = `bash ${shellQuote(scriptPath)}\n`;
   const longest = Math.max(...input.split("\n").map((line) => Buffer.byteLength(line)));

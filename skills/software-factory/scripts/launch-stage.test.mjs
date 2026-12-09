@@ -592,6 +592,16 @@ test("the wrapper prints the sentinel as its first action, before attempt 1", ()
   );
 });
 
+test("the wrapper names its outcome codes instead of comparing bare numbers", () => {
+  const wrapper = buildRetryWrapper("dev-flow", "55", "pointers", WORKTREE_PATH, WRAPPER_ENV);
+  assert.ok(wrapper.includes("chain_success=1; chain_retries_exhausted=2; chain_slot_step=3;"));
+  assert.ok(wrapper.includes("chain_outcome=$chain_success"));
+  assert.ok(wrapper.includes("chain_outcome=$chain_retries_exhausted"));
+  assert.ok(wrapper.includes("chain_outcome=$chain_slot_step"));
+  assert.ok(!/chain_outcome=[123];/.test(wrapper), "no bare outcome code is assigned");
+  assert.ok(!/-ne [12] /.test(wrapper), "no comparison reads a bare outcome code");
+});
+
 test("sentinelSeen counts only a standalone sentinel line, never the echoed injection", () => {
   const sentinel = stageSentinel("55", "dev-flow");
   const echoed = `user@host:~/worktree$ ${buildTerminalInput("/tmp/skillbook-chain-test/launch.sh")}`;

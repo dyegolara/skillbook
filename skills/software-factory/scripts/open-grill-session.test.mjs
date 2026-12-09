@@ -4,8 +4,8 @@ import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { AGENT_COMMANDS, DEFAULTS, providerAgent } from "./env-defaults.mjs";
-import { buildPauseLines, grillPin, main, withRunPinContext } from "./open-grill-session.mjs";
-import { failureLines } from "./launch-stage.mjs";
+import { buildPauseLines, grillPin, main, NO_KEPLER_ADAPTER, withRunPinContext } from "./open-grill-session.mjs";
+import { failureLines, missingProviderError } from "./launch-stage.mjs";
 
 // The grill's default pin, read from the defaults module — no pin literals.
 const GRILL_DEFAULTS = DEFAULTS.stages.GRILL;
@@ -59,10 +59,22 @@ test("grillPin follows the Provider's Agent: an anthropic order opens claude-cod
 
 test("grillPin rejects an off-list effort, an empty order and an Agent with no adapter", () => {
   assert.throws(() => grillPin({ ...GRILL_ENV, DEV_ENV_EFFORT_GRILL: "turbo" }), /DEV_ENV_EFFORT_GRILL/);
-  assert.throws(() => grillPin(NO_ENV), /no provider slot is filled/);
+  // The empty order throws the launch helper's one error, not a second copy.
+  assert.throws(
+    () => grillPin(NO_ENV),
+    (error) => {
+      assert.equal(error.message, missingProviderError("grill-with-spec").message);
+      return true;
+    }
+  );
+  // The no-adapter error carries the code the manual pause route reads.
   assert.throws(
     () => grillPin({ DEV_ENV_PROVIDER: "nousresearch/portal" }),
-    /hermes has no Kepler adapter/
+    (error) => {
+      assert.match(error.message, /hermes has no Kepler adapter/);
+      assert.equal(error.code, NO_KEPLER_ADAPTER);
+      return true;
+    }
   );
 });
 

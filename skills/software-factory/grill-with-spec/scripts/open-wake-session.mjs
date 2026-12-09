@@ -35,6 +35,7 @@
  */
 import {
   createLabeledSession,
+  keplerAdapterId,
   parseIdFlags,
   runSessionCli,
   runSessionHelper,
@@ -69,11 +70,7 @@ function agentAdapter(agent) {
   if (!Object.hasOwn(AGENT_COMMANDS, agent)) {
     throw new Error(`unknown agent "${agent}" — the wake needs the Agent of the slot that gave up`);
   }
-  const adapterId = AGENT_COMMANDS[agent].adapterId;
-  if (adapterId === undefined) {
-    throw new Error(`${agent} has no Kepler adapter — the wake cannot open a session for that Provider`);
-  }
-  return adapterId;
+  return keplerAdapterId(agent, AGENT_COMMANDS[agent], "the wake cannot open a session for that Provider");
 }
 
 /** The `--agent <agent>` flag the retry wrapper hands the wake. */
