@@ -51,11 +51,15 @@ function isAbsent(value) {
 /**
  * One launch flag built from a slot field: `[name, value]` when the slot
  * carries the value, no elements when it omits it. Every `AGENT_COMMANDS` row
- * calls this for its model and effort flags and keeps its literal flag name;
- * `format` shapes a compound flag value (codex's `-c key=value`).
+ * calls this for its model and effort flags and keeps its literal flag name.
+ * The optional `shape` hook shapes the emitted flag value and may read a
+ * second slot field through the row's `args` closure: codex formats its Effort
+ * as `-c key=value`, and the opencode row folds the slot's Effort into the
+ * model id — the id is the effort's only carrier (ADR-0011 as amended with
+ * #269).
  */
-function flag(name, value, format) {
-  return isAbsent(value) ? [] : [name, format ? format(value) : value];
+function flag(name, value, shape) {
+  return isAbsent(value) ? [] : [name, shape ? shape(value) : value];
 }
 
 /**
@@ -96,11 +100,13 @@ export const AGENT_COMMANDS = {
       pointers,
     ],
   },
-  // `opencode run` is the documented non-interactive command; `--model` takes
-  // the `provider/model` id and the provider-specific reasoning effort rides
-  // it as a `#variant` suffix — `--model provider/model#variant`. Verified
-  // 2026-12-08 against `opencode run --help` (opencode 2.4.6): there is no
-  // `--variant` flag. Docs: https://opencode.ai/docs/cli/ (run flags) and
+  // `opencode run` is the documented non-interactive command. `--model` takes
+  // the `provider/model` id, and the row's `flag` shape hook deliberately
+  // folds the slot's Effort into that id as a `#variant` suffix —
+  // `--model provider/model#variant` — because the id is the effort's only
+  // carrier (ADR-0011 as amended with #269). Verified 2026-12-08 against
+  // `opencode run --help` (opencode 2.4.6): there is no `--variant` flag.
+  // Docs: https://opencode.ai/docs/cli/ (run flags) and
   // https://opencode.ai/docs/models/ (built-in variants include `high`,
   // `xhigh`, `max`). A missing effort drops the suffix; a missing model has
   // no id to carry the variant, so neither the model flag nor the effort is
@@ -113,6 +119,7 @@ export const AGENT_COMMANDS = {
     modelIdFormat: "provider/model",
     args: ({ model, effort, pointers }) => [
       "run",
+      // The shape hook folds the slot's Effort into the id, its only carrier.
       ...flag("--model", model, (id) => (isAbsent(effort) ? id : `${id}#${effort}`)),
       pointers,
     ],

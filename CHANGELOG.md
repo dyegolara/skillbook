@@ -71,6 +71,12 @@
   model id is a surface, so its Effort rides `--model provider/model#variant`.
   The glossary, ADR-0006's carried-pin amendment and the chain skills' rule
   sentence say it the same way, with no behavior change (spec #257, #280).
+- The flag helper's hook is named for what it does: its `shape` argument
+  shapes the emitted flag value and may read a second slot field the row
+  supplies. The `opencode` row's model flag deliberately folds the slot's
+  Effort into the id, its only carrier (ADR-0011 as amended, #269), and a
+  reader now sees the fold named at the hook and at the row. The same argv,
+  the same missing-Effort and missing-model drops (#277).
 
 ## 1.5.1
 
