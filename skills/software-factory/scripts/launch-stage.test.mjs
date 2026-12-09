@@ -6,6 +6,7 @@ import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import {
+  CHAIN_OUTCOMES,
   ConnectionError,
   INJECTED_LINE_LIMIT_BYTES,
   KEPLER_DATA_DIR,
@@ -134,6 +135,10 @@ const LAUNCH_ENV = { DEV_ENV_PROVIDER: "openrouter", [PROVIDER_KEY_VARS.openrout
 /** The wrapper tests' environment: an openrouter slot, whose Agent is `pi`. */
 const WRAPPER_ENV = openRouterSlotEnv("dev-flow");
 const CODE_REVIEW_WRAPPER_ENV = openRouterSlotEnv("code-review-loop");
+
+// The wrapper's give-up outcomes, as the shell hands them to the wake.
+const RETRIES_EXHAUSTED = String(CHAIN_OUTCOMES.retriesExhausted);
+const SLOT_STEP = String(CHAIN_OUTCOMES.slotStep);
 
 /** The deprecated `opencode-go` Provider key spelling, still read during the transition. */
 const DEPRECATED_KEY_VARIABLE = "OPENCODE_GO_API_KEY";
@@ -754,7 +759,7 @@ test("the wrapper actuates the wake through the sibling helper's absolute path a
   assert.equal(wakePath, fileURLToPath(new URL("./open-wake-session.mjs", import.meta.url)));
   assert.ok(
     wrapper.includes(
-      `node ${shellQuote(wakePath)} dev-flow 55 ${shellQuote(resumeCommand("dev-flow", "55", "pointers", WRAPPER_ENV))} --agent "$chain_agent";`
+      `node ${shellQuote(wakePath)} dev-flow 55 ${shellQuote(resumeCommand("dev-flow", "55", "pointers", WRAPPER_ENV))} --agent "$chain_agent" --outcome "$chain_outcome";`
     )
   );
   assert.ok(!wrapper.includes(`node ${shellQuote(wakePath)} dev-flow 55 ${shellQuote(buildStageCommand("dev-flow", "pointers", WRAPPER_ENV))};`));
@@ -837,6 +842,7 @@ test("a failure before work steps through the filled slots in order and stops on
     ]);
     assert.equal(lines.filter((line) => line.startsWith("pi ")).length, 3, "each slot ran once");
     assert.equal(lines.filter((line) => line.startsWith("wake ")).length, 1);
+    assert.match(readFileSync(log, "utf8"), new RegExp(`wake .*--agent pi --outcome ${SLOT_STEP}$`, "m"));
     assert.ok(result.stdout.includes("FAILED: provider 'openrouter': exited 1 before work began"));
     assert.ok(result.stdout.includes("FAILED: chain #55 dev-flow gave up on provider 'openrouter'"));
     assert.ok(result.stdout.includes("FAILED: launch error: exited 1 before work began"));
@@ -911,7 +917,7 @@ test("the last filled slot's crossed model id stops the launch with the model an
         `FAILED: launch error: model id "anthropic/claude-opus-5" does not belong to provider "openrouter"`
       )
     );
-    assert.match(readFileSync(log, "utf8"), /wake .*--agent pi/);
+    assert.match(readFileSync(log, "utf8"), new RegExp(`wake .*--agent pi --outcome ${SLOT_STEP}$`, "m"));
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -928,7 +934,7 @@ test("a failure after work has begun stays on that Provider with today's retry s
     assert.equal(commands.length, RETRY_ATTEMPTS, "the first Provider's retries run");
     assert.ok(commands.every((line) => line.includes("openrouter/one")), "no step to the later slots");
     assert.ok(result.stdout.includes("FAILED: launch error: exited 1 after 5 attempts"));
-    assert.match(readFileSync(log, "utf8"), /wake .*--agent pi/);
+    assert.match(readFileSync(log, "utf8"), new RegExp(`wake .*--agent pi --outcome ${RETRIES_EXHAUSTED}$`, "m"));
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -2448,7 +2454,7 @@ test("after 5 failed attempts the wrapper prints the marker and actuates the wak
       "pi attempt 4",
       "sleep 320",
       "pi attempt 5",
-      `wake ${wakeHelperPath()} dev-flow 55 ${resume} --agent pi`,
+      `wake ${wakeHelperPath()} dev-flow 55 ${resume} --agent pi --outcome ${RETRIES_EXHAUSTED}`,
     ]);
     assert.equal(
       result.stdout,
@@ -2492,7 +2498,10 @@ test("a failed wake leaves the marker printed and the helper's failure visible",
     assert.match(result.stderr, /wake-stub/);
     assert.match(
       readFileSync(log, "utf8"),
-      /wake .*open-wake-session\.mjs dev-flow 55 cd '\/work\/tree' && export DEV_ENV_PROVIDER='openrouter' .* && node '.*launch-stage\.mjs'/
+      new RegExp(
+        `wake .*open-wake-session\\.mjs dev-flow 55 cd '/work/tree' && export DEV_ENV_PROVIDER='openrouter' .* && node '.*launch-stage\\.mjs'.*--outcome ${RETRIES_EXHAUSTED}$`,
+        "m"
+      )
     );
   } finally {
     rmSync(dir, { recursive: true, force: true });
