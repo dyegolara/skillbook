@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 2.0.0
 
 - A Provider runs as one Agent (`openrouter`/`pi`, `opencode-go`/`opencode`,
   `openai`/`codex`, `xai`/`grok-build`, `anthropic`/`claude-code`,

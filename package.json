@@ -1,6 +1,6 @@
 {
   "name": "skillbook",
-  "version": "1.5.1",
+  "version": "2.0.0",
   "private": true,
   "description": "Dojo Mojo's skillbook — agent skills: own skills, the software-factory chain pack, the ported pstack pack, and referenced skills published to npm and skills.sh.",
   "type": "module",
