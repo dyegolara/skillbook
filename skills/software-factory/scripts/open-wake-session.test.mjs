@@ -3,14 +3,29 @@ import assert from "node:assert/strict";
 import { readFileSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { buildWakePrompt, main, wakeLabel } from "./open-wake-session.mjs";
-import { AGENT_COMMANDS, DEFAULTS } from "./env-defaults.mjs";
-import { failureLines } from "./launch-stage.mjs";
+import { buildWakePrompt, main, parseOutcomeFlag, wakeLabel } from "./open-wake-session.mjs";
+import { AGENT_COMMANDS } from "./agent-commands.mjs";
+import { DEFAULTS } from "./env-defaults.mjs";
+import { CHAIN_OUTCOMES, GIVE_UP_ROUTES, failureLines } from "./launch-stage.mjs";
 
 // A realistic pinned resume command, expressed from the defaults module (the
 // code-review-loop stage's resolved pin) — no pin literals.
 const CODE_REVIEW_PIN = DEFAULTS.stages.CODE_REVIEW_LOOP;
-const RESUME_COMMAND = `pi --print --provider ${DEFAULTS.provider} --model ${CODE_REVIEW_PIN.model} --thinking ${CODE_REVIEW_PIN.effort} 'Re-run the code-review-loop stage for spec #55: read the review report at /r/review.md.'`;
+const DEFAULT_PROVIDER = DEFAULTS.stages.DEV_FLOW.model.split("/")[0];
+const RESUME_COMMAND = `opencode run --model ${CODE_REVIEW_PIN.model}#${CODE_REVIEW_PIN.effort} 'Re-run the code-review-loop stage for spec #55: read the review report at /r/review.md.'`;
+
+// The retry wrapper's give-up codes as the CLI receives them (strings), read
+// from the shared route map instead of projecting CHAIN_OUTCOMES by hand.
+function giveUpCode(route) {
+  const code = Object.keys(GIVE_UP_ROUTES).find((value) => GIVE_UP_ROUTES[value] === route);
+  assert.ok(code, `no give-up route ${route}`);
+  return code;
+}
+
+const SUCCESS = CHAIN_OUTCOMES.success;
+const RETRIES_EXHAUSTED = giveUpCode("retriesExhausted");
+const SLOT_STEP = giveUpCode("slotStep");
+const WAKE_IDS = ["--repo-id", "r", "--worktree-id", "w", "--task-id", "t"];
 
 test("the wake label names the spec and the failed stage", () => {
   assert.equal(wakeLabel("55", "code-review-loop"), "chain #55: wake — code-review-loop");
@@ -18,18 +33,58 @@ test("the wake label names the spec and the failed stage", () => {
   assert.throws(() => wakeLabel("not-a-number", "dev-flow"), /spec/i);
 });
 
-test("the wake prompt carries the stage, the spec and the exact resume command", () => {
-  const prompt = buildWakePrompt({ stage: "code-review-loop", spec: "55", resumeCommand: RESUME_COMMAND });
+test("the wake prompt tells the walked-slots story on a slot-step give-up", () => {
+  const prompt = buildWakePrompt({
+    stage: "code-review-loop",
+    spec: "55",
+    resumeCommand: RESUME_COMMAND,
+    route: "slotStep",
+  });
   assert.equal(
     prompt,
     [
       "WAKE NOTICE — this session is a notice for the maintainer; do not run any command or tool.",
-      "The chain parked: the code-review-loop stage gave up on spec #55 after its retries.",
+      "The chain parked: the code-review-loop stage gave up on spec #55 — the chain tried the filled Provider slots in order, and the last failure stopped it.",
       "The maintainer resumes it with this exact command:",
       "",
       RESUME_COMMAND,
     ].join("\n")
   );
+});
+
+test("the wake prompt tells the stayed story when the slot's retries exhausted", () => {
+  const prompt = buildWakePrompt({
+    stage: "code-review-loop",
+    spec: "55",
+    resumeCommand: RESUME_COMMAND,
+    route: "retriesExhausted",
+  });
+  assert.equal(
+    prompt,
+    [
+      "WAKE NOTICE — this session is a notice for the maintainer; do not run any command or tool.",
+      "The chain parked: the code-review-loop stage gave up on spec #55 — its work had begun on the Provider it launched with, and its retries stopped it.",
+      "The maintainer resumes it with this exact command:",
+      "",
+      RESUME_COMMAND,
+    ].join("\n")
+  );
+});
+
+test("the outcome flag narrows a give-up code to its route, numeric or string", () => {
+  assert.equal(parseOutcomeFlag(["--outcome", SLOT_STEP]), "slotStep");
+  assert.equal(parseOutcomeFlag(["--outcome", CHAIN_OUTCOMES.slotStep]), "slotStep");
+  assert.equal(parseOutcomeFlag(["--outcome", RETRIES_EXHAUSTED]), "retriesExhausted");
+  assert.equal(parseOutcomeFlag(["--outcome", CHAIN_OUTCOMES.retriesExhausted]), "retriesExhausted");
+});
+
+test("the outcome flag rejects any outcome that is not a give-up, naming the value", () => {
+  for (const outcome of [SUCCESS, "0", "9", "success"]) {
+    assert.throws(
+      () => parseOutcomeFlag(["--outcome", outcome]),
+      new RegExp(`unknown outcome "${outcome}"`)
+    );
+  }
 });
 
 test("the wake-session helper delegates to the shared runSessionHelper and pins nothing", () => {
@@ -44,7 +99,10 @@ test("the wake-session helper delegates to the shared runSessionHelper and pins 
   assert.match(source, /import\s*{[^}]*\bstageKey\b[^}]*}\s*from\s*"\.\/env-defaults\.mjs"/); // the stage guard, from its real target
   assert.match(source, /import\s*{[^}]*\brunSessionHelper\b[^}]*}\s*from\s*"\.\/launch-stage\.mjs"/); // the shared route shell stays shared
   assert.doesNotMatch(source, /import\s*{[^}]*\bstageKey\b[^}]*}\s*from\s*"\.\/launch-stage\.mjs"/); // no pass-through route
-  assert.match(source, /\bresolveAgent\b/); // the wake resolves the stage's agent only (ADR-0016)
+  assert.doesNotMatch(source, /\bresolveAgent\b/); // the wake resolves no agent (ADR-0019)
+  assert.doesNotMatch(source.replace(/\/\*[\s\S]*?\*\//g, ""), /DEV_ENV_AGENT_/); // and reads no per-stage agent variable
+  assert.match(source, /\bparseAgentFlag\b/); // the wrapper hands it the slot's Agent
+  assert.match(source, /\bparseOutcomeFlag\b/); // and the give-up route it took
   assert.doesNotMatch(source, /\bresolve(?:Provider|Model|Effort|Key)\b/); // not model, effort, or provider
   assert.doesNotMatch(source, /\bsession-config-option\b/); // the wake pins nothing, by decision
   assert.doesNotMatch(source, /\breachApi\b/); // the shared shell owns the reach step now
@@ -58,7 +116,7 @@ test("the full flow creates, renames, and sends the wake prompt verbatim", async
   const lines = [];
 
   const result = await main(
-    ["code-review-loop", "55", RESUME_COMMAND, "--repo-id", "r", "--worktree-id", "w", "--task-id", "t"],
+    ["code-review-loop", "55", RESUME_COMMAND, "--agent", "pi", "--outcome", SLOT_STEP, "--repo-id", "r", "--worktree-id", "w", "--task-id", "t"],
     { apiBase: "http://api.test", fetchImpl, worktreePath: "/work/tree", write: (line) => lines.push(line) }
   );
 
@@ -89,17 +147,86 @@ test("the full flow creates, renames, and sends the wake prompt verbatim", async
       method: "POST",
       body: {
         sessionId: "sess-wake",
-        prompt: buildWakePrompt({ stage: "code-review-loop", spec: "55", resumeCommand: RESUME_COMMAND }),
+        prompt: buildWakePrompt({
+          stage: "code-review-loop",
+          spec: "55",
+          resumeCommand: RESUME_COMMAND,
+          route: "slotStep",
+        }),
       },
     },
   ]);
+});
+
+test("the full flow sends the stayed sentence on a retries-exhausted wake", async () => {
+  const { fetchImpl, calls } = mockAgentApi({ sessionId: "sess-stayed" });
+  await main(
+    ["dev-flow", "55", RESUME_COMMAND, "--agent", "pi", "--outcome", RETRIES_EXHAUSTED, ...WAKE_IDS],
+    { apiBase: "http://api.test", fetchImpl, write: () => {} }
+  );
+  const send = calls.find((call) => call.url.endsWith("/agent/send-prompt"));
+  assert.equal(
+    send.body.prompt,
+    buildWakePrompt({ stage: "dev-flow", spec: "55", resumeCommand: RESUME_COMMAND, route: "retriesExhausted" })
+  );
+  assert.match(send.body.prompt, /its work had begun on the Provider it launched with, and its retries stopped it/);
+});
+
+test("a missing --outcome is a hard usage error before any fetch", async () => {
+  let fetched = false;
+  await assert.rejects(
+    main(["dev-flow", "55", RESUME_COMMAND, "--agent", "pi"], {
+      apiBase: "http://api.test",
+      fetchImpl: async () => {
+        fetched = true;
+      },
+      write: () => {},
+    }),
+    /--outcome/
+  );
+  assert.equal(fetched, false);
+});
+
+test("a missing --outcome value is a hard usage error before any fetch", async () => {
+  let fetched = false;
+  await assert.rejects(
+    main(["dev-flow", "55", RESUME_COMMAND, "--agent", "pi", "--outcome"], {
+      apiBase: "http://api.test",
+      fetchImpl: async () => {
+        fetched = true;
+      },
+      write: () => {},
+    }),
+    /missing value for --outcome/
+  );
+  assert.equal(fetched, false);
+});
+
+test("an unknown or success outcome is a hard error naming the value before any fetch", async () => {
+  for (const outcome of [SUCCESS, "0", "9", "success", ""]) {
+    let fetched = false;
+    await assert.rejects(
+      main(["dev-flow", "55", RESUME_COMMAND, "--agent", "pi", "--outcome", outcome, ...WAKE_IDS], {
+        apiBase: "http://api.test",
+        fetchImpl: async () => {
+          fetched = true;
+        },
+        write: () => {},
+      }),
+      (error) => {
+        assert.ok(error.message.includes(`unknown outcome "${outcome}"`), error.message);
+        return true;
+      }
+    );
+    assert.equal(fetched, false);
+  }
 });
 
 test("an unknown stage — including the grill stage — is a hard error before any fetch", async () => {
   for (const stage of ["grill-with-spec", "grill"]) {
     let fetched = false;
     await assert.rejects(
-      main([stage, "55", RESUME_COMMAND], {
+      main([stage, "55", RESUME_COMMAND, "--agent", "pi", "--outcome", SLOT_STEP], {
         apiBase: "http://api.test",
         fetchImpl: async () => {
           fetched = true;
@@ -115,7 +242,7 @@ test("an unknown stage — including the grill stage — is a hard error before 
 test("an invalid spec argument is a hard error before any fetch", async () => {
   let fetched = false;
   await assert.rejects(
-    main(["dev-flow", "spec-55", RESUME_COMMAND], {
+    main(["dev-flow", "spec-55", RESUME_COMMAND, "--agent", "pi", "--outcome", SLOT_STEP], {
       apiBase: "http://api.test",
       fetchImpl: async () => {
         fetched = true;
@@ -130,7 +257,7 @@ test("an invalid spec argument is a hard error before any fetch", async () => {
 test("a partial id set is a hard usage error before any fetch", async () => {
   let fetched = false;
   await assert.rejects(
-    main(["dev-flow", "55", RESUME_COMMAND, "--repo-id", "r"], {
+    main(["dev-flow", "55", RESUME_COMMAND, "--agent", "pi", "--outcome", SLOT_STEP, "--repo-id", "r"], {
       apiBase: "http://api.test",
       fetchImpl: async () => {
         fetched = true;
@@ -162,7 +289,7 @@ test("with no id flags the create body reuses the chain-labeled anchor terminal'
   ];
   const { fetchImpl, calls } = mockAgentApi({ terminals, sessionId: "sess-anchor" });
 
-  const result = await main(["dev-flow", "55", RESUME_COMMAND], {
+  const result = await main(["dev-flow", "55", RESUME_COMMAND, "--agent", "pi", "--outcome", SLOT_STEP], {
     apiBase: "http://api.test",
     fetchImpl,
     worktreePath,
@@ -182,14 +309,17 @@ test("with no id flags the create body reuses the chain-labeled anchor terminal'
   });
 });
 
-test("with no DEV_ENV_AGENT_<STAGE> the session create names the stage default agent (pi)", async () => {
+test("the session create names the adapter of the --agent the wrapper hands the wake", async () => {
   const { fetchImpl, calls } = mockAgentApi({ sessionId: "sess-pi" });
-  await main(["dev-flow", "55", RESUME_COMMAND, "--repo-id", "r", "--worktree-id", "w", "--task-id", "t"], {
-    env: {},
-    apiBase: "http://api.test",
-    fetchImpl,
-    write: () => {},
-  });
+  await main(
+    ["dev-flow", "55", RESUME_COMMAND, "--agent", "pi", "--outcome", SLOT_STEP, "--repo-id", "r", "--worktree-id", "w", "--task-id", "t"],
+    {
+      env: {},
+      apiBase: "http://api.test",
+      fetchImpl,
+      write: () => {},
+    }
+  );
   const create = calls.find((call) => call.url.endsWith("/agent/sessions"));
   assert.equal(create.body.adapterId, AGENT_COMMANDS.pi.adapterId);
   assert.equal(create.body.model, undefined);
@@ -197,21 +327,18 @@ test("with no DEV_ENV_AGENT_<STAGE> the session create names the stage default a
   assert.equal(calls.some((call) => call.url.endsWith("/agent/session-config-option")), false);
 });
 
-for (const { agent, stage, envKey } of [
-  { agent: "cursor-cli", stage: "dev-flow", envKey: "DEV_ENV_AGENT_DEV_FLOW" },
-  { agent: "codex", stage: "code-review-loop", envKey: "DEV_ENV_AGENT_CODE_REVIEW_LOOP" },
-  { agent: "claude-code", stage: "implement-spec", envKey: "DEV_ENV_AGENT_IMPLEMENT_SPEC" },
-  { agent: "grok", stage: "create-pr", envKey: "DEV_ENV_AGENT_CREATE_PR" },
-  { agent: "opencode", stage: "dev-flow", envKey: "DEV_ENV_AGENT_DEV_FLOW" },
-]) {
-  test(`with ${envKey}=${agent} the session create names the ${agent} adapter`, async () => {
+for (const agent of ["codex", "claude-code", "grok-build", "opencode", "copilot"]) {
+  test(`--agent ${agent} names the ${agent} adapter and no model or effort`, async () => {
     const { fetchImpl, calls } = mockAgentApi({ sessionId: "sess-agent" });
-    await main([stage, "55", RESUME_COMMAND, "--repo-id", "r", "--worktree-id", "w", "--task-id", "t"], {
-      env: { [envKey]: agent },
-      apiBase: "http://api.test",
-      fetchImpl,
-      write: () => {},
-    });
+    await main(
+      ["dev-flow", "55", RESUME_COMMAND, "--agent", agent, "--outcome", SLOT_STEP, "--repo-id", "r", "--worktree-id", "w", "--task-id", "t"],
+      {
+        env: {},
+        apiBase: "http://api.test",
+        fetchImpl,
+        write: () => {},
+      }
+    );
     const create = calls.find((call) => call.url.endsWith("/agent/sessions"));
     assert.equal(create.body.adapterId, AGENT_COMMANDS[agent].adapterId);
     assert.equal(create.body.model, undefined);
@@ -219,6 +346,57 @@ for (const { agent, stage, envKey } of [
     assert.equal(calls.some((call) => call.url.endsWith("/agent/session-config-option")), false);
   });
 }
+
+test("hermes has no Kepler adapter: the wake fails before any session, naming hermes", async () => {
+  let fetched = false;
+  await assert.rejects(
+    main(
+      ["dev-flow", "55", RESUME_COMMAND, "--agent", "hermes", "--outcome", SLOT_STEP, "--repo-id", "r", "--worktree-id", "w", "--task-id", "t"],
+      {
+        apiBase: "http://api.test",
+        fetchImpl: async () => {
+          fetched = true;
+        },
+        write: () => {},
+      }
+    ),
+    /hermes has no Kepler adapter/
+  );
+  assert.equal(fetched, false);
+});
+
+test("an unknown agent fails before any fetch, naming the agent", async () => {
+  let fetched = false;
+  await assert.rejects(
+    main(
+      ["dev-flow", "55", RESUME_COMMAND, "--agent", "gemini", "--outcome", SLOT_STEP, "--repo-id", "r", "--worktree-id", "w", "--task-id", "t"],
+      {
+        apiBase: "http://api.test",
+        fetchImpl: async () => {
+          fetched = true;
+        },
+        write: () => {},
+      }
+    ),
+    { message: 'unknown agent "gemini" — the wake needs the Agent of the slot that gave up' }
+  );
+  assert.equal(fetched, false);
+});
+
+test("a missing --agent is a hard usage error before any fetch", async () => {
+  let fetched = false;
+  await assert.rejects(
+    main(["dev-flow", "55", RESUME_COMMAND, "--outcome", SLOT_STEP], {
+      apiBase: "http://api.test",
+      fetchImpl: async () => {
+        fetched = true;
+      },
+      write: () => {},
+    }),
+    /--agent/
+  );
+  assert.equal(fetched, false);
+});
 
 test("explicit id flags bootstrap a fresh run with no terminal/list call", async () => {
   const { fetchImpl, calls } = mockAgentApi({
@@ -229,7 +407,7 @@ test("explicit id flags bootstrap a fresh run with no terminal/list call", async
     },
   });
 
-  await main(["dev-flow", "55", RESUME_COMMAND, "--repo-id", "r", "--worktree-id", "w", "--task-id", "t"], {
+  await main(["dev-flow", "55", RESUME_COMMAND, "--agent", "pi", "--outcome", SLOT_STEP, "--repo-id", "r", "--worktree-id", "w", "--task-id", "t"], {
     apiBase: "http://api.test",
     fetchImpl,
     write: () => {},
@@ -248,7 +426,7 @@ test("explicit id flags bootstrap a fresh run with no terminal/list call", async
 test("a reachable API with no anchor and no flags is a hard error — no fallback", async () => {
   const { fetchImpl, calls } = mockAgentApi({ terminals: [] });
   await assert.rejects(
-    main(["dev-flow", "55", RESUME_COMMAND], { apiBase: "http://api.test", fetchImpl, worktreePath: "/work/tree", write: () => {} }),
+    main(["dev-flow", "55", RESUME_COMMAND, "--agent", "pi", "--outcome", SLOT_STEP], { apiBase: "http://api.test", fetchImpl, worktreePath: "/work/tree", write: () => {} }),
     /no terminal on/
   );
   assert.equal(calls.length, 1);
@@ -261,7 +439,7 @@ test("an HTTP error creating the session is a hard error — no fallback", async
   const { fetchImpl } = mockAgentApi({ handlers: { sessions: () => errorResponse(500) } });
 
   await assert.rejects(
-    main(["dev-flow", "55", RESUME_COMMAND, "--repo-id", "r", "--worktree-id", "w", "--task-id", "t"], {
+    main(["dev-flow", "55", RESUME_COMMAND, "--agent", "pi", "--outcome", SLOT_STEP, "--repo-id", "r", "--worktree-id", "w", "--task-id", "t"], {
       apiBase: "http://api.test",
       fetchImpl,
       write: (line) => lines.push(line),
@@ -277,7 +455,7 @@ test("a malformed create response is a hard error — no fallback", async () => 
   });
 
   await assert.rejects(
-    main(["dev-flow", "55", RESUME_COMMAND, "--repo-id", "r", "--worktree-id", "w", "--task-id", "t"], {
+    main(["dev-flow", "55", RESUME_COMMAND, "--agent", "pi", "--outcome", SLOT_STEP, "--repo-id", "r", "--worktree-id", "w", "--task-id", "t"], {
       apiBase: "http://api.test",
       fetchImpl,
       write: () => {},
@@ -289,7 +467,7 @@ test("a create response without a sessionId is a hard error", async () => {
   const { fetchImpl } = mockAgentApi({ handlers: { sessions: () => okResponse({}) } });
 
   await assert.rejects(
-    main(["dev-flow", "55", RESUME_COMMAND, "--repo-id", "r", "--worktree-id", "w", "--task-id", "t"], {
+    main(["dev-flow", "55", RESUME_COMMAND, "--agent", "pi", "--outcome", SLOT_STEP, "--repo-id", "r", "--worktree-id", "w", "--task-id", "t"], {
       apiBase: "http://api.test",
       fetchImpl,
       write: () => {},
@@ -306,7 +484,7 @@ test("a failure after the session exists is a hard error carrying the session id
   });
 
   await assert.rejects(
-    main(["dev-flow", "55", RESUME_COMMAND, "--repo-id", "r", "--worktree-id", "w", "--task-id", "t"], {
+    main(["dev-flow", "55", RESUME_COMMAND, "--agent", "pi", "--outcome", SLOT_STEP, "--repo-id", "r", "--worktree-id", "w", "--task-id", "t"], {
       apiBase: "http://api.test",
       fetchImpl,
       write: (line) => lines.push(line),
@@ -336,7 +514,7 @@ test("a connection-level failure after the session exists is still a hard error 
   });
 
   await assert.rejects(
-    main(["dev-flow", "55", RESUME_COMMAND, "--repo-id", "r", "--worktree-id", "w", "--task-id", "t"], {
+    main(["dev-flow", "55", RESUME_COMMAND, "--agent", "pi", "--outcome", SLOT_STEP, "--repo-id", "r", "--worktree-id", "w", "--task-id", "t"], {
       apiBase: "http://api.test",
       fetchImpl,
       write: (line) => lines.push(line),
@@ -366,7 +544,7 @@ test("a connection-level failure resolving ids falls back and prints the resume 
     },
   });
 
-  const result = await main(["dev-flow", "55", RESUME_COMMAND], {
+  const result = await main(["dev-flow", "55", RESUME_COMMAND, "--agent", "pi", "--outcome", SLOT_STEP], {
     apiBase: "http://127.0.0.1:1",
     fetchImpl,
     worktreePath: "/work/tree",
@@ -394,7 +572,7 @@ test("a connection-level failure creating the session falls back with the messag
     },
   });
 
-  const result = await main(["dev-flow", "55", RESUME_COMMAND, "--repo-id", "r", "--worktree-id", "w", "--task-id", "t"], {
+  const result = await main(["dev-flow", "55", RESUME_COMMAND, "--agent", "pi", "--outcome", SLOT_STEP, "--repo-id", "r", "--worktree-id", "w", "--task-id", "t"], {
     apiBase: "http://api.test",
     fetchImpl,
     write: (line) => lines.push(line),
@@ -413,7 +591,7 @@ test("a missing Kepler data dir falls back with the read error's message and the
   const dataDir = mkdtempSync(join(tmpdir(), "open-wake-session-missing-"));
   const lines = [];
   try {
-    const result = await main(["dev-flow", "55", RESUME_COMMAND], {
+    const result = await main(["dev-flow", "55", RESUME_COMMAND, "--agent", "pi", "--outcome", SLOT_STEP], {
       dataDir,
       write: (line) => lines.push(line),
     });

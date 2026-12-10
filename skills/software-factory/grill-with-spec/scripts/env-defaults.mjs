@@ -7,60 +7,98 @@
  * it: every pin resolves from here plus `DEV_ENV_*`, and the literal
  * `STAGE_PINS`/`GRILL_PIN` tables are gone (ticket #162).
  *
- * Every pin the chain resolves lives here: the defaults (today's pins, per
- * ticket #161 and ADR-0006), the allowed values, the documented Provider key
- * map (`PROVIDER_KEY_VARS`) with its deprecated aliases
- * (`PROVIDER_KEY_ALIASES`), the resolution helpers for both
- * (`resolveProviderKey`, `providerKeyNames`, `allProviderKeyNames`), the
- * agent→launch table, and the resolution rules. The key names are also the
- * strip set that keeps credentials out of child agents. Resolution is
- * environment-injectable: the functions take an `env` object defaulting to
- * `process.env`, so tests need no global mutation.
+ * Every pin the chain resolves lives here: the provider→agent pairs
+ * (`PROVIDER_AGENTS`, ADR-0019), the defaults (today's pins, per ticket #161
+ * and ADR-0006), the allowed values, the documented Provider key map
+ * (`PROVIDER_KEY_VARS`) with its deprecated aliases (`PROVIDER_KEY_ALIASES`),
+ * the key-name helpers (`providerKeyNames`, `allProviderKeyNames`), and the
+ * resolution rules. The Agent launch table and its emission (`AGENTS`,
+ * `AGENT_COMMANDS`, `MODEL_ID_FORMATS`, `buildAgentCommand`, `flag`,
+ * `isAbsent`) live beside it in `agent-commands.mjs` (ADR-0021).
+ * The key names are also the strip set that keeps credentials out of child
+ * agents. Resolution is environment-injectable: the functions take an `env`
+ * object defaulting to `process.env`, so tests need no global mutation.
  *
- * Variables (spec #160): global `DEV_ENV_PROVIDER`; per stage
- * `DEV_ENV_MODEL_<STAGE>`, `DEV_ENV_EFFORT_<STAGE>`, `DEV_ENV_AGENT_<STAGE>`
- * for GRILL, DEV_FLOW, IMPLEMENT_SPEC, CODE_REVIEW_LOOP and CREATE_PR.
+ * Variables: the Provider slots (`DEV_ENV_PROVIDER`,
+ * `DEV_ENV_PROVIDER_FALLBACK_1`, `DEV_ENV_PROVIDER_FALLBACK_2`) with each
+ * slot's `DEV_ENV_MODEL[_FALLBACK_N]_<STAGE>` and
+ * `DEV_ENV_EFFORT[_FALLBACK_N]_<STAGE>` for GRILL, DEV_FLOW, IMPLEMENT_SPEC,
+ * CODE_REVIEW_LOOP and CREATE_PR. There is no per-stage agent variable: a set
+ * `DEV_ENV_AGENT_<STAGE>` is ignored (ADR-0019).
  */
 
 /** Allowed providers for `DEV_ENV_PROVIDER`, in one list. */
-export const PROVIDERS = ["openrouter", "opencode-go", "openai", "xai", "anthropic"];
+export const PROVIDERS = [
+  "openrouter",
+  "opencode-go",
+  "openai",
+  "xai",
+  "anthropic",
+  "copilot",
+  "nousresearch/portal",
+];
+
+/**
+ * The provider→agent pairs (ADR-0019): the definition's single copy of which
+ * program a Provider runs as. Every Stage that runs a Provider uses its Agent,
+ * so two stages on one Provider share one program.
+ */
+export const PROVIDER_AGENTS = Object.freeze({
+  openrouter: "pi",
+  "opencode-go": "opencode",
+  openai: "codex",
+  xai: "grok-build",
+  anthropic: "claude-code",
+  copilot: "copilot",
+  "nousresearch/portal": "hermes",
+});
+
+/**
+ * The Provider order's three slots, in launch order (ADR-0019). A slot is
+ * filled when its provider variable is set and non-blank; an empty slot is
+ * absent. The first slot keeps today's per-stage variable names; the fallbacks
+ * spell the dashboard's `FALLBACK_1`/`FALLBACK_2` before the stage name. The
+ * `<STAGE>` token in the model and effort templates is the `DEFAULTS` stage
+ * key. `PROVIDER_SLOTS` is the definition's one copy; the contract publishes
+ * it and the launch reads it.
+ */
+export const PROVIDER_SLOTS = Object.freeze([
+  {
+    key: "provider",
+    providerVar: "DEV_ENV_PROVIDER",
+    modelVar: "DEV_ENV_MODEL_<STAGE>",
+    effortVar: "DEV_ENV_EFFORT_<STAGE>",
+  },
+  {
+    key: "fallback_1",
+    providerVar: "DEV_ENV_PROVIDER_FALLBACK_1",
+    modelVar: "DEV_ENV_MODEL_FALLBACK_1_<STAGE>",
+    effortVar: "DEV_ENV_EFFORT_FALLBACK_1_<STAGE>",
+  },
+  {
+    key: "fallback_2",
+    providerVar: "DEV_ENV_PROVIDER_FALLBACK_2",
+    modelVar: "DEV_ENV_MODEL_FALLBACK_2_<STAGE>",
+    effortVar: "DEV_ENV_EFFORT_FALLBACK_2_<STAGE>",
+  },
+]);
 
 /** Allowed effort values for `DEV_ENV_EFFORT_<STAGE>`, in one list. */
 export const EFFORTS = ["max", "xhigh", "high"];
 
-/** Allowed agents for `DEV_ENV_AGENT_<STAGE>`, in one list. */
-export const AGENTS = ["pi", "opencode", "codex", "claude-code", "grok", "cursor-cli"];
-
 /**
- * The model-id emission formats, keyed by the name each `AGENT_COMMANDS` row
- * declares in `modelIdFormat` (ADR-0011). `provider/model` passes the
- * canonical id through unchanged; `bare` strips the first `provider/`
- * segment — only the first, so a nested id keeps its remainder
- * (`openrouter/anthropic/claude-x` becomes `anthropic/claude-x`) and an id
- * without `/` passes through unchanged. This is emission, not validation:
- * `DEV_ENV_MODEL_<STAGE>` keeps its canonical form.
- */
-const MODEL_ID_FORMATS = Object.freeze({
-  "provider/model": (model) => model,
-  bare: (model) => {
-    const slash = model.indexOf("/");
-    return slash === -1 ? model : model.slice(slash + 1);
-  },
-});
-
-/**
- * Today's pins per ticket #161 / ADR-0006: the global provider and each
- * stage's model, effort and agent. Unset `DEV_ENV_` variables resolve to
- * these, so a bare environment behaves exactly as the chain does today.
+ * Each Stage's suggested model and effort — the dashboard's suggestion, kept
+ * for the contract (ADR-0019). The launch reads a slot's own stage variables
+ * and never substitutes these when the slot omits them. The grill still
+ * resolves its own pin from here. There is no default Provider.
  */
 export const DEFAULTS = {
-  provider: "opencode-go",
   stages: {
-    GRILL: { model: "opencode-go/glm-5.3", effort: "max", agent: "opencode" },
-    DEV_FLOW: { model: "opencode-go/glm-5.3", effort: "max", agent: "pi" },
-    IMPLEMENT_SPEC: { model: "opencode-go/deepseek-v4.1-flash", effort: "max", agent: "pi" },
-    CODE_REVIEW_LOOP: { model: "opencode-go/mimo-v2.6-pro", effort: "high", agent: "pi" },
-    CREATE_PR: { model: "opencode-go/muse-spark-1.3-contributor", effort: "xhigh", agent: "pi" },
+    GRILL: { model: "opencode-go/glm-5.3", effort: "max" },
+    DEV_FLOW: { model: "opencode-go/glm-5.3", effort: "max" },
+    IMPLEMENT_SPEC: { model: "opencode-go/deepseek-v4.1-flash", effort: "max" },
+    CODE_REVIEW_LOOP: { model: "opencode-go/mimo-v2.6-pro", effort: "high" },
+    CREATE_PR: { model: "opencode-go/muse-spark-1.3-contributor", effort: "xhigh" },
   },
 };
 
@@ -79,136 +117,22 @@ export const LAUNCH_STAGES = Object.freeze({
   "create-pr": "CREATE_PR",
 });
 
-/** Documented Provider key variable per Provider (GLOSSARY: Provider key). */
+/**
+ * Documented Provider key variable per Provider (GLOSSARY: Provider key).
+ * `nousresearch/portal` has no entry: the Hermes docs list no API key.
+ */
 export const PROVIDER_KEY_VARS = {
   openrouter: "OPENROUTER_API_KEY",
   "opencode-go": "OPENCODE_API_KEY",
   openai: "OPENAI_API_KEY",
   xai: "XAI_API_KEY",
   anthropic: "ANTHROPIC_API_KEY",
+  copilot: "COPILOT_GITHUB_TOKEN",
 };
 
 /** Deprecated Provider key spellings, still read during the transition. */
 export const PROVIDER_KEY_ALIASES = {
   "opencode-go": ["OPENCODE_GO_API_KEY"],
-};
-
-/**
- * The agent→launch table: each row names the CLI binary, Kepler's adapter id,
- * the doc that verifies its flags, its model-id emission format (ADR-0011)
- * and builds the argv after the binary from the stage pins (`provider`,
- * `model`, `effort`, `pointers`). `modelIdFormat` is one of
- * `MODEL_ID_FORMATS`'s keys: `provider/model` for the agents whose `--model`
- * flag takes the canonical id, `bare` for those that take a bare model id.
- * `buildAgentCommand` applies the row's rule before `args` sees the model, so
- * a new agent extends this table with its format instead of adding a second
- * model representation. `buildAgentCommand` prepends the binary. Binaries
- * verified 2026-10-16 (ticket #161): `pi→pi`, `opencode→opencode` (v2),
- * `codex→codex`, `claude-code→claude`, `grok→grok`, `cursor-cli→agent`
- * (legacy alias `cursor-agent` accepted). Kepler adapterIds verified against
- * the local `GET /agent/adapters` registry (2026-10-16): pi, opencode, codex,
- * claude-code, grok, cursor — `cursor-cli` maps to Kepler's `cursor` adapter.
- */
-export const AGENT_COMMANDS = {
-  // Today's exact pinned shape: `pi --print --provider <p> --model <m>
-  // --thinking <e>` (launch-stage.mjs `buildStageCommand` / ADR-0006). Flags
-  // verified against `pi --help` (pi 1.3.0, 2026-10-16): `--print`,
-  // `--provider`, `--model`, `--thinking`.
-  pi: {
-    binary: "pi",
-    adapterId: "pi",
-    docs: ["pi --help (pi 1.3.0)"],
-    // ADR-0011: pi emits the canonical provider/model id.
-    modelIdFormat: "provider/model",
-    args: ({ provider, model, effort, pointers }) => [
-      "--print",
-      "--provider",
-      provider,
-      "--model",
-      model,
-      "--thinking",
-      effort,
-      pointers,
-    ],
-  },
-  // `opencode run` is the documented non-interactive command; `--model` takes
-  // the `provider/model` id and `--variant` selects the provider-specific
-  // reasoning effort. Docs (2026-10-16): https://opencode.ai/docs/cli/ (run
-  // flags) and https://opencode.ai/docs/models/ (built-in variants include
-  // `high`, `xhigh`, `max`).
-  opencode: {
-    binary: "opencode",
-    adapterId: "opencode",
-    docs: ["https://opencode.ai/docs/cli/", "https://opencode.ai/docs/models/"],
-    // ADR-0011: the model flag takes the `provider/model` id (see above).
-    modelIdFormat: "provider/model",
-    args: ({ model, effort, pointers }) => ["run", "--model", model, "--variant", effort, pointers],
-  },
-  // `codex exec` is the documented non-interactive command; `--model`
-  // overrides the model and `-c key=value` overrides config inline; the
-  // effort is codex's `model_reasoning_effort` config key with levels
-  // low/medium/high/xhigh/max/ultra. Docs (2026-10-16):
-  // https://developers.openai.com/codex/cli/reference (`codex exec` options)
-  // and https://developers.openai.com/codex/config-reference.
-  codex: {
-    binary: "codex",
-    adapterId: "codex",
-    docs: [
-      "https://developers.openai.com/codex/cli/reference",
-      "https://developers.openai.com/codex/config-reference",
-    ],
-    // ADR-0011: codex takes a bare model id or alias.
-    modelIdFormat: "bare",
-    args: ({ model, effort, pointers }) => [
-      "exec",
-      "--model",
-      model,
-      "-c",
-      `model_reasoning_effort=${effort}`,
-      pointers,
-    ],
-  },
-  // `claude -p` prints non-interactively; `--model` sets the model and
-  // `--effort` the reasoning effort (low/medium/high/xhigh/max/ultracode).
-  // Docs (2026-10-16): https://docs.claude.com/en/docs/claude-code/cli-reference.
-  "claude-code": {
-    binary: "claude",
-    adapterId: "claude-code",
-    docs: ["https://docs.claude.com/en/docs/claude-code/cli-reference"],
-    // ADR-0011: the model flag takes a bare model id or alias.
-    modelIdFormat: "bare",
-    args: ({ model, effort, pointers }) => ["-p", "--model", model, "--effort", effort, pointers],
-  },
-  // `grok -p` sends one prompt headlessly; `-m/--model` picks the model and
-  // `--effort` the reasoning effort. Docs (2026-10-16):
-  // https://docs.x.ai/build/cli/headless-scripting (`-p`, `--model`) and
-  // https://docs.x.ai/build/cli/reference (`--effort`).
-  grok: {
-    binary: "grok",
-    adapterId: "grok",
-    docs: ["https://docs.x.ai/build/cli/headless-scripting", "https://docs.x.ai/build/cli/reference"],
-    // ADR-0011: the model flag takes a bare model id or alias.
-    modelIdFormat: "bare",
-    args: ({ model, effort, pointers }) => ["-p", "--model", model, "--effort", effort, pointers],
-  },
-  // `agent -p` prints non-interactively and `--model` picks the model.
-  // `--trust` is required: print mode cannot answer the workspace-trust
-  // prompt, and the CLI exits until the directory is trusted (`agent --help`,
-  // 2026-11-30). The official CLI reference documents no
-  // reasoning-effort/thinking flag
-  // (https://cursor.com/docs/cli/reference/parameters, 2026-10-16), so this
-  // row carries no effort flag. Binary `agent` (legacy alias `cursor-agent`
-  // accepted) and print mode: https://cursor.com/docs/cli/headless.
-  "cursor-cli": {
-    binary: "agent",
-    // `cursor` is the local `GET /agent/adapters` registry's adapter id
-    // (2026-10-16), not a CLI-doc fact.
-    adapterId: "cursor",
-    docs: ["https://cursor.com/docs/cli/reference/parameters", "https://cursor.com/docs/cli/headless"],
-    // ADR-0011: the model flag takes a bare model id or alias.
-    modelIdFormat: "bare",
-    args: ({ model, pointers }) => ["-p", "--trust", "--model", model, pointers],
-  },
 };
 
 /**
@@ -239,22 +163,6 @@ export function providerKeyNames(provider) {
  */
 export function allProviderKeyNames() {
   return Object.keys(PROVIDER_KEY_VARS).flatMap((provider) => providerKeyNames(provider));
-}
-
-/**
- * Resolve a Provider's key from an injected environment: the first name in
- * `providerKeyNames` order that resolves wins, so the documented spelling
- * beats a deprecated alias when both are set and the old spelling alone still
- * resolves. `readEnv`'s rule applies to each name — unset, empty and
- * whitespace-only are absent, any other value is trimmed. No key, or an
- * unknown Provider, resolves to null.
- */
-export function resolveProviderKey(provider, env = process.env) {
-  for (const name of providerKeyNames(provider)) {
-    const value = readEnv(env, name);
-    if (value !== null) return { name, value };
-  }
-  return null;
 }
 
 /**
@@ -299,23 +207,88 @@ export function stageKey(stage) {
   return LAUNCH_STAGES[name];
 }
 
-/** The run's provider: `DEV_ENV_PROVIDER`, defaulting to today's global pin. */
-export function resolveProvider(env = process.env) {
-  return resolveValue({ name: "DEV_ENV_PROVIDER", env, fallback: DEFAULTS.provider, allowed: PROVIDERS });
+/**
+ * The Agent a Provider runs as (ADR-0019), or a hard error for an unknown
+ * Provider. The pairs table is the one copy; the launch, the grill and the
+ * wake all read the Agent through here.
+ */
+export function providerAgent(provider) {
+  const agent = PROVIDER_AGENTS[provider];
+  if (!agent) {
+    throw new Error(`unknown provider "${provider}" — expected one of ${PROVIDERS.join(", ")}`);
+  }
+  return agent;
+}
+
+/** The slot's variable name for one stage: its `<STAGE>` template filled in. */
+export function slotVariableName(template, stage) {
+  return template.replace("<STAGE>", stage);
+}
+
+/** Whether a model id's prefix belongs to the slot's Provider. */
+export function modelBelongsToProvider(model, provider) {
+  return model === provider || model.startsWith(`${provider}/`);
 }
 
 /**
- * The three per-stage pin fields in one table: each row is keyed by the field
- * it resolves in `DEFAULTS.stages[<STAGE>]` (the same name `stagePin` returns)
- * and carries that field's `DEV_ENV_<SUFFIX>_<STAGE>` variable suffix and the
- * `allowed` list. A null list means a free non-empty string — the model's
- * rule; v1 does not cross-validate the model against the provider (the
- * operator switching provider also sets that provider's models).
+ * The filled slots of the Provider order, in launch order. An empty slot is
+ * absent and absent slots are skipped, never sent as an empty provider. A
+ * filled slot resolves its own stage model and effort; a missing model or
+ * effort stays `null` — the launch passes no flag and substitutes no
+ * per-stage default. A present model whose prefix is not the slot's Provider
+ * records a `problem` on that slot, so the launch can step instead of
+ * starting the program. An off-list provider or effort is a hard error naming
+ * its variable.
+ *
+ * @returns {Array<{ key: string, providerVar: string, provider: string, agent: string, model: string|null, effort: string|null, modelVar: string, effortVar: string, problem: string|null }>}
+ */
+export function resolveProviderSlots(stage, env = process.env) {
+  stageDefaults(stage); // unknown stage is a hard error before any variable is read
+  const slots = [];
+  for (const slot of PROVIDER_SLOTS) {
+    const provider = readEnv(env, slot.providerVar);
+    if (provider === null) continue; // an empty slot is absent
+    if (!PROVIDERS.includes(provider)) {
+      throw new Error(
+        `${slot.providerVar}="${provider}" is not allowed — expected one of ${PROVIDERS.join(", ")}`
+      );
+    }
+    const modelVar = slotVariableName(slot.modelVar, stage);
+    const effortVar = slotVariableName(slot.effortVar, stage);
+    const model = readEnv(env, modelVar);
+    const effort = readEnv(env, effortVar);
+    if (effort !== null && !EFFORTS.includes(effort)) {
+      throw new Error(`${effortVar}="${effort}" is not allowed — expected one of ${EFFORTS.join(", ")}`);
+    }
+    slots.push({
+      key: slot.key,
+      providerVar: slot.providerVar,
+      provider,
+      agent: providerAgent(provider),
+      model,
+      effort,
+      modelVar,
+      effortVar,
+      problem:
+        model !== null && !modelBelongsToProvider(model, provider)
+          ? `model id "${model}" does not belong to provider "${provider}"`
+          : null,
+    });
+  }
+  return slots;
+}
+
+/**
+ * The two per-stage pin fields in one table: each row is keyed by the field it
+ * resolves in `DEFAULTS.stages[<STAGE>]` and carries that field's
+ * `DEV_ENV_<SUFFIX>_<STAGE>` variable suffix and the `allowed` list. A null
+ * list means a free non-empty string — the model's rule. There is no
+ * per-stage agent: the Provider's Agent is the only program authority
+ * (ADR-0019).
  */
 const STAGE_FIELDS = {
   model: { suffix: "MODEL", allowed: null },
   effort: { suffix: "EFFORT", allowed: EFFORTS },
-  agent: { suffix: "AGENT", allowed: AGENTS },
 };
 
 /**
@@ -341,30 +314,4 @@ export function resolveModel(stage, env = process.env) {
 /** The stage's effort: `DEV_ENV_EFFORT_<STAGE>`, checked against `EFFORTS`. */
 export function resolveEffort(stage, env = process.env) {
   return resolveStageField("effort", stage, env);
-}
-
-/** The stage's agent: `DEV_ENV_AGENT_<STAGE>`, checked against `AGENTS`. */
-export function resolveAgent(stage, env = process.env) {
-  return resolveStageField("agent", stage, env);
-}
-
-/**
- * Build an agent's launch argv from a stage's pins. The command construction
- * goes through `AGENT_COMMANDS`, and the row's `modelIdFormat` (ADR-0011) is
- * applied here — the one emission point: the pins keep the canonical
- * `provider/model` id, while the row's agent receives the shape its `--model`
- * flag documents. An unknown agent or table format is a hard error.
- */
-export function buildAgentCommand(agent, pin) {
-  const row = AGENT_COMMANDS[agent];
-  if (!row) {
-    throw new Error(`unknown agent "${agent}" — expected one of ${AGENTS.join(", ")}`);
-  }
-  const format = MODEL_ID_FORMATS[row.modelIdFormat];
-  if (!format) {
-    throw new Error(
-      `unknown model-id format "${row.modelIdFormat}" for agent "${agent}" — expected one of ${Object.keys(MODEL_ID_FORMATS).join(", ")}`
-    );
-  }
-  return [row.binary, ...row.args({ ...pin, model: format(pin.model) })];
 }

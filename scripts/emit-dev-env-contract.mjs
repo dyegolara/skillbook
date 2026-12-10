@@ -9,15 +9,22 @@
  *
  *   contractVersion  the artifact schema's version (integer, bumped only on a
  *                    breaking schema change)
- *   source           repo, path, commit, and the SHA-256 digest of the source
- *                    bytes. `source.repo` is `owner/name` from package.json's
- *                    `repository` field. `source.commit` is the last commit
- *                    that touched `env-defaults.mjs`, the commit that
- *                    introduced those bytes, not HEAD at generation time.
- *                    A consumer uses `source` to say which contract a saved
- *                    Stage assignment was validated against
- *   defaultProvider  `DEFAULTS.provider`
+ *   source           repo, the definition files' digests, and the pins file's
+ *                    record. `source.repo` is `owner/name` from package.json's
+ *                    `repository` field. `source.files` lists every definition
+ *                    file the artifact is generated from, in fixed order —
+ *                    `env-defaults.mjs` first, then `agent-commands.mjs` — each
+ *                    with the SHA-256 of its bytes. `source.path`,
+ *                    `source.sha256` and `source.commit` remain the pins
+ *                    file's record: the last commit that touched
+ *                    `env-defaults.mjs`, the commit that introduced those
+ *                    bytes, not HEAD at generation time. A consumer uses
+ *                    `source` to say which contract a saved Stage assignment
+ *                    was validated against
  *   providers        `PROVIDERS`, the allowed Providers
+ *   providerAgents   `PROVIDER_AGENTS`, the one Agent each Provider runs as
+ *   providerSlots    `PROVIDER_SLOTS`, the provider order's three slots and
+ *                    each slot's provider, model and effort variable names
  *   efforts          `EFFORTS`, the allowed Effort values
  *   agents           `AGENTS`, the allowed agents
  *   providerKeyVars  `PROVIDER_KEY_VARS`, each Provider's documented Provider
@@ -28,6 +35,8 @@
  *   stages           every Stage in `DEFAULTS.stages` order: its key, launch
  *                    name (`null` for the grill stage), whether it is an
  *                    interactive session, and its default Stage assignment
+ *                    (model and effort; the Agent is the Provider's, so the
+ *                    defaults carry no agent field)
  *
  * Generation is offline and deterministic: `JSON.stringify(contract, null, 2)`
  * plus a trailing newline, fields in the order above. `--check` is what
@@ -35,20 +44,21 @@
  * artifact's recorded `source.commit` and recorded `source.repo`, compares
  * every field, and validates `source.repo` against package.json's
  * `repository` field. It does not read `git remote`. It checks that
- * `source.commit` is a full 40-hex SHA, and it always checks that
- * `source.sha256` is the digest of today's `env-defaults.mjs`. The digest is
- * the verifiable source reference in every history. If the history is
- * rewritten, the digest still proves which source bytes the artifact was
- * generated from.
+ * `source.commit` is a full 40-hex SHA, and it always checks every
+ * `source.files` entry against today's definition-file bytes (a missing or
+ * invalid entry is a problem). Those digests are the verifiable source
+ * reference in every history. If the history is rewritten, the digests still
+ * prove which source bytes the artifact was generated from.
  *
- * The commit is recorded provenance, verified only when its object is
- * available. If it exists locally, `git show <commit>:<path>` must byte-match
- * today's `env-defaults.mjs`, so a stale recorded commit fails. After a squash
- * merge, a shallow clone, or a rebased history, the object may be gone. The
- * check then skips that verification rather than failing. The field-by-field
- * regeneration of the committed body and the digest are the drift guard, and
- * they survive those histories. A vanished commit pointer cannot be
- * re-authenticated after history is rewritten. That is why the digest exists.
+ * The commit is the pins file's recorded provenance, verified only when its
+ * object is available. If it exists locally, `git show <commit>:<path>` must
+ * byte-match today's `env-defaults.mjs`, so a stale recorded commit fails.
+ * After a squash merge, a shallow clone, or a rebased history, the object may
+ * be gone. The check then skips that verification rather than failing. The
+ * field-by-field regeneration of the committed body and the per-file digests
+ * are the drift guard, and they survive those histories. A vanished commit
+ * pointer cannot be re-authenticated after history is rewritten. That is why
+ * the digests exist.
  * Regenerating on any tree of the same history produces no diff by itself,
  * because `source.commit` follows the source file rather than HEAD. A hand
  * edit fails with a concrete diff. The check never writes.
@@ -58,24 +68,31 @@ import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { AGENTS, AGENT_COMMANDS } from "../skills/software-factory/scripts/agent-commands.mjs";
 import {
-  AGENTS,
-  AGENT_COMMANDS,
   DEFAULTS,
   EFFORTS,
   LAUNCH_STAGES,
   PROVIDERS,
+  PROVIDER_AGENTS,
   PROVIDER_KEY_VARS,
+  PROVIDER_SLOTS,
 } from "../skills/software-factory/scripts/env-defaults.mjs";
 
 /** The artifact's schema version; bump only on a breaking schema change. */
-export const CONTRACT_VERSION = 1;
+export const CONTRACT_VERSION = 2;
 
 /** The generated artifact, relative to the repo root. */
 export const CONTRACT_FILE = "contracts/dev-env.contract.json";
 
-/** The single source the artifact is generated from, relative to the repo root. */
+/** The pins file — the `source.path`/`sha256`/`commit` record — relative to the repo root. */
 export const SOURCE_PATH = "skills/software-factory/scripts/env-defaults.mjs";
+
+/** The Agent launch table and emission module, relative to the repo root. */
+export const AGENT_COMMANDS_PATH = "skills/software-factory/scripts/agent-commands.mjs";
+
+/** Every definition file the artifact is generated from, in the artifact's fixed order. */
+export const SOURCE_FILES = Object.freeze([SOURCE_PATH, AGENT_COMMANDS_PATH]);
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const COMMIT_SHA = /^[0-9a-f]{40}$/;
@@ -104,6 +121,14 @@ function digestOf(source) {
   return createHash("sha256").update(source).digest("hex");
 }
 
+/** The `{ path, sha256 }` record of every definition file's current bytes. */
+function readDefinitionFiles(root) {
+  return SOURCE_FILES.map((path) => ({
+    path,
+    sha256: digestOf(readFileSync(join(root, path), "utf8")),
+  }));
+}
+
 function isPlainObject(value) {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
@@ -130,13 +155,34 @@ function launchNameFor(stageKey) {
 }
 
 /**
- * The contract for one `source` record (repo, path, commit, sha256), the same
- * shape as the artifact field. A pure copy of the imported tables, so the
+ * The validated `source.files` records, in the generator's fixed order. A
+ * missing or invalid entry is a hard error, so an old artifact without the
+ * list cannot be regenerated as if it were current.
+ */
+function definitionFileRecords(files) {
+  const invalid = () => new Error("the contract needs a { path, sha256 } record for every definition file");
+  if (!Array.isArray(files) || files.length !== SOURCE_FILES.length) throw invalid();
+  return files.map((file, index) => {
+    if (
+      !isPlainObject(file) ||
+      file.path !== SOURCE_FILES[index] ||
+      typeof file.sha256 !== "string" ||
+      !SOURCE_SHA256.test(file.sha256)
+    ) {
+      throw invalid();
+    }
+    return { path: file.path, sha256: file.sha256 };
+  });
+}
+
+/**
+ * The contract for one `source` record (repo, path, commit, sha256, files), the
+ * same shape as the artifact field. A pure copy of the imported tables, so the
  * tests and the check regenerate it without touching the filesystem or a
  * network. Field order is the artifact's byte order.
  */
 export function buildContract(source) {
-  const { repo, path, commit, sha256 } = source;
+  const { repo, path, commit, sha256, files } = source;
   if (commit !== null && !isNonBlankString(commit)) {
     throw new Error("the contract needs the source commit it was generated from");
   }
@@ -146,16 +192,23 @@ export function buildContract(source) {
   if (typeof sha256 !== "string" || !SOURCE_SHA256.test(sha256)) {
     throw new Error("the contract needs the source file's hex SHA-256 digest");
   }
+  const fileRecords = definitionFileRecords(files);
   return {
     contractVersion: CONTRACT_VERSION,
-    ...(commit === null ? {} : { source: { repo, path, commit, sha256 } }),
-    defaultProvider: DEFAULTS.provider,
+    ...(commit === null ? {} : { source: { repo, path, commit, sha256, files: fileRecords } }),
     providers: [...PROVIDERS],
+    providerAgents: { ...PROVIDER_AGENTS },
+    providerSlots: PROVIDER_SLOTS.map((slot) => ({ ...slot })),
     efforts: [...EFFORTS],
     agents: [...AGENTS],
     providerKeyVars: { ...PROVIDER_KEY_VARS },
+    // Every Agent that has a Kepler adapter. `hermes` has none, so a consumer
+    // can tell a launchable session from a Provider that cannot open one.
     agentAdapters: Object.fromEntries(
-      AGENTS.map((agent) => [agent, AGENT_COMMANDS[agent].adapterId])
+      AGENTS.filter((agent) => AGENT_COMMANDS[agent].adapterId !== undefined).map((agent) => [
+        agent,
+        AGENT_COMMANDS[agent].adapterId,
+      ])
     ),
     launchStages: { ...LAUNCH_STAGES },
     stages: Object.keys(DEFAULTS.stages).map((key) => {
@@ -380,6 +433,46 @@ function regenerationSource(recordedRepo, commit, commitIsUsable, repoFromPackag
 }
 
 /**
+ * Every problem with the recorded `source.files` list: it must exist, every
+ * entry must be a `{ path, sha256 }` record, the paths must be the generator's
+ * fixed order, and every digest must match today's bytes. One answer for the
+ * list's shape and its drift, so a missing or invalid entry never passes.
+ */
+function sourceFileProblems(committed, currentFiles) {
+  const recorded = committed.source?.files;
+  if (!Array.isArray(recorded)) {
+    return [
+      `${CONTRACT_FILE}: source.files ${formatForError(recorded)} is not the definition-file list — ${REGENERATE_ARTIFACT}`,
+    ];
+  }
+  for (let index = 0; index < recorded.length; index += 1) {
+    const entry = recorded[index];
+    if (
+      !isPlainObject(entry) ||
+      !isNonBlankString(entry.path) ||
+      typeof entry.sha256 !== "string" ||
+      !SOURCE_SHA256.test(entry.sha256)
+    ) {
+      return [`${CONTRACT_FILE}: source.files[${index}] is not a { path, sha256 } record — ${REGENERATE_ARTIFACT}`];
+    }
+  }
+  const paths = recorded.map(({ path }) => path);
+  if (JSON.stringify(paths) !== JSON.stringify(SOURCE_FILES)) {
+    return [
+      `${CONTRACT_FILE}: source.files lists ${JSON.stringify(paths)} but the generator reads ${JSON.stringify(SOURCE_FILES)} in that order — ${REGENERATE_ARTIFACT}`,
+    ];
+  }
+  return currentFiles.flatMap(({ path, sha256 }, index) => {
+    const recordedDigest = recorded[index].sha256;
+    return recordedDigest === sha256
+      ? []
+      : [
+          `${CONTRACT_FILE}: source.files[${index}] (${path}) sha256 ${formatForError(recordedDigest)} does not match today's bytes (sha256 ${sha256}) — ${REGENERATE_ARTIFACT}`,
+        ];
+  });
+}
+
+/**
  * Check a checkout's committed artifact against a fresh in-memory
  * regeneration from its recorded source commit: `{ ok, problems }`, no write,
  * no network. Used by the CLI's `--check` and by the tests.
@@ -407,11 +500,13 @@ export function checkContract({ root = REPO_ROOT } = {}) {
   const recordedDigest = committed.source?.sha256;
   const currentSource = readFileSync(join(root, SOURCE_PATH), "utf8");
   const currentDigest = digestOf(currentSource);
+  const currentFiles = readDefinitionFiles(root);
   if (recordedDigest !== currentDigest) {
     problems.push(
       `${CONTRACT_FILE}: source.sha256 ${formatForError(recordedDigest)} does not match today's ${SOURCE_PATH} (sha256 ${currentDigest}) — ${REGENERATE_ARTIFACT}`
     );
   }
+  problems.push(...sourceFileProblems(committed, currentFiles));
   if (!commitIsUsable) {
     problems.push(
       `${CONTRACT_FILE}: source.commit ${formatForError(commit)} is not a full 40-hex commit SHA — ${REGENERATE_ARTIFACT}`
@@ -447,6 +542,7 @@ export function checkContract({ root = REPO_ROOT } = {}) {
       path: SOURCE_PATH,
       commit: usableSourceRecord.commit,
       sha256: currentDigest,
+      files: currentFiles,
     });
     const reportDrift = (committedShape) => {
       const drift = diffContracts(committedShape, regenerated);
@@ -472,8 +568,9 @@ export function generateContract({ root = REPO_ROOT } = {}) {
   const source = readFileSync(join(root, SOURCE_PATH), "utf8");
   assertSourceMatchesCommit(root, commit, source);
   const repo = resolveSourceRepo(root);
-  const sha256 = digestOf(source);
-  const contract = buildContract({ repo, path: SOURCE_PATH, commit, sha256 });
+  const files = readDefinitionFiles(root);
+  const sha256 = files[0].sha256;
+  const contract = buildContract({ repo, path: SOURCE_PATH, commit, sha256, files });
   const path = join(root, CONTRACT_FILE);
   mkdirSync(dirname(path), { recursive: true });
   writeFileSync(path, serializeContract(contract));

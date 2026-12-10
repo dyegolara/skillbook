@@ -13,19 +13,28 @@
  * stubbing `fetch`. Nothing leaves the machine and no provider CLI runs.
  *
  * `POST /terminal/input` simulates the executed retry wrapper: the injected
- * input lands in the terminal's scrollback and the wrapper's first action —
- * the `CHAIN-STAGE-START:` sentinel line — follows it, so the helper's
- * post-injection check passes. `GET /terminal/buffer` answers with the
- * scrollback as a bare JSON string, the shape Kepler returns.
+ * `bash <file>` line lands in the terminal's scrollback, the fake reads the
+ * temp script and the wrapper's first action — the `CHAIN-STAGE-START:`
+ * sentinel line — follows it, so the helper's post-injection check passes.
+ * `GET /terminal/buffer` answers with the scrollback as a bare JSON string,
+ * the shape Kepler returns.
  *
  * Plain ESM per ADR-0002, zero dependencies beyond Node.
  */
 import http from "node:http";
-import { createHmac } from "node:crypto";
+import { readFileSync } from "node:fs";
+
+/** The script file an injected `bash '<path>'` line names, shell-unquoted. */
+function injectedScriptPath(input) {
+  const match = /^bash '((?:[^']|'\\'')*)'\n?$/.exec(String(input));
+  return match ? match[1].replaceAll("'\\''", "'") : null;
+}
 
 /** Extract the standalone sentinel line the wrapper prints from an injected input. */
 function sentinelOf(input) {
-  return /CHAIN-STAGE-START: chain #\d+ [\w-]+/.exec(input)?.[0] ?? null;
+  const scriptPath = injectedScriptPath(input);
+  if (scriptPath === null) return null;
+  return /CHAIN-STAGE-START: chain #\d+ [\w-]+/.exec(readFileSync(scriptPath, "utf8"))?.[0] ?? null;
 }
 
 /**
@@ -71,17 +80,6 @@ export async function startFakeKeplerApi({
           inputs.push(body);
           const injected = String(body?.input ?? "");
           const previous = scrollback.get(body?.terminalId) ?? "";
-          const credentialCheck =
-            /^# PROVIDER-CREDENTIAL-CHECK (\w+) ([a-f0-9]+) ([a-f0-9]+) (\S+)$/m.exec(injected);
-          if (credentialCheck) {
-            const [, keyVariable, nonce, expected, mismatchMarker] = credentialCheck;
-            const key = terminalEnv?.[keyVariable];
-            const actual = key ? createHmac("sha256", String(key)).update(nonce).digest("hex") : "";
-            if (actual !== expected) {
-              scrollback.set(body?.terminalId, `${previous}${injected}\r\n${mismatchMarker}\r\n`);
-              return send(null);
-            }
-          }
           const sentinel = sentinelOf(injected);
           scrollback.set(body?.terminalId, sentinel ? `${previous}${injected}\r\n${sentinel}\r\n` : previous + injected);
           return send(null);

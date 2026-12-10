@@ -1,5 +1,101 @@
 # Changelog
 
+## 2.0.0
+
+- A Provider runs as one Agent (`openrouter`/`pi`, `opencode-go`/`opencode`,
+  `openai`/`codex`, `xai`/`grok-build`, `anthropic`/`claude-code`,
+  `copilot`/`copilot`, `nousresearch/portal`/`hermes`). The launch reads the
+  three Provider slots and walks them in order; a set `DEV_ENV_AGENT_<STAGE>`
+  is ignored, and there is no default Provider. The grill and the wake open on
+  the slot's Agent, the wake receives it from the retry wrapper, and a program
+  that fails before the stage began its work steps to the next filled slot
+  (ADR-0019, ADR-0020, #257). The contract is version 2 and publishes the
+  pairs and the slot names; `cursor-cli` leaves the roster and the launch no
+  longer preflights the provider account (ADR-0017, ADR-0018).
+- When every filled Provider slot carries a crossed model id, the one-command
+  form stops on the last slot's problem — its model id and Provider — matching
+  the retry wrapper and ADR-0019 (#266).
+- The review's derivable maintenance, with no behavior change: the Agent
+  launch table's "an absent model id or effort drops its flag" shape lives
+  once, in a helper the rows call; the launch helper's slot resolvers are
+  named for what they return (`stageSlots`, `firstUsableSlot`); and the
+  test-only `resolveProvider` middle man is gone (#267).
+- The opencode launch row emits the reasoning effort on the model id —
+  `--model provider/model#variant` — because the installed `opencode run`
+  (2.4.6) has no `--variant` flag. A missing effort drops the suffix; a
+  missing model passes neither, since the id is the effort's only carrier
+  (ADR-0011, #269).
+- A stage launch writes the retry wrapper byte-identically to a temp file and
+  injects one short `bash <file>` line instead of the ~9 KB wrapper line the
+  terminal's input path silently truncated, leaving the shell at a
+  continuation prompt. The sentinel check, stepping, retries, FAILED markers
+  and the `resume with:` command are unchanged (#257, #268).
+- A hermes grill — the Provider's Agent has no Kepler adapter — falls back to
+  the manual re-entry pause before any fetch: the pause names hermes and
+  prints the re-entry prompt, while every other pin failure stays a hard
+  error (ADR-0019, #257, #261).
+- A slot's present Effort drops deliberately when its Agent has no effort
+  surface: `hermes` runs at its own default effort, with no step and no
+  error. The row comment, the test and the chain rules' exception clause carry
+  the code-side record; a stage's sub-agents are recorded as running headless
+  inside its terminal, on the launching slot's Agent and pin (ADR-0019, #270).
+- The docs that spell the slot variable scheme — the `.env.example` header,
+  the glossary's Provider entry and ADR-0019 — point at the owner,
+  `PROVIDER_SLOTS` in `skills/software-factory/scripts/env-defaults.mjs`; no
+  name changes and no doc becomes a second definition (ADR-0012, #271).
+- The glossary's Model id entry matches the definition: a present id whose
+  prefix is not the slot's Provider fails that slot before the program
+  starts, and nothing grants ownership by catalog listing (story 26, #272).
+- The chain scripts' derivable maintenance, second round: the missing-Provider
+  and no-Kepler-adapter errors live once in the launch helper and the grill
+  and wake call them, the retry wrapper's outcome codes are named where it
+  compares them, and the terminal input's per-line guard is documented as the
+  defensive bound it is — no stepping, retry, marker, wake or grill behavior
+  changes (#273).
+- The wake's parked notice describes the real give-up route: the chain tried
+  the filled Provider slots in order, and the last failure stopped it. It no
+  longer claims retries a pre-work failure or an all-crossed order never made;
+  the resume command still travels verbatim (stories 24–25, #274).
+- The definition splits along its two tasks, with no behavior change: the Agent
+  launch table and its emission (`AGENTS`, `AGENT_COMMANDS`,
+  `MODEL_ID_FORMATS`, `buildAgentCommand`, `flag`, `isAbsent`) live in
+  `agent-commands.mjs`, while the pin definition and its resolution stay in
+  `env-defaults.mjs`. The launch and wake helpers, the contract generator,
+  the harness and the tests import the new module directly; the grill resolves
+  its adapter through the launch helper's check with the slot's Agent. It
+  joins the packaged byte-identical set, and neither module re-exports the
+  other's names (ADR-0021, #275).
+- The launch helper's adapter check takes the Agent and looks its own row up
+  in the Agent launch table. The grill and the wake hand it the Agent only —
+  not the row they already resolved — and every failure keeps its text and
+  code: the grill names the slot's Provider, the wake's unknown Agent fails
+  first with its own message, and hermes still fails before any session
+  (ADR-0019, #276).
+- The flag helper's hook is named for what it does: its `shape` argument
+  shapes the emitted flag value and may read a second slot field the row
+  supplies. The `opencode` row's model flag deliberately folds the slot's
+  Effort into the id, its only carrier (ADR-0011 as amended, #269), and a
+  reader now sees the fold named at the hook and at the row. The same argv,
+  the same missing-Effort and missing-model drops (#277).
+- The grill helper stops re-exporting the launch helper's no-Kepler-adapter
+  code: its callers import the code from `launch-stage.mjs`, where the check
+  and the error live, and the grill's route still catches that shared code.
+  A hermes grill still pauses before any session exists, naming the Agent, and
+  the manual re-entry route is unchanged (#278).
+- The wake's parked sentence is picked by the give-up route the retry wrapper
+  hands it as `--outcome`: a slot step keeps the walked-slots story, and
+  exhausted retries tell the stayed story — the stage's work had begun on the
+  Provider it launched with, and its retries stopped it. The notice still
+  names the stage and the spec, hands the resume command verbatim and tells
+  the maintainer to run nothing (#257, #279).
+- The recorded Effort drop rule takes ADR-0011's formulation: a slot's
+  present Effort drops deliberately only when its Agent has no effort
+  surface — neither a flag nor a model id carrying the `#variant` suffix —
+  and `hermes` runs at its own default effort. The `opencode` row's emitted
+  model id is a surface, so its Effort rides `--model provider/model#variant`.
+  The glossary, ADR-0006's carried-pin amendment and the chain skills' rule
+  sentence say it the same way, with no behavior change (spec #257, #280).
+
 ## 1.5.1
 
 - A failed chain stage opens its wake on that stage's agent. An empty

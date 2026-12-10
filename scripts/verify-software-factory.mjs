@@ -23,11 +23,13 @@
  *      --task-id` flags (re-entry and mid-chain launches stay unpinned),
  *      code-review-loop's decision-forcing
  *      route goes through open-grill-session.mjs, and every launching skill
- *      packages launch-stage.mjs, open-wake-session.mjs and env-defaults.mjs
- *      byte-identically to their shared sources;
- *   6. the launch and grill helpers resolve through env-defaults.mjs: both
- *      import it and carry no literal pin tables — the grill helper's resolved
- *      pin (model, effort, the grill agent's adapterId) comes from the same
+ *      packages launch-stage.mjs, open-wake-session.mjs, env-defaults.mjs and
+ *      agent-commands.mjs byte-identically to their shared sources;
+ *   6. the launch, grill and wake helpers resolve through env-defaults.mjs and
+ *      agent-commands.mjs: the pin helpers import the definition, the moved
+ *      Agent names import the launch table directly, and neither helper
+ *      carries a literal pin table — the grill helper's resolved pin (model,
+ *      effort, the grill agent's adapterId) comes from the same
  *      DEFAULTS/AGENT_COMMANDS tables the chain skills' frontmatter is
  *      checked against;
  *   7. every inline `pi` spawn snippet carries an explicit --model — checked
@@ -38,9 +40,9 @@
  *      the wrapper's give-up path carries the FAILED marker and references the
  *      wake helper ADR-0006 names, the command builder goes through the
  *      resolved agent's AGENT_COMMANDS row, the pi row still emits the
- *      explicit --provider/--model/--thinking flags, and the cursor-cli row
- *      emits --trust so a headless stage does not stop on the workspace
- *      trust prompt;
+ *      explicit --provider/--model/--thinking flags, the grok-build row
+ *      launches the unified grok binary with -p, and no row carries a
+ *      trust or approval flag;
  *   9. the shared `## Handoff rules` block is byte-identical between the two
  *      block-carrying skills: dev-flow and code-review-loop close with the
  *      same block, and a drift between them is a pack-contract problem;
@@ -85,9 +87,10 @@ const HELPER_FILE = "skills/software-factory/scripts/launch-stage.mjs";
 const GRILL_HELPER_FILE = "skills/software-factory/scripts/open-grill-session.mjs";
 const WAKE_HELPER_FILE = "skills/software-factory/scripts/open-wake-session.mjs";
 const DEFAULTS_FILE = "skills/software-factory/scripts/env-defaults.mjs";
-// The defaults module is packaged with the two helpers beside the launch helper
-// in every skill that launches a stage.
-const PACKAGED_HELPERS = ["launch-stage.mjs", "open-wake-session.mjs", "env-defaults.mjs"];
+const AGENT_COMMANDS_FILE = "skills/software-factory/scripts/agent-commands.mjs";
+// The definition and the Agent launch table are packaged with the two helpers
+// beside the launch helper in every skill that launches a stage.
+const PACKAGED_HELPERS = ["launch-stage.mjs", "open-wake-session.mjs", "env-defaults.mjs", "agent-commands.mjs"];
 const ADR_FILE = "docs/adr/0006-chain-skills-cross-model-handoffs.md";
 const PACK_README_FILE = "skills/software-factory/README.md";
 // The grill stage is not a launch stage (LAUNCH_STAGES omits it), yet ADR-0006
@@ -102,6 +105,7 @@ export function verifySoftwareFactoryPack(packDir) {
   const repoRoot = resolve(packDir, "../..");
   const registered = readRegisteredSkills(repoRoot, problems);
   const defaults = readDefaults(packDir, problems);
+  const agentCommandsText = readAgentCommands(packDir, problems);
   const launchStageEntries = readLaunchStages(packDir, problems);
   const launchStages = launchStageEntries.map((entry) => entry.stage);
   const PIN_STAGES = [GRILL_STAGE, ...launchStageEntries];
@@ -149,7 +153,7 @@ export function verifySoftwareFactoryPack(packDir) {
 
   checkAdrPins(problems, repoRoot, defaults, PIN_STAGES);
   checkReadmeChainMapPins(problems, repoRoot, defaults, PIN_STAGES);
-  checkLaunchMechanism(problems, packDir, repoRoot, defaultsSource(packDir));
+  checkLaunchMechanism(problems, packDir, repoRoot, agentCommandsText);
   checkGrillMechanism(problems, packDir);
   checkWakeMechanism(problems, packDir);
   checkHandoffRules(problems, packDir);
@@ -464,8 +468,10 @@ function parseQuotedFields(fieldsText) {
 /**
  * Read `DEFAULTS` from env-defaults.mjs source text — the verifier follows the
  * file, never importing the module it verifies. Contract: `export const
- * DEFAULTS = { provider: "...", stages: { <STAGE>: { model: "...", effort:
- * "...", agent: "..." } } }` with quoted string fields.
+ * DEFAULTS = { stages: { <STAGE>: { model: "...", effort: "..." } } }` with
+ * quoted string fields. The defaults carry no agent field: a Provider runs as
+ * its one Agent (ADR-0019). There is no default Provider: the Provider order
+ * comes from the slot variables.
  */
 function parseDefaults(text) {
   const declaration = text.indexOf("export const DEFAULTS");
@@ -474,9 +480,8 @@ function parseDefaults(text) {
   if (objectStart === -1) return null;
   const body = bracedBlock(text, objectStart);
   if (body === null) return null;
-  const provider = /provider\s*:\s*"([^"]*)"/.exec(body)?.[1];
   const stagesMatch = /stages\s*:\s*\{/.exec(body);
-  if (provider === undefined || !stagesMatch) return null;
+  if (!stagesMatch) return null;
   const stagesBody = bracedBlock(body, body.indexOf("{", stagesMatch.index));
   if (stagesBody === null) return null;
 
@@ -486,7 +491,7 @@ function parseDefaults(text) {
   while ((entry = entryPattern.exec(stagesBody)) !== null) {
     stages[entry[1]] = parseQuotedFields(entry[2]);
   }
-  return Object.keys(stages).length > 0 ? { provider, stages } : null;
+  return Object.keys(stages).length > 0 ? { stages } : null;
 }
 
 /**
@@ -504,10 +509,17 @@ function readDefaults(packDir, problems) {
   return defaults;
 }
 
-/** The shared defaults module's source text, or "" when it is missing. */
-function defaultsSource(packDir) {
-  const path = join(packDir, "scripts", "env-defaults.mjs");
-  return existsSync(path) ? readFileSync(path, "utf8") : "";
+/**
+ * Read the shared agent-commands module's source text; a missing module is
+ * reported here once and returns "".
+ */
+function readAgentCommands(packDir, problems) {
+  const path = join(packDir, "scripts", "agent-commands.mjs");
+  if (!existsSync(path)) {
+    problems.push(`${AGENT_COMMANDS_FILE}: missing`);
+    return "";
+  }
+  return readFileSync(path, "utf8");
 }
 
 /**
@@ -565,9 +577,13 @@ function bracedBlock(text, open) {
 /**
  * The grill helper resolves its pin through env-defaults.mjs — same
  * fixture-friendly source-text approach: it must import the module, carry no
- * GRILL_PIN literal, and its grillPin resolver must read the model, the
- * effort and the grill agent's adapterId from the shared tables. The frontmatter
- * comparison against DEFAULTS.stages.GRILL happens in the chain-skill loop.
+ * GRILL_PIN literal, and its grillPin resolver must read the grill model and
+ * effort from the shared defaults and the adapter from the first filled
+ * Provider slot's Agent (ADR-0019), never from a per-stage agent. The adapter
+ * comes from the launch helper's check, which looks the Agent's row up
+ * itself: the grill hands over the slot's Agent, not a table row and not a
+ * literal adapter. The frontmatter comparison against DEFAULTS.stages.GRILL
+ * happens in the chain-skill loop.
  */
 function checkGrillMechanism(problems, packDir) {
   const helperPath = join(packDir, "scripts", "open-grill-session.mjs");
@@ -579,6 +595,9 @@ function checkGrillMechanism(problems, packDir) {
   if (!/from\s+"\.\/env-defaults\.mjs"/.test(text)) {
     problems.push(`${GRILL_HELPER_FILE}: does not import ${DEFAULTS_FILE}`);
   }
+  if (!/import\s*\{[^}]*\bkeplerAdapterId\b[^}]*\}\s*from\s*"\.\/launch-stage\.mjs"/.test(text)) {
+    problems.push(`${GRILL_HELPER_FILE}: does not import the launch helper's keplerAdapterId check`);
+  }
   if (text.includes("GRILL_PIN")) {
     problems.push(`${GRILL_HELPER_FILE}: still carries the GRILL_PIN literal table`);
   }
@@ -587,16 +606,59 @@ function checkGrillMechanism(problems, packDir) {
     problems.push(`${GRILL_HELPER_FILE}: missing the grillPin resolver`);
     return;
   }
-  for (const source of ["resolveModel", "resolveEffort", "AGENT_COMMANDS"]) {
+  // `keplerAdapterId` has its own call-site check below; listing it here
+  // would report the same missing hand-off twice.
+  for (const source of ["resolveModel", "resolveEffort", "resolveProviderSlots"]) {
     if (!body.includes(source)) {
       problems.push(`${GRILL_HELPER_FILE}: grillPin does not resolve through ${source}`);
     }
   }
+  if (!/\bkeplerAdapterId\(\s*slot\.agent\b/.test(body)) {
+    problems.push(`${GRILL_HELPER_FILE}: grillPin does not hand the adapter check the slot's Agent`);
+  }
+  if (body.includes("AGENT_COMMANDS") || /\badapterId\s*:\s*["'`]/.test(body)) {
+    problems.push(`${GRILL_HELPER_FILE}: grillPin carries a literal adapter table`);
+  }
+  if (body.includes("resolveAgent")) {
+    problems.push(`${GRILL_HELPER_FILE}: grillPin still resolves a per-stage agent`);
+  }
 }
 
+/**
+ * The wake's handoff (ADR-0006): the launch helper's give-up path actuates the
+ * wake with the slot's Agent and the give-up route (`--agent`, `--outcome`),
+ * and the wake helper parses the outcome. The import check keeps the wake on
+ * the moved Agent roster; these keep the documented invocation honest.
+ */
 function checkWakeMechanism(problems, packDir) {
-  if (!existsSync(join(packDir, "scripts", "open-wake-session.mjs"))) {
+  const helperPath = join(packDir, "scripts", "open-wake-session.mjs");
+  if (!existsSync(helperPath)) {
     problems.push(`${WAKE_HELPER_FILE}: missing`);
+    return;
+  }
+  const text = readFileSync(helperPath, "utf8");
+  if (!/from\s+"\.\/agent-commands\.mjs"/.test(text)) {
+    problems.push(`${WAKE_HELPER_FILE}: does not import ${AGENT_COMMANDS_FILE}`);
+  }
+  const launchPath = join(packDir, "scripts", "launch-stage.mjs");
+  const wrapper = existsSync(launchPath)
+    ? functionBody(readFileSync(launchPath, "utf8"), "buildRetryWrapper")
+    : null;
+  // The missing-invocation case belongs to checkWakeReference; when the
+  // wrapper does call the wake, the documented flags must be on the call.
+  const callsWake =
+    wrapper !== null &&
+    (wrapper.includes("open-wake-session.mjs") || /\bwakeHelperPath\s*\(/.test(wrapper));
+  if (callsWake) {
+    if (!wrapper.includes("--agent")) {
+      problems.push(`${HELPER_FILE}: give-up path does not hand the wake the slot's Agent (--agent)`);
+    }
+    if (!wrapper.includes("--outcome")) {
+      problems.push(`${HELPER_FILE}: give-up path does not hand the wake the give-up route (--outcome)`);
+    }
+  }
+  if (functionBody(text, "parseOutcomeFlag") === null || !text.includes('"--outcome"')) {
+    problems.push(`${WAKE_HELPER_FILE}: does not parse --outcome`);
   }
 }
 
@@ -631,7 +693,7 @@ function checkHandoffRules(problems, packDir) {
   }
 }
 
-function checkLaunchMechanism(problems, packDir, repoRoot, defaultsText) {
+function checkLaunchMechanism(problems, packDir, repoRoot, agentCommandsText) {
   const helperPath = join(packDir, "scripts", "launch-stage.mjs");
   if (!existsSync(helperPath)) {
     problems.push(`${HELPER_FILE}: missing`);
@@ -641,13 +703,16 @@ function checkLaunchMechanism(problems, packDir, repoRoot, defaultsText) {
   if (!/from\s+"\.\/env-defaults\.mjs"/.test(text)) {
     problems.push(`${HELPER_FILE}: does not import ${DEFAULTS_FILE}`);
   }
+  if (!/from\s+"\.\/agent-commands\.mjs"/.test(text)) {
+    problems.push(`${HELPER_FILE}: does not import ${AGENT_COMMANDS_FILE}`);
+  }
   if (text.includes("STAGE_PINS")) {
     problems.push(`${HELPER_FILE}: still carries the STAGE_PINS literal table`);
   }
 
   const wrapper = checkRetryWrapper(problems, text);
   checkWakeReference(problems, repoRoot, text, wrapper);
-  checkPinnedCommand(problems, text, defaultsText);
+  checkPinnedCommand(problems, text, agentCommandsText);
 }
 
 /**
@@ -659,7 +724,9 @@ function checkLaunchMechanism(problems, packDir, repoRoot, defaultsText) {
 function functionBody(text, name) {
   const declaration = text.indexOf(`function ${name}(`);
   if (declaration === -1) return null;
-  const open = text.indexOf("{", declaration);
+  // The body opens at `) {` — the signature may destructure options first.
+  const signatureEnd = text.indexOf(") {", declaration);
+  const open = signatureEnd === -1 ? text.indexOf("{", declaration) : signatureEnd + 2;
   if (open === -1) return null;
   let depth = 0;
   for (let i = open; i < text.length; i += 1) {
@@ -684,7 +751,7 @@ function checkRetryWrapper(problems, text) {
     problems.push(`${HELPER_FILE}: missing the buildRetryWrapper retry wrapper around the pinned command`);
     return null;
   }
-  if (!body.includes("buildStageCommand")) {
+  if (!body.includes("buildStageCommand") && !body.includes("buildSlotCommand")) {
     problems.push(`${HELPER_FILE}: retry wrapper does not wrap the buildStageCommand pinned command`);
   }
   if (!/\b(?:while|for)\b/.test(body) || !body.includes("RETRY_ATTEMPTS")) {
@@ -757,39 +824,62 @@ function checkWakeReference(problems, repoRoot, text, wrapper) {
 /**
  * (c) The resolved command is built through the resolved agent's
  * AGENT_COMMANDS row, and the `pi` row keeps its explicit pins: the provider,
- * model and thinking flags are emitted from env-defaults.mjs's table, not from
- * the helper. The `cursor-cli` row emits `--trust`: `agent -p` cannot answer
- * the workspace-trust prompt, and without the flag the stage exits and the
- * retry loop parks the chain. The wrapper's use of the builder is check (a)'s
- * contract.
+ * model and thinking flags are emitted from agent-commands.mjs's table, not
+ * from the helper. The `grok-build` row launches the unified `grok` binary
+ * with `-p` (ADR-0017), and no row carries a trust or approval flag
+ * (ADR-0019). The wrapper's use of the builder is check (a)'s contract.
  */
-function checkPinnedCommand(problems, text, defaultsText) {
+function checkPinnedCommand(problems, text, agentCommandsText) {
   const body = functionBody(text, "buildStageCommand");
   if (body === null) {
     problems.push(`${HELPER_FILE}: missing the buildStageCommand pinned-command builder`);
     return;
   }
-  if (!body.includes("buildAgentCommand")) {
+  const slotBody = functionBody(text, "buildSlotCommand");
+  const buildsThroughRows =
+    body.includes("buildAgentCommand") ||
+    (body.includes("buildSlotCommand") && (slotBody ?? "").includes("buildAgentCommand"));
+  if (!buildsThroughRows) {
     problems.push(`${HELPER_FILE}: pinned command does not build through the AGENT_COMMANDS rows`);
   }
-  const piRow = agentCommandRow(defaultsText, "pi");
+  const piRow = agentCommandRow(agentCommandsText, "pi");
   if (piRow === null) {
-    problems.push(`${DEFAULTS_FILE}: cannot read the AGENT_COMMANDS pi row`);
+    problems.push(`${AGENT_COMMANDS_FILE}: cannot read the AGENT_COMMANDS pi row`);
     return;
   }
   for (const flag of ["--provider", "--model", "--thinking"]) {
     if (!piRow.includes(flag)) {
-      problems.push(`${DEFAULTS_FILE}: the pi row drops the explicit ${flag}`);
+      problems.push(`${AGENT_COMMANDS_FILE}: the pi row drops the explicit ${flag}`);
     }
   }
-  const cursorRow = agentCommandRow(defaultsText, "cursor-cli");
-  if (cursorRow === null) {
-    problems.push(`${DEFAULTS_FILE}: cannot read the AGENT_COMMANDS cursor-cli row`);
+  const grokRow = agentCommandRow(agentCommandsText, "grok-build");
+  if (grokRow === null) {
+    problems.push(`${AGENT_COMMANDS_FILE}: cannot read the AGENT_COMMANDS grok-build row`);
     return;
   }
-  if (!cursorRow.includes("--trust")) {
-    problems.push(`${DEFAULTS_FILE}: the cursor-cli row drops --trust`);
+  if (!/binary\s*:\s*"grok"/.test(grokRow)) {
+    problems.push(`${AGENT_COMMANDS_FILE}: the grok-build row does not launch the grok binary`);
   }
+  if (!grokRow.includes('"-p"')) {
+    problems.push(`${AGENT_COMMANDS_FILE}: the grok-build row drops the unified CLI's -p headless flag`);
+  }
+  const commands = agentCommandsBlock(agentCommandsText);
+  const trustFlag =
+    /\B(?:--trust|--allow-all\w*|--always-approve|--yolo|--approve|--auto|--dangerously-skip-permissions)\b/.exec(
+      commands ?? ""
+    );
+  if (trustFlag) {
+    problems.push(`${AGENT_COMMANDS_FILE}: an AGENT_COMMANDS row carries ${trustFlag[0]}`);
+  }
+}
+
+/** The brace-matched AGENT_COMMANDS block, or null when it cannot be read. */
+function agentCommandsBlock(text) {
+  const declaration = text.indexOf("export const AGENT_COMMANDS");
+  if (declaration === -1) return null;
+  const open = text.indexOf("{", declaration);
+  if (open === -1) return null;
+  return bracedBlock(text, open);
 }
 
 /** The `AGENT_COMMANDS` row's source text for `agent`, or null when unreadable. */

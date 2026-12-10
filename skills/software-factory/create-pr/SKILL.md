@@ -14,9 +14,11 @@ Ship verified work: push the integration branch and open — or finish — a rea
 PR against `main` that closes the spec and its tickets.
 
 **Model pin**: `opencode-go/muse-spark-1.3-contributor`, `--thinking xhigh`
-(the provider's cap). It runs headless as a session on the stage's agent
-that the pack helper launches into a visible Kepler terminal from the shared
-worktree, started by `code-review-loop` after a clean review.
+(the provider's cap). It runs headless as a session on the Agent of the
+Provider slot it launches with — the first filled slot — launched by the pack
+helper into a visible Kepler terminal from the shared worktree; if an early
+failure steps to a later filled slot, it runs as that slot's Agent. Started by
+`code-review-loop` after a clean review.
 
 **Standalone entry**: `/create-pr` without a task or a spec asks the user
 which one — the spec issue, or the tracker issue at hand — before it reads
@@ -24,6 +26,12 @@ the handoff doc; the answer names the run's subject and the issues the PR
 closes. Standalone invocations are outside the chain's contract; `create-pr`
 is the chain's last stage and launches nothing, so no ids resolve and no
 helper flags apply on this path.
+
+## Chain rules
+
+- Sub-agents run headless inside their stage's terminal, on the Agent of the
+  slot their stage launched with and carrying that slot's pin — one terminal
+  per stage, none per sub-agent.
 
 ## Process
 

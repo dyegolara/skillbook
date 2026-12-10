@@ -1,18 +1,58 @@
 {
-  "contractVersion": 1,
+  "contractVersion": 2,
   "source": {
     "repo": "dyegolara/skillbook",
     "path": "skills/software-factory/scripts/env-defaults.mjs",
-    "commit": "5e5fe7c19b03f0ee1ebaf4ba73c0aec3f2e15192",
-    "sha256": "d00d33191d20294bda7b05a853fef4bdf4f93cf7b5d8f81de4da66e0346d8055"
+    "commit": "ffa1b15621476728a974e6109c75f52935257114",
+    "sha256": "6fba90e7681068db37473ea64d137ae10cdb6a0db7b9e6be3a0963af0a8f6b0e",
+    "files": [
+      {
+        "path": "skills/software-factory/scripts/env-defaults.mjs",
+        "sha256": "6fba90e7681068db37473ea64d137ae10cdb6a0db7b9e6be3a0963af0a8f6b0e"
+      },
+      {
+        "path": "skills/software-factory/scripts/agent-commands.mjs",
+        "sha256": "4fac04ed4102c025be9b4d1f0d5757d68221986c480044846a09043f3ede39fe"
+      }
+    ]
   },
-  "defaultProvider": "opencode-go",
   "providers": [
     "openrouter",
     "opencode-go",
     "openai",
     "xai",
-    "anthropic"
+    "anthropic",
+    "copilot",
+    "nousresearch/portal"
+  ],
+  "providerAgents": {
+    "openrouter": "pi",
+    "opencode-go": "opencode",
+    "openai": "codex",
+    "xai": "grok-build",
+    "anthropic": "claude-code",
+    "copilot": "copilot",
+    "nousresearch/portal": "hermes"
+  },
+  "providerSlots": [
+    {
+      "key": "provider",
+      "providerVar": "DEV_ENV_PROVIDER",
+      "modelVar": "DEV_ENV_MODEL_<STAGE>",
+      "effortVar": "DEV_ENV_EFFORT_<STAGE>"
+    },
+    {
+      "key": "fallback_1",
+      "providerVar": "DEV_ENV_PROVIDER_FALLBACK_1",
+      "modelVar": "DEV_ENV_MODEL_FALLBACK_1_<STAGE>",
+      "effortVar": "DEV_ENV_EFFORT_FALLBACK_1_<STAGE>"
+    },
+    {
+      "key": "fallback_2",
+      "providerVar": "DEV_ENV_PROVIDER_FALLBACK_2",
+      "modelVar": "DEV_ENV_MODEL_FALLBACK_2_<STAGE>",
+      "effortVar": "DEV_ENV_EFFORT_FALLBACK_2_<STAGE>"
+    }
   ],
   "efforts": [
     "max",
@@ -23,24 +63,26 @@
     "pi",
     "opencode",
     "codex",
+    "grok-build",
     "claude-code",
-    "grok",
-    "cursor-cli"
+    "copilot",
+    "hermes"
   ],
   "providerKeyVars": {
     "openrouter": "OPENROUTER_API_KEY",
     "opencode-go": "OPENCODE_API_KEY",
     "openai": "OPENAI_API_KEY",
     "xai": "XAI_API_KEY",
-    "anthropic": "ANTHROPIC_API_KEY"
+    "anthropic": "ANTHROPIC_API_KEY",
+    "copilot": "COPILOT_GITHUB_TOKEN"
   },
   "agentAdapters": {
     "pi": "pi",
     "opencode": "opencode",
     "codex": "codex",
+    "grok-build": "grok",
     "claude-code": "claude-code",
-    "grok": "grok",
-    "cursor-cli": "cursor"
+    "copilot": "copilot"
   },
   "launchStages": {
     "dev-flow": "DEV_FLOW",
@@ -55,8 +97,7 @@
       "interactive": true,
       "defaults": {
         "model": "opencode-go/glm-5.3",
-        "effort": "max",
-        "agent": "opencode"
+        "effort": "max"
       }
     },
     {
@@ -65,8 +106,7 @@
       "interactive": false,
       "defaults": {
         "model": "opencode-go/glm-5.3",
-        "effort": "max",
-        "agent": "pi"
+        "effort": "max"
       }
     },
     {
@@ -75,8 +115,7 @@
       "interactive": false,
       "defaults": {
         "model": "opencode-go/deepseek-v4.1-flash",
-        "effort": "max",
-        "agent": "pi"
+        "effort": "max"
       }
     },
     {
@@ -85,8 +124,7 @@
       "interactive": false,
       "defaults": {
         "model": "opencode-go/mimo-v2.6-pro",
-        "effort": "high",
-        "agent": "pi"
+        "effort": "high"
       }
     },
     {
@@ -95,8 +133,7 @@
       "interactive": false,
       "defaults": {
         "model": "opencode-go/muse-spark-1.3-contributor",
-        "effort": "xhigh",
-        "agent": "pi"
+        "effort": "xhigh"
       }
     }
   ]

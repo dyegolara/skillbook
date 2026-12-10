@@ -154,19 +154,32 @@ context is not independent.
   `open-wake-session.mjs`, packaged byte-identically beside
   `launch-stage.mjs` in every launching skill, actuated by the wrapper
   as `node "<skill-dir>/scripts/open-wake-session.mjs" <stage> <spec>
-  '<resume command>'` — not a failure mode of `open-grill-session.mjs`,
+  '<resume command>' --agent <agent> --outcome <code>` — the wrapper passes
+  the Agent of the slot that gave up (ADR-0016) and the give-up outcome it
+  names (`chain_retries_exhausted=2`, `chain_slot_step=3`), not a failure
+  mode of `open-grill-session.mjs`,
   because the wake has its own label, prompt and session config and a
   mode flag would couple two routes in one module. It creates an
   opencode session on the task (ADR-0016 is the current rule for the wake's
   agent), labels it `chain #<spec>: wake —
   <stage>` (spec and stage are explicit arguments, never parsed from
   another label), and sends the wake prompt — `WAKE NOTICE — this session is
-  a notice for the maintainer; do not run any command or tool. The chain
-  parked: the <stage> stage gave up on spec #<spec> after its retries. The
-  maintainer resumes it with this exact command:` plus the resume command
-  verbatim. The notice wording is deliberate: send-prompt starts an agent
-  turn, so the prompt forbids tools and names the maintainer as the actor,
-  instead of inviting the wake session to resume the chain itself. It pins
+  a notice for the maintainer; do not run any command or tool.` then `The
+  chain parked: the <stage> stage gave up on spec #<spec> — <the route's
+  sentence>. The maintainer resumes it with this exact command:` plus the
+  resume command verbatim. The route's sentence is picked by the handed
+  outcome: after a slot step (a pre-work failure or a crossed model id
+  stopped the last filled slot) it reads `the chain tried the filled
+  Provider slots in order, and the last failure stopped it`; after exhausted
+  retries — the stage's work had begun on that Provider — it reads `its work
+  had begun on the Provider it launched with, and its retries stopped it`,
+  with no claim to slots the chain never tried. The notice wording is
+  deliberate: send-prompt starts an
+  agent turn, so the prompt forbids tools and names the maintainer as the
+  actor, instead of inviting the wake session to resume the chain itself.
+  Recorded 2026-12-09, spec #257's fix wave (ticket #279): the wake takes
+  the wrapper's named give-up outcome and the parked sentence follows that
+  route. It pins
   no model or effort: the wake is a notice on the task, not a stage, so
   the pin-every-spawn rule does not reach it. Amended 2026-12-07,
   maintainer decision (ADR-0016): the wake opens on the exhausted stage's
@@ -196,12 +209,22 @@ context is not independent.
   registry (verified 2026-10-16 and named in the `AGENT_COMMANDS` row
   comment); matching the spec text would break the registry contract.
 - Every spawned `pi` command — the stage launch and each sub-agent —
-  carries an explicit `--provider`, `--model` and `--thinking`; never rely
-  on pi's ambient default (the kimi-k3 incident: three un-pinned spawns
-  burned the most expensive model in the account — the ambient default is
-  an environment fact, not a chain decision). Sub-agents run headless
-  inside their stage's terminal — one terminal per stage, none per
-  sub-agent — carrying the stage's pin.
+  carries the pins of the slot that launches it: `--provider`, `--model`
+  and `--thinking` when the slot supplies them, and the Agent row omits the
+  flag a slot does not carry (ADR-0019); never rely on pi's ambient default
+  (the kimi-k3 incident: three un-pinned spawns burned the most expensive
+  model in the account — the ambient default is an environment fact, not a
+  chain decision). Amended 2026-12-09, spec #257's second pause: the
+  carried-pin rule has one recorded exception — an Agent with no effort
+  surface, no effort flag and no model id carrying the `#variant` suffix,
+  drops a supplied effort deliberately. `hermes` has no effort surface, so a
+  slot's present effort does not ride the command and the program runs at its
+  own default effort (ADR-0019 records the decision and its rejected
+  alternatives). The `opencode` row has no effort flag either, but its
+  emitted model id is a surface: the effort rides
+  `--model provider/model#variant` (ADR-0011, amended with #269). Sub-agents
+  run headless inside their stage's terminal — one terminal per stage, none
+  per sub-agent — carrying the launching slot's pins.
 - The pause path needs no MCP (pi has none configured): on a
   decision-forcing finding the terminal chain stops with a durable review
   report and handoff doc, and the pausing stage opens the grilling session
@@ -359,6 +382,18 @@ context is not independent.
   the key text. A terminal that holds the same padded value makes the
   guard exit 0 and print nothing. The test appends `printf MATCH` and
   reads that sentinel from stdout.
+  Amended 2026-12-08, ticket #258: the credential guard is deleted (ADR-0018).
+  The launch sends no guard header, waits for no mismatch marker and closes no
+  terminal on one. A resolved, missing or whitespace-only provider key changes
+  nothing about the launch. The command still carries no key, and the child
+  environment still strips every provider key variable, aliases included. The
+  paragraphs above stay as the history of the earlier rule.
+  Amended 2026-12-08, ticket #261: the grill resolves the Agent of the first
+  filled Provider slot and copies that Agent's Kepler adapter (ADR-0019);
+  there is no per-stage agent pin. It still runs no key preflight. Its model
+  and effort still resolve from the stage defaults and
+  `DEV_ENV_MODEL_GRILL`/`DEV_ENV_EFFORT_GRILL`. The paragraphs above stay as
+  the history of the earlier rule.
 - `GLOSSARY.md` replaces `CONTEXT.md`, adopting the referenced pack's glossary
   convention; ADRs keep living in `docs/adr/`.
 

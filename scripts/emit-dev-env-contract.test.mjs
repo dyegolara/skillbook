@@ -8,7 +8,9 @@ import { after, test } from "node:test";
 import assert from "node:assert/strict";
 import { PROVIDERS } from "../skills/software-factory/scripts/env-defaults.mjs";
 import {
+  AGENT_COMMANDS_PATH,
   CONTRACT_FILE,
+  SOURCE_FILES,
   SOURCE_PATH,
   buildContract,
   checkContract,
@@ -35,6 +37,14 @@ function readCommitted() {
   return JSON.parse(readFileSync(CONTRACT_PATH, "utf8"));
 }
 
+/** The definition files the artifact records, with today's digests. */
+function definitionFiles() {
+  return SOURCE_FILES.map((path) => ({
+    path,
+    sha256: sourceDigest(readFileSync(join(ROOT, path), "utf8")),
+  }));
+}
+
 /** The generator's output at a commit, from one source record read off the checkout. */
 function regenerate(commit) {
   return buildContract({
@@ -42,12 +52,23 @@ function regenerate(commit) {
     path: SOURCE_PATH,
     commit,
     sha256: sourceDigest(readFileSync(join(ROOT, SOURCE_PATH), "utf8")),
+    files: definitionFiles(),
   });
 }
 
 /** The hex SHA-256 of a source file's bytes. */
 function sourceDigest(source) {
   return createHash("sha256").update(source).digest("hex");
+}
+
+/** Copy both definition files into a fixture root. */
+function writeDefinitionFiles(root) {
+  for (const path of SOURCE_FILES) writeInto(root, path, readFileSync(join(ROOT, path), "utf8"));
+}
+
+/** Copy today's agent-commands file, the second source, into a fixture root. */
+function writeAgentCommands(root) {
+  writeInto(root, AGENT_COMMANDS_PATH, readFileSync(join(ROOT, AGENT_COMMANDS_PATH), "utf8"));
 }
 
 /** The CLI's environment without the chain pins a parent session exports. */
@@ -75,7 +96,9 @@ function gitRoot(packageJson = `${JSON.stringify({ repository: REPOSITORY_FIXTUR
 function sourceFixtureRoot(packageJson) {
   const root = gitRoot(packageJson);
   writeInto(root, SOURCE_PATH, "export const REPO = 1;\n");
+  writeInto(root, AGENT_COMMANDS_PATH, "export const AGENTS = [];\n");
   commitPath(root, SOURCE_PATH, "source");
+  commitPath(root, AGENT_COMMANDS_PATH, "agent commands");
   return root;
 }
 
@@ -99,11 +122,21 @@ function commitPath(root, relativePath, message) {
   return head.stdout.trim();
 }
 
+/** The last commit that touched the source file — the artifact's `source.commit`. */
+function sourceTouchingCommit() {
+  const result = spawnSync("git", ["log", "-1", "--format=%H", "--", SOURCE_PATH], {
+    cwd: ROOT,
+    encoding: "utf8",
+  });
+  assert.equal(result.status, 0, result.stderr);
+  return result.stdout.trim();
+}
+
 test("the committed artifact records the source-touching commit on this history", () => {
   const { source } = readCommitted();
   assert.equal(source.repo, "dyegolara/skillbook");
-  assert.equal(source.commit, "5e5fe7c19b03f0ee1ebaf4ba73c0aec3f2e15192");
-  assert.equal(source.sha256, "d00d33191d20294bda7b05a853fef4bdf4f93cf7b5d8f81de4da66e0346d8055");
+  assert.equal(source.commit, sourceTouchingCommit());
+  assert.equal(source.sha256, sourceDigest(readFileSync(join(ROOT, SOURCE_PATH), "utf8")));
 
   const before = readFileSync(CONTRACT_PATH, "utf8");
   const emitted = spawnSync(process.execPath, [CLI], {
@@ -122,13 +155,45 @@ test("the committed artifact is the generator's output for its recorded source c
   assert.equal(readFileSync(CONTRACT_PATH, "utf8"), serializeContract(regenerated));
 });
 
+test("the committed artifact publishes the one-Agent contract: version 2, the Provider map, slots and adapters", () => {
+  const contract = readCommitted();
+  assert.equal(contract.contractVersion, 2);
+  assert.deepEqual(contract.providerAgents, {
+    openrouter: "pi",
+    "opencode-go": "opencode",
+    openai: "codex",
+    xai: "grok-build",
+    anthropic: "claude-code",
+    copilot: "copilot",
+    "nousresearch/portal": "hermes",
+  });
+  assert.deepEqual(contract.providerSlots, [
+    {
+      key: "provider",
+      providerVar: "DEV_ENV_PROVIDER",
+      modelVar: "DEV_ENV_MODEL_<STAGE>",
+      effortVar: "DEV_ENV_EFFORT_<STAGE>",
+    },
+    {
+      key: "fallback_1",
+      providerVar: "DEV_ENV_PROVIDER_FALLBACK_1",
+      modelVar: "DEV_ENV_MODEL_FALLBACK_1_<STAGE>",
+      effortVar: "DEV_ENV_EFFORT_FALLBACK_1_<STAGE>",
+    },
+    {
+      key: "fallback_2",
+      providerVar: "DEV_ENV_PROVIDER_FALLBACK_2",
+      modelVar: "DEV_ENV_MODEL_FALLBACK_2_<STAGE>",
+      effortVar: "DEV_ENV_EFFORT_FALLBACK_2_<STAGE>",
+    },
+  ]);
+  assert.equal(contract.agentAdapters["grok-build"], "grok");
+  assert.ok(!Object.hasOwn(contract.agentAdapters, "hermes"), "agentAdapters must not invent a hermes adapter");
+  assert.ok(!Object.hasOwn(contract, "defaultProvider"), "the contract has no default Provider");
+});
+
 test("buildContract records the source object it was given", () => {
-  const source = {
-    repo: "dyegolara/skillbook",
-    path: SOURCE_PATH,
-    commit: "5e5fe7c19b03f0ee1ebaf4ba73c0aec3f2e15192",
-    sha256: "d00d33191d20294bda7b05a853fef4bdf4f93cf7b5d8f81de4da66e0346d8055",
-  };
+  const source = readCommitted().source;
   const contract = buildContract(source);
   assert.deepEqual(contract.source, source);
   assert.deepEqual(contract, readCommitted());
@@ -186,7 +251,7 @@ test("a hand edit fails: a faked source commit is drift the comparison names", (
 
 test("the check names non-source drift even when the source repo is blank", () => {
   const root = gitRoot();
-  writeInto(root, SOURCE_PATH, readFileSync(join(ROOT, SOURCE_PATH), "utf8"));
+  writeDefinitionFiles(root);
   const artifact = structuredClone(readCommitted());
   artifact.providers = artifact.providers.filter(
     (provider) => provider !== PROVIDERS[PROVIDERS.length - 1]
@@ -207,7 +272,7 @@ test("the check names non-source drift even when the source repo is blank", () =
 
 test("the check shows a missing value as missing and any other value as JSON", () => {
   const root = gitRoot();
-  writeInto(root, SOURCE_PATH, readFileSync(join(ROOT, SOURCE_PATH), "utf8"));
+  writeDefinitionFiles(root);
   const artifact = readCommitted();
   delete artifact.source.commit;
   artifact.source.sha256 = { not: "a digest" };
@@ -216,7 +281,7 @@ test("the check shows a missing value as missing and any other value as JSON", (
   const result = checkContract({ root });
   assert.equal(result.ok, false);
   assert.deepEqual(result.problems, [
-    `${CONTRACT_FILE}: source.sha256 {"not":"a digest"} does not match today's ${SOURCE_PATH} (sha256 d00d33191d20294bda7b05a853fef4bdf4f93cf7b5d8f81de4da66e0346d8055) — regenerate the artifact (npm run contract:emit)`,
+    `${CONTRACT_FILE}: source.sha256 {"not":"a digest"} does not match today's ${SOURCE_PATH} (sha256 ${sourceDigest(readFileSync(join(ROOT, SOURCE_PATH), "utf8"))}) — regenerate the artifact (npm run contract:emit)`,
     `${CONTRACT_FILE}: source.commit missing is not a full 40-hex commit SHA — regenerate the artifact (npm run contract:emit)`,
   ]);
 });
@@ -266,12 +331,93 @@ test("source.commit is a full SHA and, when available, records the source file t
   }
 });
 
+test("the committed artifact records every definition file's digest in fixed order", () => {
+  const { source } = readCommitted();
+  assert.deepEqual(source.files, definitionFiles());
+  assert.deepEqual(
+    source.files.map(({ path }) => path),
+    [SOURCE_PATH, AGENT_COMMANDS_PATH]
+  );
+});
+
+test("buildContract requires the definition-file records", () => {
+  const { source } = readCommitted();
+  assert.throws(() => buildContract({ ...source, files: undefined }), /definition file/i);
+  assert.throws(() => buildContract({ ...source, files: source.files.slice(0, 1) }), /definition file/i);
+  assert.throws(
+    () =>
+      buildContract({
+        ...source,
+        files: [source.files[1], source.files[0]],
+      }),
+    /definition file/i
+  );
+});
+
+test("a missing source.files record fails the check", () => {
+  const root = gitRoot();
+  writeDefinitionFiles(root);
+  const artifact = readCommitted();
+  delete artifact.source.files;
+  writeInto(root, CONTRACT_FILE, serializeContract(artifact));
+
+  const result = checkContract({ root });
+  assert.equal(result.ok, false);
+  assert.ok(
+    result.problems.some((problem) => problem.includes("source.files")),
+    result.problems.join("\n")
+  );
+});
+
+test("an invalid source.files entry fails the check", () => {
+  const root = gitRoot();
+  writeDefinitionFiles(root);
+  const artifact = readCommitted();
+  artifact.source.files[1].sha256 = "not-a-digest";
+  writeInto(root, CONTRACT_FILE, serializeContract(artifact));
+
+  const result = checkContract({ root });
+  assert.equal(result.ok, false);
+  assert.ok(
+    result.problems.some((problem) => problem.includes("source.files[1]")),
+    result.problems.join("\n")
+  );
+});
+
+test("a definition file's digest drift is named against today's bytes", () => {
+  const root = gitRoot();
+  writeDefinitionFiles(root);
+  const artifact = readCommitted();
+  artifact.source.files[1].sha256 = "0".repeat(64);
+  writeInto(root, CONTRACT_FILE, serializeContract(artifact));
+
+  const result = checkContract({ root });
+  assert.equal(result.ok, false);
+  assert.ok(
+    result.problems.some(
+      (problem) => problem.includes(AGENT_COMMANDS_PATH) && problem.includes("does not match today's bytes")
+    ),
+    result.problems.join("\n")
+  );
+});
+
+test("a hand edit fails: a faked definition-file digest is drift the comparison names", () => {
+  const committed = readCommitted();
+  const handEdited = structuredClone(committed);
+  handEdited.source.files[1].sha256 = "0".repeat(64);
+  const problems = diffContracts(handEdited, regenerate(committed.source.commit));
+  assert.ok(
+    problems.some((problem) => problem.startsWith("source.files[1].sha256")),
+    problems.join("\n")
+  );
+});
+
 test("a squashed history passes: an absent recorded commit is provenance, not drift", () => {
   const root = gitRoot();
-  // Copy the artifact and the source it names, but commit nothing: the
+  // Copy the artifact and the sources it names, but commit nothing: the
   // recorded commit object is exactly as absent as it is after a squash merge.
   writeInto(root, CONTRACT_FILE, readFileSync(CONTRACT_PATH, "utf8"));
-  writeInto(root, SOURCE_PATH, readFileSync(join(ROOT, SOURCE_PATH), "utf8"));
+  writeDefinitionFiles(root);
 
   const { source } = readCommitted();
   const absent = spawnSync("git", ["cat-file", "-e", `${source.commit}^{commit}`], { cwd: root });
@@ -282,7 +428,7 @@ test("a squashed history passes: an absent recorded commit is provenance, not dr
 
 test("a recorded commit that exists but is not an ancestor of HEAD passes", () => {
   const root = gitRoot();
-  writeInto(root, SOURCE_PATH, readFileSync(join(ROOT, SOURCE_PATH), "utf8"));
+  writeDefinitionFiles(root);
   const sha = commitPath(root, SOURCE_PATH, "source");
 
   // A second root commit keeps the recorded object in place but off HEAD's
@@ -305,6 +451,7 @@ test("a recorded commit that exists but is not an ancestor of HEAD passes", () =
 
 test("a recorded commit that carries a different source file fails", () => {
   const root = gitRoot();
+  writeAgentCommands(root);
   const currentSource = readFileSync(join(ROOT, SOURCE_PATH), "utf8");
   // Commit a drifted copy, then leave this tree carrying the real source: the
   // object exists, so the source-at-commit comparison must name the file.
@@ -327,6 +474,7 @@ test("contract:emit records the last commit that touched the source file, not HE
   const root = gitRoot();
   const source = "export const SOURCE_TOUCH = 1;\n";
   writeInto(root, SOURCE_PATH, source);
+  writeAgentCommands(root);
   const sourceCommit = commitPath(root, SOURCE_PATH, "introduce source");
 
   writeInto(root, "README.md", "later commit\n");
@@ -344,6 +492,13 @@ test("contract:emit records the last commit that touched the source file, not HE
   assert.equal(shown.status, 0, shown.stderr);
   assert.equal(shown.stdout, source);
   assert.equal(artifact.source.sha256, sourceDigest(source));
+  assert.deepEqual(artifact.source.files, [
+    { path: SOURCE_PATH, sha256: sourceDigest(source) },
+    {
+      path: AGENT_COMMANDS_PATH,
+      sha256: sourceDigest(readFileSync(join(root, AGENT_COMMANDS_PATH), "utf8")),
+    },
+  ]);
 
   writeInto(root, "NOTES.md", "still later\n");
   commitPath(root, "NOTES.md", "still unrelated");
@@ -370,6 +525,7 @@ test("contract:emit refuses uncommitted source changes against the commit it rec
   const root = gitRoot();
   const source = "export const COMMITTED = 1;\n";
   writeInto(root, SOURCE_PATH, source);
+  writeAgentCommands(root);
   const sourceCommit = commitPath(root, SOURCE_PATH, "introduce source");
 
   writeInto(root, "README.md", "later\n");
@@ -390,6 +546,7 @@ test("contract:emit refuses a source change that is not in the recorded commit",
   const root = gitRoot();
   const source = readFileSync(join(ROOT, SOURCE_PATH), "utf8");
   writeInto(root, SOURCE_PATH, source);
+  writeAgentCommands(root);
   commitPath(root, SOURCE_PATH, "source");
   writeInto(root, SOURCE_PATH, `${source}\n`);
 
@@ -431,7 +588,7 @@ test("contract:emit fails when package.json repository is malformed and writes n
 
 test("the check rebuilds from the recorded source.repo and names a bad repository field", () => {
   const root = gitRoot("{}\n");
-  writeInto(root, SOURCE_PATH, readFileSync(join(ROOT, SOURCE_PATH), "utf8"));
+  writeDefinitionFiles(root);
   const artifact = readCommitted();
   artifact.providers = artifact.providers.filter((provider) => provider !== PROVIDERS[PROVIDERS.length - 1]);
   writeInto(root, CONTRACT_FILE, serializeContract(artifact));
@@ -456,7 +613,7 @@ test("a fork checkout passes the check", () => {
     { cwd: root, encoding: "utf8" }
   );
   assert.equal(remote.status, 0, remote.stderr);
-  writeInto(root, SOURCE_PATH, readFileSync(join(ROOT, SOURCE_PATH), "utf8"));
+  writeDefinitionFiles(root);
   writeInto(root, CONTRACT_FILE, readFileSync(CONTRACT_PATH, "utf8"));
 
   assert.deepEqual(checkContract({ root }), { ok: true, problems: [] });
@@ -466,7 +623,7 @@ test("a fork checkout passes the check", () => {
 
 test("the check names package.json repository when the committed source.repo disagrees", () => {
   const root = gitRoot();
-  writeInto(root, SOURCE_PATH, readFileSync(join(ROOT, SOURCE_PATH), "utf8"));
+  writeDefinitionFiles(root);
   const artifact = readCommitted();
   artifact.source.repo = "someone/fork";
   writeInto(root, CONTRACT_FILE, serializeContract(artifact));
@@ -481,7 +638,7 @@ test("the check names package.json repository when the committed source.repo dis
 
 test("the check stays silent on byte-only drift when the committed source.repo is blank", () => {
   const root = gitRoot();
-  writeInto(root, SOURCE_PATH, readFileSync(join(ROOT, SOURCE_PATH), "utf8"));
+  writeDefinitionFiles(root);
   const artifact = readCommitted();
   artifact.source.repo = "";
   // Every value matches the generator; only the serialized bytes do not. With

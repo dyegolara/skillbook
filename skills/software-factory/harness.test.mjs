@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { DEFAULTS, PROVIDER_KEY_VARS } from "./scripts/env-defaults.mjs";
 import {
   DEFAULT_KEY_ENV,
+  DEFAULT_PROVIDER,
   FALLBACK_SCENARIO,
   FIXTURE,
   FIXTURE_KEY,
@@ -12,8 +13,9 @@ import {
   LAUNCH_STAGE_NAMES,
   MISSING_KEY_CASES,
   defaultCommand,
-  defaultPin,
+  openRouterSlotEnv,
   piCommand,
+  slotEnv,
 } from "./harness/fixture_data.mjs";
 import { runPinEnvironment } from "./scripts/launch-stage.mjs";
 import { withRunPinContext } from "./scripts/open-grill-session.mjs";
@@ -40,21 +42,22 @@ function assertNoKeyInjected(command, { keyVariable, keyValue }) {
 
 test("provider API keys are not sent to Kepler or injected into any launch stage", async () => {
   for (const stage of LAUNCH_STAGE_NAMES) {
-    const out = await runLaunchFixture({ stage, env: DEFAULT_KEY_ENV });
+    const out = await runLaunchFixture({ stage, env: { ...slotEnv(stage), ...DEFAULT_KEY_ENV } });
     assert.equal(out.error, null, `${stage}: ${out.error?.message}`);
     assert.equal(out.result.path, "api", stage);
     assert.deepEqual(out.spawnCalls, [], `${stage}: the nohup fallback never runs`);
     assert.equal(out.inputs.length, 1, stage);
-    assert.equal(injectedCommand(out.input), defaultCommand(stage), stage);
-    assert.ok(!injectedCommand(out.input).includes("API_KEY"), `${stage}: no key variable is ever injected`);
+    assert.equal(injectedCommand(out.script), defaultCommand(stage), stage);
+    assert.ok(!injectedCommand(out.script).includes("API_KEY"), `${stage}: no key variable is ever injected`);
     assert.ok(!out.input.includes(FIXTURE_KEY), `${stage}: no key value is ever injected`);
-    assert.ok(out.input.includes("PROVIDER-CREDENTIAL-CHECK"), `${stage}: the API terminal checks its provider key`);
+    assert.ok(!out.script.includes(FIXTURE_KEY), `${stage}: no key value is ever in the script`);
+    assert.ok(!out.script.includes("PROVIDER-CREDENTIAL-CHECK"), `${stage}: no credential preflight runs`);
     assert.ok(!JSON.stringify(out.calls).includes(FIXTURE_KEY), `${stage}: no key value is sent to Kepler`);
   }
 });
 
 test("the fixture drives the real helper over loopback HTTP: start, input, buffer verification", async () => {
-  const out = await runLaunchFixture({ stage: "dev-flow", env: DEFAULT_KEY_ENV });
+  const out = await runLaunchFixture({ stage: "dev-flow", env: { ...slotEnv("dev-flow"), ...DEFAULT_KEY_ENV } });
   assert.match(out.apiBase, /^http:\/\/127\.0\.0\.1:\d+$/);
   assert.deepEqual(
     out.calls.map((call) => `${call.method} ${call.path}`),
@@ -66,6 +69,11 @@ test("the fixture drives the real helper over loopback HTTP: start, input, buffe
     label: `chain #${FIXTURE.spec}: dev-flow`,
   });
   assert.equal(out.result.terminalId, "term-fixture");
+  assert.match(out.input, /^bash '\/.*\/launch\.sh'\n$/, "the injected input is the one short script line");
+  assert.ok(
+    out.script.includes(`CHAIN-STAGE-START: chain #${FIXTURE.spec} dev-flow`),
+    "the temp script carries the wrapper's sentinel"
+  );
 });
 
 test("provider switch selects its model provider without sending its API key", async () => {
@@ -77,20 +85,24 @@ test("provider switch selects its model provider without sending its API key", a
   const out = await runLaunchFixture(scenario);
   assert.equal(out.error, null);
   assert.equal(out.result.path, "api");
-  const command = injectedCommand(out.input);
+  const command = injectedCommand(out.script);
   assert.equal(command, scenario.expectedCommand);
   assert.equal(
     command,
-    piCommand({ ...defaultPin(scenario.stage), provider }),
-    "the provider's default-pin command shape, unchanged"
+    piCommand({
+      provider,
+      model: openRouterSlotEnv(scenario.stage).DEV_ENV_MODEL_DEV_FLOW,
+      effort: DEFAULTS.stages.DEV_FLOW.effort,
+    }),
+    "the provider's own slot command shape"
   );
   assertNoKeyInjected(command, { keyVariable, keyValue: FIXTURE_KEY });
-  assert.ok(out.input.includes(`PROVIDER-CREDENTIAL-CHECK ${keyVariable}`));
+  assert.ok(!out.script.includes("PROVIDER-CREDENTIAL-CHECK"), "no credential preflight runs");
   assert.ok(!JSON.stringify(out.calls).includes(FIXTURE_KEY));
   assert.deepEqual(out.spawnCalls, [], "the nohup fallback never runs");
 });
 
-test("a mismatched API-child provider key blocks the stage without transmitting either key", async () => {
+test("a mismatched API-child provider key does not block the stage and never transmits either key", async () => {
   const callerEnv = {
     DEV_ENV_PROVIDER: "anthropic",
     ANTHROPIC_API_KEY: "caller-key",
@@ -101,15 +113,20 @@ test("a mismatched API-child provider key blocks the stage without transmitting 
     terminalEnv: { ANTHROPIC_API_KEY: "server-key" },
   });
 
-  assert.equal(out.error?.code, "PROVIDER_CREDENTIAL_ENV_MISMATCH");
+  assert.equal(out.error, null);
+  assert.equal(out.result.path, "api");
+  assert.equal(out.inputs.length, 1);
   assert.ok(!out.input.includes("caller-key"));
   assert.ok(!out.input.includes("server-key"));
+  assert.ok(!out.script.includes("caller-key"));
+  assert.ok(!out.script.includes("server-key"));
+  assert.ok(!out.script.includes("PROVIDER-CREDENTIAL-CHECK"));
   assert.ok(!JSON.stringify(out.calls).includes("caller-key"));
   assert.ok(!JSON.stringify(out.calls).includes("server-key"));
   assert.deepEqual(out.spawnCalls, []);
   assert.deepEqual(
     out.calls.filter((call) => call.method === "POST").map((call) => call.path),
-    ["/terminal/start", "/terminal/input", "/terminal/close"]
+    ["/terminal/start", "/terminal/input"]
   );
 });
 
@@ -119,10 +136,10 @@ test("per-stage retune: the stage's model and effort change only that stage's co
   const retunedOut = await runLaunchFixture({ stage: retuned.stage, env: scenario.env });
   const siblingOut = await runLaunchFixture({ stage: sibling.stage, env: scenario.env });
 
-  assert.equal(injectedCommand(retunedOut.input), retuned.expectedCommand);
-  assert.equal(injectedCommand(siblingOut.input), sibling.expectedCommand);
+  assert.equal(injectedCommand(retunedOut.script), retuned.expectedCommand);
+  assert.equal(injectedCommand(siblingOut.script), sibling.expectedCommand);
   assert.notEqual(retuned.expectedCommand, sibling.expectedCommand);
-  assert.notEqual(retunedOut.input, siblingOut.input, "only the retuned stage's command changed");
+  assert.notEqual(retunedOut.script, siblingOut.script, "only the retuned stage's command changed");
 });
 
 test("pin overrides survive a handoff when the server environment differs", async () => {
@@ -142,13 +159,13 @@ test("pin overrides survive a handoff when the server environment differs", asyn
 
   const first = await runLaunchFixture({ stage: "dev-flow", env: callerEnv });
   assert.equal(first.error, null);
-  assert.ok(first.input.includes("DEV_ENV_PROVIDER='anthropic'"));
-  assert.ok(first.input.includes("DEV_ENV_MODEL_IMPLEMENT_SPEC='anthropic/claude-opus-5'"));
-  assert.ok(first.input.includes("DEV_ENV_EFFORT_IMPLEMENT_SPEC='high'"));
-  assert.ok(first.input.includes("DEV_ENV_AGENT_IMPLEMENT_SPEC='claude-code'"));
-  assert.ok(first.input.includes("DEV_ENV_MODEL_GRILL=''"), "unset pins explicitly clear server overrides");
-  assert.ok(!first.input.includes(FIXTURE_KEY));
-  assert.ok(first.input.includes("PROVIDER-CREDENTIAL-CHECK ANTHROPIC_API_KEY"));
+  assert.ok(first.script.includes("DEV_ENV_PROVIDER='anthropic'"));
+  assert.ok(first.script.includes("DEV_ENV_MODEL_IMPLEMENT_SPEC='anthropic/claude-opus-5'"));
+  assert.ok(first.script.includes("DEV_ENV_EFFORT_IMPLEMENT_SPEC='high'"));
+  assert.ok(!first.script.includes("DEV_ENV_AGENT_"), "no per-stage agent rides the carried pins");
+  assert.ok(first.script.includes("DEV_ENV_MODEL_GRILL=''"), "unset pins explicitly clear server overrides");
+  assert.ok(!first.script.includes(FIXTURE_KEY));
+  assert.ok(!first.script.includes("PROVIDER-CREDENTIAL-CHECK"), "no credential preflight runs");
 
   const resumed = await runLaunchFixture({
     stage: "implement-spec",
@@ -156,19 +173,19 @@ test("pin overrides survive a handoff when the server environment differs", asyn
   });
   assert.equal(resumed.error, null);
   assert.equal(
-    injectedCommand(resumed.input),
+    injectedCommand(resumed.script),
     `claude -p --model claude-opus-5 --effort high '${FIXTURE.pointers}'`
   );
 });
 
-test("agent switch: DEV_ENV_AGENT_DEV_FLOW=grok builds grok's documented command shape", async () => {
-  const scenario = LAUNCH_SCENARIOS["agent-switch"];
+test("a filled fallback slot runs as its own Agent with that slot's assignment", async () => {
+  const scenario = LAUNCH_SCENARIOS["fallback-slot"];
   const out = await runLaunchFixture(scenario);
   assert.equal(out.error, null);
-  const command = injectedCommand(out.input);
+  const command = injectedCommand(out.script);
   assert.equal(command, scenario.expectedCommand);
-  assert.ok(command.startsWith("grok -p --model "));
-  assert.ok(!command.includes(`${DEFAULTS.provider}/`), "the bare model id carries no provider prefix");
+  assert.ok(command.startsWith("claude -p --model claude-opus-5 --effort high "));
+  assert.ok(!out.script.includes("DEV_ENV_PROVIDER='openrouter'"), "the empty Provider slot is never sent");
 });
 
 test("invalid value: a readable hard error names the variable and lists the allowed values", async () => {
@@ -190,7 +207,7 @@ test("provider authentication remains user-managed when API-key env vars are uns
     assert.equal(out.result.path, "api", name);
     assert.ok(out.inputs.length > 0, `${name}: stage command is injected`);
     assert.deepEqual(out.spawnCalls, [], `${name}: the nohup fallback never runs`);
-    assert.ok(!JSON.stringify(out.calls).includes(keyVariable), `${name}: no credential check runs without a caller key`);
+    assert.ok(!out.script.includes(keyVariable), `${name}: no provider key variable rides the script`);
   }
 });
 
@@ -211,7 +228,7 @@ test("fallback launches without forwarding the provider API key to the agent", a
   assert.equal(out.result.path, "nohup");
   assert.equal(out.result.reason, scenario.fetchError);
   assert.equal(out.result.command, scenario.expectedCommand);
-  assert.equal(out.result.log, `/tmp/skillbook-${scenario.stage}-pi.log`);
+  assert.equal(out.result.log, `/tmp/skillbook-${scenario.stage}-opencode.log`);
   assert.deepEqual(out.calls, [], "the injected fetch never reached the loopback fake");
   assert.deepEqual(out.inputs, [], "nothing is injected into a terminal");
   assert.equal(out.spawnCalls.length, 1, "exactly one detached spawn");
@@ -221,11 +238,11 @@ test("fallback launches without forwarding the provider API key to the agent", a
   assert.equal(args[0], "-c");
   assert.equal(
     args[1],
-    `nohup ${scenario.expectedCommand} > /tmp/skillbook-${scenario.stage}-pi.log 2>&1 &`,
+    `nohup ${scenario.expectedCommand} > /tmp/skillbook-${scenario.stage}-opencode.log 2>&1 &`,
     "nohup receives the launchable command, not a key assignment"
   );
-  assert.equal(args[1], `nohup ${defaultCommand(scenario.stage)} > /tmp/skillbook-${scenario.stage}-pi.log 2>&1 &`);
-  assert.match(args[1], /^nohup pi --print --provider /, "nohup's command argument starts with the binary");
+  assert.equal(args[1], `nohup ${defaultCommand(scenario.stage)} > /tmp/skillbook-${scenario.stage}-opencode.log 2>&1 &`);
+  assert.match(args[1], /^nohup opencode run /, "nohup's command argument starts with the binary");
   assertNoKeyInjected(args[1], { keyVariable, keyValue });
   assert.equal(options.detached, true);
   assert.equal(options.stdio, "ignore");
@@ -264,14 +281,12 @@ test("review → grill → dev-flow carries caller pins across conflicting serve
     DEV_ENV_PROVIDER: "anthropic",
     DEV_ENV_MODEL_DEV_FLOW: "anthropic/claude-opus-5",
     DEV_ENV_EFFORT_DEV_FLOW: "high",
-    DEV_ENV_AGENT_DEV_FLOW: "claude-code",
     ANTHROPIC_API_KEY: FIXTURE_KEY,
   };
   const serverEnv = {
     DEV_ENV_PROVIDER: "openai",
     DEV_ENV_MODEL_DEV_FLOW: "openai/server-model",
     DEV_ENV_EFFORT_DEV_FLOW: "max",
-    DEV_ENV_AGENT_DEV_FLOW: "codex",
   };
 
   const grill = await runGrillFixture({ env: callerEnv });
@@ -283,15 +298,15 @@ test("review → grill → dev-flow carries caller pins across conflicting serve
 
   assert.equal(resumed.error, null);
   assert.equal(
-    injectedCommand(resumed.input),
+    injectedCommand(resumed.script),
     "claude -p --model claude-opus-5 --effort high '" + FIXTURE.pointers + "'"
   );
   assert.ok(!prompt.includes(FIXTURE_KEY));
   assert.ok(!prompt.includes("ANTHROPIC_API_KEY"));
 });
 
-test("grill route: an agent switch uses the switched agent's adapterId with the resolved pins", async () => {
-  const scenario = GRILL_SCENARIOS["agent-switch"];
+test("grill route: a Provider switch follows the Provider's Agent with the grill's own pins", async () => {
+  const scenario = GRILL_SCENARIOS["provider-switch"];
   const out = await runGrillFixture(scenario);
   const create = out.calls.find((call) => call.path === "/agent/sessions");
   const configs = out.calls
@@ -307,8 +322,11 @@ test("grill route: an agent switch uses the switched agent's adapterId with the 
 });
 
 test("fully offline: every captured request hit the loopback fake API and no fallback spawn ran", async () => {
-  const launch = await runLaunchFixture({ stage: "dev-flow", env: DEFAULT_KEY_ENV });
-  const grill = await runGrillFixture({ env: {} });
+  const launch = await runLaunchFixture({
+    stage: "dev-flow",
+    env: { ...slotEnv("dev-flow"), ...DEFAULT_KEY_ENV },
+  });
+  const grill = await runGrillFixture({ env: { DEV_ENV_PROVIDER: DEFAULT_PROVIDER } });
 
   for (const out of [launch, grill]) {
     assert.ok(out.calls.length > 0);

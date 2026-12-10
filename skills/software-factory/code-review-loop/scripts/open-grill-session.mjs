@@ -5,13 +5,14 @@
  * Per ADR-0006 (amended 2026-10-10) the code-review-loop stage no longer
  * prints a pause and waits to be noticed: on a decision-forcing finding it
  * opens a fresh grilling session on the task through Kepler's loopback agent
- * API (the same server as the terminal API). The script creates an opencode
- * session on the current worktree, labels it `chain #<spec>:
- * grill-with-spec` with the spec number taken from the explicit argument
- * (never parsed from another label), pins the session's `model` and `effort`
- * config options to the grill stage's resolved pin — `env-defaults.mjs`
- * defaults overridden by `DEV_ENV_MODEL_GRILL`/`DEV_ENV_EFFORT_GRILL`, and
- * the grill agent's `adapterId` from the same table — and sends the re-entry
+ * API (the same server as the terminal API). The script creates the Kepler
+ * session on the current worktree as the Agent of the first filled Provider
+ * slot, through that Agent's Kepler adapter (ADR-0019), and labels it
+ * `chain #<spec>: grill-with-spec` with the spec number taken from the
+ * explicit argument (never parsed from another label). It pins the session's
+ * `model` and `effort` config options to the grill stage's resolved pin —
+ * `env-defaults.mjs` defaults overridden by
+ * `DEV_ENV_MODEL_GRILL`/`DEV_ENV_EFFORT_GRILL` — then sends the re-entry
  * prompt verbatim, so the session sits `unread` on the maintainer's task.
  * The spec number and the re-entry prompt are explicit arguments; the
  * repo/worktree/task ids reuse the launch
@@ -22,7 +23,10 @@
  * A connection-level failure to the agent API before a session exists is
  * reported with `error.message` preserved and the pause falls back to the
  * manual re-entry route: print the pause with the re-entry prompt and wait
- * for `/grill-with-spec`. Never degrade silently. Every non-connection
+ * for `/grill-with-spec`. An Agent with no Kepler adapter — hermes — takes
+ * that same manual route before any fetch, naming the Agent; every other pin
+ * failure (an empty order, an off-list effort, an unknown Provider) stays a
+ * hard error. Never degrade silently. Every non-connection
  * failure (HTTP error responses, malformed bodies) and every failure after
  * the session exists is a hard error; when a session was already created its
  * id is printed so nothing is lost silently.
@@ -35,6 +39,9 @@
  */
 import {
   createLabeledSession,
+  keplerAdapterId,
+  missingProviderError,
+  NO_KEPLER_ADAPTER,
   parseIdFlags,
   requestJson,
   runPinEnvironment,
@@ -43,23 +50,35 @@ import {
   shellQuote,
   stageLabel,
 } from "./launch-stage.mjs";
-import { AGENT_COMMANDS, resolveAgent, resolveEffort, resolveModel } from "./env-defaults.mjs";
+import {
+  resolveEffort,
+  resolveModel,
+  resolveProviderSlots,
+} from "./env-defaults.mjs";
 
 /** @typedef {import("./launch-stage.mjs").TaskIds} TaskIds */
 
 /**
- * The grill's resolved pin: the grill stage's model and effort plus the grill
- * agent's Kepler adapterId, all from `env-defaults.mjs` plus `DEV_ENV_*` —
- * `DEV_ENV_MODEL_GRILL`, `DEV_ENV_EFFORT_GRILL`, `DEV_ENV_AGENT_GRILL`. With
- * no `DEV_ENV_*` set these are today's pins (the grill model at its highest
- * available effort, the opencode adapter).
+ * The grill's resolved pin: the grill stage's model and effort from
+ * `env-defaults.mjs` plus `DEV_ENV_MODEL_GRILL`/`DEV_ENV_EFFORT_GRILL`, and
+ * the Kepler adapter of the first filled Provider slot's Agent (ADR-0019).
+ * The grill's model and effort stay the grill stage's own pin; only the
+ * program follows the Provider. `DEV_ENV_AGENT_GRILL` is ignored. An empty
+ * order names the missing Provider; an Agent with no Kepler adapter — hermes
+ * — fails before any session exists, naming that Agent and carrying
+ * `NO_KEPLER_ADAPTER` so the route can fall back to the manual pause.
  */
 export function grillPin(env = process.env) {
-  const agent = resolveAgent("GRILL", env);
+  const slots = resolveProviderSlots("GRILL", env);
+  const slot = slots[0];
+  if (!slot) throw missingProviderError("grill-with-spec");
   return {
     model: resolveModel("GRILL", env),
     effort: resolveEffort("GRILL", env),
-    adapterId: AGENT_COMMANDS[agent].adapterId,
+    adapterId: keplerAdapterId(
+      slot.agent,
+      `the grill cannot open a session on the ${slot.provider} Provider`
+    ),
   };
 }
 
@@ -82,7 +101,7 @@ export function withRunPinContext(prompt, env = process.env) {
 /**
  * The grill's route-specific create step: the shared create orchestration
  * plus the grill's pre-send pin step — model and effort from `grillPin`, and
- * the grill agent's `adapterId` from the same `AGENT_COMMANDS` table. The pin
+ * the grill agent's `adapterId` from the launch helper's adapter check. The pin
  * lives in the grill's own module (ADR-0006: the wake pins nothing). A
  * failure here carries the session's id and is a hard error.
  *
@@ -129,10 +148,23 @@ export async function createGrillSession({
  * @param {{ spec: number|string, prompt: string, flags?: Object, deps?: Object }} options
  */
 export async function openGrillSession({ spec, prompt, flags, deps = {} }) {
-  grillPin(deps.env);
+  const label = stageLabel(spec, "grill-with-spec"); // a bad spec is a hard error before any fetch
   const reEntryPrompt = withRunPinContext(prompt, deps.env);
+  const write = deps.write ?? ((line) => process.stdout.write(`${line}\n`));
+  try {
+    grillPin(deps.env);
+  } catch (error) {
+    // An Agent with no Kepler adapter (hermes) pauses manually: print the
+    // pause and the re-entry prompt, and do not touch the agent API. The code
+    // and the error live in the launch helper (`keplerAdapterId`); this route
+    // catches that shared code, and every other pin failure stays a hard error.
+    if (error.code !== NO_KEPLER_ADAPTER) throw error;
+    const paused = { path: "pause", label, reason: error.message };
+    for (const line of buildPauseLines({ label, prompt: reEntryPrompt, reason: error.message })) write(line);
+    return paused;
+  }
   return runSessionHelper({
-    label: stageLabel(spec, "grill-with-spec"), // a bad spec is a hard error before any fetch
+    label,
     prompt: reEntryPrompt,
     flags,
     deps,

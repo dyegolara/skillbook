@@ -18,9 +18,11 @@ implementation. The stage is non-interactive: the spec is the authority, the
 blocking edges are the review, and there is no granularity quiz.
 
 **Model pin**: `opencode-go/glm-5.3`, `--thinking max`. It runs headless as a
-session on the stage's agent that the pack helper launches into a visible
-Kepler terminal from the shared worktree, started by `grill-with-spec` or
-directly with `/dev-flow` on a spec issue.
+session on the Agent of the Provider slot it launches with — the first filled
+slot — launched by the pack helper into a visible Kepler terminal from the
+shared worktree; if an early failure steps to a later filled slot, it runs as
+that slot's Agent. Started by `grill-with-spec` or directly with `/dev-flow` on
+a spec issue.
 
 **Standalone entry**: `/dev-flow` without a task or a spec asks the user
 which one — the spec issue, or the tracker issue at hand — before it starts.
@@ -78,30 +80,42 @@ The chain's rules apply at this stage and every later one:
 - Context travels as pointers to durable artifacts — the spec issue, tickets,
   ADRs, `GLOSSARY.md`, the review report — never as conversation.
 - Every stage is a new session. No stage inherits this session's context.
-- Each launch stage runs as the stage's agent and launches through the pack
-  helper from the shared worktree:
+- Each launch stage starts on the first filled Provider slot and launches
+  through the pack helper from the shared worktree:
   `node "<skill-dir>/scripts/launch-stage.mjs" <stage> <spec> '<pointers>'`.
   The helper starts a visible `chain #<spec>: <stage>` Kepler terminal, injects
-  the stage's pinned command under a retry wrapper and prints the terminal id.
-  The wrapper is harness-agnostic — whatever the harness, `pi` is not
-  load-bearing — and gives the pinned command 5 attempts with exponential
-  backoff (a ~10-minute window). On exhaustion it leaves a loud FAILED marker
-  in the terminal buffer (stage, spec, the exact resume command) and actuates a
-  wake — an unread session on the task carrying that resume command. A launch
-  that never executes is caught by the helper's post-injection check, which
-  confirms the wrapper started after injection and recovers. The detached
-  `nohup pi` fallback fires only on a connection-level failure to the terminal
-  API and never after
+  the slot's command under a retry wrapper and prints the terminal id. The
+  wrapper is Agent-agnostic — no binary is load-bearing — and walks the filled
+  slots in order, so the stage runs as the Agent of the slot it ends on. A
+  program that fails before the stage has begun its work
+  (its first minute) steps to the next filled slot; a program that fails after
+  that stays on its Provider for 5 attempts with exponential backoff (a
+  ~10-minute window). On the last failure it leaves a loud FAILED marker in
+  the terminal buffer (Provider, launch error, stage, spec, the exact resume
+  command) and actuates a wake on that slot's Agent — an unread session on the
+  task carrying that resume command. A launch that never executes is caught by
+  the helper's post-injection check, which confirms the wrapper started after
+  injection and recovers. The detached `nohup` fallback fires only on a
+  connection-level failure to the terminal API and never after
   `POST /terminal/start` succeeded — a reachable API never silently degrades —
   and it preserves `error.message` while reporting which path it took.
-- When the stage's agent is pi, every spawned `pi` command — the stage launch
-  and each sub-agent — carries
-  an explicit `--provider`, `--model` and `--thinking`; never rely on pi's
-  ambient default (the kimi-k3 incident: three un-pinned spawns burned the
-  most expensive model in the account — the ambient default is an environment
-  fact, not a chain decision).
-- Sub-agents run headless inside their stage's terminal — one terminal per
-  stage, none per sub-agent — carrying the stage's pin.
+- Every spawned command — the launch and each sub-agent — passes the launching
+  slot's explicit pins when the slot carries them; for `pi` that is
+  `--provider`, plus `--model` and `--thinking` when the stage sets those
+  variables. When a slot omits its model or effort, the command passes no
+  such value for that pin and the program uses its own default (ADR-0019).
+  Never drop a pin the slot carries (the kimi-k3 incident: three un-pinned
+  spawns burned the most expensive model in the account — the ambient default
+  is an environment fact, not a chain decision). The one exception is the
+  Effort on an Agent that offers no effort surface: neither an effort flag
+  nor a model id carrying the `#variant` suffix. A `hermes` slot's present
+  Effort does not ride the command: it drops deliberately, and the program
+  runs at its own default effort (ADR-0019). The `opencode` row has no effort
+  flag either, but its emitted model id is a surface: the Effort rides
+  `--model provider/model#variant` (ADR-0011).
+- Sub-agents run headless inside their stage's terminal, on the Agent of the
+  slot their stage launched with and carrying that slot's pin — one terminal
+  per stage, none per sub-agent.
 - Every stage shares one git worktree.
 
 [ADR-0006](../../../docs/adr/0006-chain-skills-cross-model-handoffs.md) is the
