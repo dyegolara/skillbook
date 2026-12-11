@@ -1,8 +1,9 @@
 # software-factory pack
 
 Four own chain skills that wrap the referenced Matt Pocock skill pack into one
-path from a rough idea to a ready PR. Every stage is a new session on the
-Agent its Provider slot pairs with and on that slot's model and effort. The
+path from a rough idea to a ready PR. Every stage is a new conversation in
+whatever is hosting the chain, on the Agent its Provider slot pairs with and
+on that slot's model and effort. The
 definition pairs one Agent with each Provider (ADR-0019); the dashboard stores
 the three Provider slots, and a slot's stage assignment is overridable per run
 (see Configuration). The chain pauses on the maintainer only for
@@ -86,12 +87,13 @@ that slot and names the model and the Provider.
 ## How context travels between stages
 
 - Each stage runs the `handoff` skill before starting the next one. The
-  compacted doc goes to the OS temp directory; the next session reads it by
-  pointer.
+  compacted doc goes to the OS temp directory; the next conversation reads it
+  by pointer.
 - Context never travels as conversation. The durable artifacts are the spec
   issue, the tickets (sub-issues of the spec), the ADRs, `GLOSSARY.md`, the
   untracked review report, and the git worktree the whole chain shares.
-- Every stage is a new session, so no stage inherits another stage's context.
+- Every stage is a new conversation, so no stage inherits another stage's
+  context.
   The reviewer in particular sees only pointers, never the implementer's
   reasoning.
 - An actuated grill re-entry carries the allowlisted, non-secret run-pin

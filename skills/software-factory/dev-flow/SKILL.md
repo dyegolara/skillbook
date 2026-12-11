@@ -26,15 +26,15 @@ a spec issue.
 
 **Standalone entry**: `/dev-flow` without a task or a spec asks the user
 which one — the spec issue, or the tracker issue at hand — before it starts.
-The answer names the issue this run turns into tickets, and the ids resolve
-from the answer's context: the standalone session's own Kepler metadata
-(`GET /agent/sessions`, filtered by the worktree) is the source when the
-harness registers it, and a live worktree entry (`GET /terminal/list`,
-chain-labeled preferred) is the fallback. All three ids ride the helper's
-explicit `--repo-id/--worktree-id/--task-id` flags on the implement-spec
-launch; the helper's no-anchor-no-flags hard error stands as the standalone
-path — standalone invocations are outside the chain's contract — so a run
-that resolves no ids stops instead of guessing.
+The answer names the issue this run turns into tickets. Opening the next
+stage follows [ADR-0022](../../../docs/adr/0022-the-running-conversation-starts-the-next-assistant.md)
+and the §Handoff rules below — this conversation does not list conversations
+in the folder to derive ids. Mid-chain implement-spec launches pass no id
+flags; the pack helper anchors on the live chain anchor. On a standalone
+handoff, pass explicit `--repo-id/--worktree-id/--task-id` on the
+implement-spec launch only when the host attached them to this conversation;
+when the host supplied none, say here that the new conversation cannot be
+opened and stop after the handoff — the published tickets stay.
 
 ## Process
 
@@ -61,14 +61,16 @@ that resolves no ids stops instead of guessing.
 5. Launch implement-spec through the pack helper from the shared worktree:
 
    ```bash
-   node "<skill-dir>/scripts/launch-stage.mjs" implement-spec <spec> 'Run the implement-spec skill in this worktree for spec #<n>: read ~/.claude/skills/implement-spec/SKILL.md or ~/.agents/skills/implement-spec/SKILL.md and follow it. Do not call the Skill tool for implement-spec. Read the handoff doc at <path>. Work the ticket frontier. Run implement-spec through its complete process including its own inline review and the draft PR after the first merge. When it completes, call the Skill tool for handoff-step for code-review-loop, or read ~/.claude/skills/handoff/SKILL.md or ~/.agents/skills/handoff/SKILL.md on a harness with no Skill tool, then read ~/.claude/skills/code-review-loop/SKILL.md or ~/.agents/skills/code-review-loop/SKILL.md and launch code-review-loop as a fresh session per its chain rules.'
+   node "<skill-dir>/scripts/launch-stage.mjs" implement-spec <spec> 'Run the implement-spec skill in this worktree for spec #<n>: read ~/.claude/skills/implement-spec/SKILL.md or ~/.agents/skills/implement-spec/SKILL.md and follow it. Do not call the Skill tool for implement-spec. Read the handoff doc at <path>. Work the ticket frontier. When you commit, commit on the integration branch this conversation is already on, and do not stop to ask permission to commit. Run implement-spec through its complete process including its own inline review and the draft PR after the first merge. When it completes, call the Skill tool for handoff-step for code-review-loop, or read ~/.claude/skills/handoff/SKILL.md or ~/.agents/skills/handoff/SKILL.md on a harness with no Skill tool, then read ~/.claude/skills/code-review-loop/SKILL.md or ~/.agents/skills/code-review-loop/SKILL.md and launch code-review-loop as a new conversation per its chain rules.'
    ```
 
 6. Report the ticket numbers and the launch line the helper printed, then stop.
    The implement-spec session owns the rest: it runs its complete process in
    this same worktree, including its own inline review and the draft PR after
-   the first merge, and at the end launches `code-review-loop` as a fresh
-   session with pointers only.
+   the first merge. It commits on the integration branch this conversation is
+   already on and does not stop to ask permission to commit. At the end it
+   launches `code-review-loop` as a new
+   conversation with pointers only.
 
 ## Handoff rules
 
@@ -76,10 +78,26 @@ The chain's rules apply at this stage and every later one:
 
 - Run `handoff-step` before launching the next stage. It follows the installed
   `handoff` skill, which writes the compacted doc to the OS temp directory;
-  the next session reads it by pointer.
+  the next conversation reads it by pointer.
 - Context travels as pointers to durable artifacts — the spec issue, tickets,
   ADRs, `GLOSSARY.md`, the review report — never as conversation.
-- Every stage is a new session. No stage inherits this session's context.
+- Opening the next stage: this conversation opens it as a new conversation in
+  whatever is hosting this one, and starts the Agent from the saved Provider
+  order there. That conversation has not seen this one. Say here whether the
+  start happened. If the new conversation cannot be opened, say so and stop;
+  do not try another Agent. If it opens and the Agent does not get as far as
+  starting, try the next filled slot in the saved order as a new conversation
+  again; when no filled slot is left, say so and stop. Do not list the
+  conversations in the folder, take the first of them, or stop because a
+  neighbor has nothing attached. A place a person opened with no Agent is not
+  a stage. Skillbook does not name that new conversation as a session, a
+  terminal, or a tab — dev-server owns those words. When the stage commits,
+  the commits land on the integration branch this conversation is already on,
+  and the stage does not stop to ask permission to commit.
+  [ADR-0022](../../../docs/adr/0022-the-running-conversation-starts-the-next-assistant.md)
+  records the decision.
+- Every stage is a new conversation in whatever is hosting this one. No stage
+  inherits this conversation's context.
 - Each launch stage starts on the first filled Provider slot and launches
   through the pack helper from the shared worktree:
   `node "<skill-dir>/scripts/launch-stage.mjs" <stage> <spec> '<pointers>'`.

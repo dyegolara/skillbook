@@ -1,5 +1,14 @@
 # Changelog
 
+## 2.0.1
+
+- The conversation that was asked starts the next stage as a new conversation
+  in whatever is hosting it, and says here whether that start happened. It
+  does not list the conversations in the folder or stop because a neighbor
+  has nothing attached. When a stage commits, the commits land on the
+  integration branch that conversation is already on, and the stage does not
+  stop to ask permission (ADR-0022, #256, #281).
+
 ## 2.0.0
 
 - A Provider runs as one Agent (`openrouter`/`pi`, `opencode-go`/`opencode`,
