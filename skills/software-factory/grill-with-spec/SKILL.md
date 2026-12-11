@@ -252,7 +252,9 @@ Both entries follow the same rules, and so does every later stage:
   conversations in the folder, take the first of them, or stop because a
   neighbor has nothing attached. A place a person opened with no Agent is not
   a stage. Skillbook does not name that new conversation as a session, a
-  terminal, or a tab — dev-server owns those words.
+  terminal, or a tab — dev-server owns those words. When the stage commits,
+  the commits land on the integration branch this conversation is already on,
+  and the stage does not stop to ask permission to commit.
   [ADR-0022](../../../docs/adr/0022-the-running-conversation-starts-the-next-assistant.md)
   records the decision.
 - Every stage is a new conversation in whatever is hosting this one. No stage

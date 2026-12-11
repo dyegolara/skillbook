@@ -105,7 +105,9 @@ const RUNNING_CONVERSATION_OPENING = [
   "  conversations in the folder, take the first of them, or stop because a",
   "  neighbor has nothing attached. A place a person opened with no Agent is not",
   "  a stage. Skillbook does not name that new conversation as a session, a",
-  "  terminal, or a tab — dev-server owns those words.",
+  "  terminal, or a tab — dev-server owns those words. When the stage commits,",
+  "  the commits land on the integration branch this conversation is already on,",
+  "  and the stage does not stop to ask permission to commit.",
 ].join("\n");
 
 const HANDOFF_RULES = [
@@ -1642,6 +1644,29 @@ test("rejects a worktree agent-session listing for standalone id resolution", ()
     problems.some((problem) =>
       problem.includes("dev-flow/SKILL.md: running-conversation flow lists Kepler agent sessions filtered by the worktree")
     )
+  );
+});
+
+test("rejects a stage that omits committing on the branch it is already on", () => {
+  const drifted = HANDOFF_RULES.replace(
+    "does not stop to ask permission to commit.",
+    "waits until the person says so."
+  );
+  const problems = verify(
+    makeRepo({
+      skillOverrides: {
+        "dev-flow": {
+          body: drifted,
+          omitHandoffRules: true,
+        },
+      },
+    })
+  );
+  assert.ok(
+    problems.some((problem) =>
+      problem.includes("dev-flow/SKILL.md: running-conversation flow omits \"does not stop to ask permission to commit\"")
+    ),
+    problems.join("\n")
   );
 });
 

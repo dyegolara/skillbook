@@ -115,6 +115,8 @@ const RUNNING_CONVERSATION_REQUIRED = [
   "next filled slot",
   "Do not list the conversations in the folder",
   "Skillbook does not name that new conversation as a session, a terminal, or a tab",
+  "the commits land on the integration branch this conversation is already on",
+  "does not stop to ask permission to commit",
 ];
 
 const RUNNING_CONVERSATION_FORBIDDEN = [

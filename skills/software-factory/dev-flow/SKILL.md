@@ -61,13 +61,15 @@ opened and stop after the handoff — the published tickets stay.
 5. Launch implement-spec through the pack helper from the shared worktree:
 
    ```bash
-   node "<skill-dir>/scripts/launch-stage.mjs" implement-spec <spec> 'Run the implement-spec skill in this worktree for spec #<n>: read ~/.claude/skills/implement-spec/SKILL.md or ~/.agents/skills/implement-spec/SKILL.md and follow it. Do not call the Skill tool for implement-spec. Read the handoff doc at <path>. Work the ticket frontier. Run implement-spec through its complete process including its own inline review and the draft PR after the first merge. When it completes, call the Skill tool for handoff-step for code-review-loop, or read ~/.claude/skills/handoff/SKILL.md or ~/.agents/skills/handoff/SKILL.md on a harness with no Skill tool, then read ~/.claude/skills/code-review-loop/SKILL.md or ~/.agents/skills/code-review-loop/SKILL.md and launch code-review-loop as a new conversation per its chain rules.'
+   node "<skill-dir>/scripts/launch-stage.mjs" implement-spec <spec> 'Run the implement-spec skill in this worktree for spec #<n>: read ~/.claude/skills/implement-spec/SKILL.md or ~/.agents/skills/implement-spec/SKILL.md and follow it. Do not call the Skill tool for implement-spec. Read the handoff doc at <path>. Work the ticket frontier. When you commit, commit on the integration branch this conversation is already on, and do not stop to ask permission to commit. Run implement-spec through its complete process including its own inline review and the draft PR after the first merge. When it completes, call the Skill tool for handoff-step for code-review-loop, or read ~/.claude/skills/handoff/SKILL.md or ~/.agents/skills/handoff/SKILL.md on a harness with no Skill tool, then read ~/.claude/skills/code-review-loop/SKILL.md or ~/.agents/skills/code-review-loop/SKILL.md and launch code-review-loop as a new conversation per its chain rules.'
    ```
 
 6. Report the ticket numbers and the launch line the helper printed, then stop.
    The implement-spec session owns the rest: it runs its complete process in
    this same worktree, including its own inline review and the draft PR after
-   the first merge, and at the end launches `code-review-loop` as a new
+   the first merge. It commits on the integration branch this conversation is
+   already on and does not stop to ask permission to commit. At the end it
+   launches `code-review-loop` as a new
    conversation with pointers only.
 
 ## Handoff rules
@@ -89,7 +91,9 @@ The chain's rules apply at this stage and every later one:
   conversations in the folder, take the first of them, or stop because a
   neighbor has nothing attached. A place a person opened with no Agent is not
   a stage. Skillbook does not name that new conversation as a session, a
-  terminal, or a tab — dev-server owns those words.
+  terminal, or a tab — dev-server owns those words. When the stage commits,
+  the commits land on the integration branch this conversation is already on,
+  and the stage does not stop to ask permission to commit.
   [ADR-0022](../../../docs/adr/0022-the-running-conversation-starts-the-next-assistant.md)
   records the decision.
 - Every stage is a new conversation in whatever is hosting this one. No stage
