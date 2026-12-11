@@ -94,10 +94,26 @@ const GRILL_ROUTE = [
   "",
 ].join("\n");
 
+const RUNNING_CONVERSATION_OPENING = [
+  "- Opening the next stage: this conversation opens it as a new conversation in",
+  "  whatever is hosting this one, and starts the Agent from the saved Provider",
+  "  order there. That conversation has not seen this one. Say here whether the",
+  "  start happened. If the new conversation cannot be opened, say so and stop;",
+  "  do not try another Agent. If it opens and the Agent does not get as far as",
+  "  starting, try the next filled slot in the saved order as a new conversation",
+  "  again; when no filled slot is left, say so and stop. Do not list the",
+  "  conversations in the folder, take the first of them, or stop because a",
+  "  neighbor has nothing attached. A place a person opened with no Agent is not",
+  "  a stage. Skillbook does not name that new conversation as a session, a",
+  "  terminal, or a tab — dev-server owns those words.",
+].join("\n");
+
 const HANDOFF_RULES = [
   "## Handoff rules",
   "",
   "The chain's rules apply at this stage and every later one:",
+  "",
+  RUNNING_CONVERSATION_OPENING,
   "",
   "- Every stage shares one git worktree.",
   "",
@@ -328,6 +344,9 @@ function defaultSkillBody(name, { includeGrillRoute = true } = {}) {
             ].join("\n");
           })
           .join("\n");
+  if (name === "grill-with-spec") {
+    return `${launches}\n## Handoff rules\n\nThe chain's rules apply:\n\n${RUNNING_CONVERSATION_OPENING}\n`;
+  }
   if (name !== "code-review-loop" || !includeGrillRoute) return launches;
   return `${launches}\n${GRILL_ROUTE}`;
 }
@@ -1261,7 +1280,8 @@ test("accepts the decided Fresh start launch shape with the echoed id triple", (
     "```",
     "",
   ].join("\n");
-  assert.deepEqual(verify(makeRepo({ skillOverrides: { "grill-with-spec": { body: decided } } })), []);
+  const body = `${decided}\n## Handoff rules\n\nThe chain's rules apply:\n\n${RUNNING_CONVERSATION_OPENING}\n`;
+  assert.deepEqual(verify(makeRepo({ skillOverrides: { "grill-with-spec": { body } } })), []);
 });
 
 test("rejects a Fresh start launch snippet missing the repo-id flag", () => {
@@ -1597,6 +1617,56 @@ test("rejects a resolver pointed at another helper while the ADR name survives i
   assert.deepEqual(problems, [
     "skills/software-factory/scripts/launch-stage.mjs: give-up path resolves a different wake helper than open-wake-session.mjs",
   ]);
+});
+
+test("accepts the real pack's running-conversation flow in stage instructions", () => {
+  const packDir = resolve(dirname(fileURLToPath(import.meta.url)), "../skills/software-factory");
+  const problems = verify(packDir).filter((problem) => problem.includes("running-conversation"));
+  assert.deepEqual(problems, []);
+});
+
+test("rejects a worktree agent-session listing for standalone id resolution", () => {
+  const problems = verify(
+    makeRepo({
+      skillOverrides: {
+        "dev-flow": {
+          body: [
+            defaultSkillBody("dev-flow"),
+            "Standalone metadata (`GET /agent/sessions`, filtered by the worktree) is the source.",
+          ].join("\n"),
+        },
+      },
+    })
+  );
+  assert.ok(
+    problems.some((problem) =>
+      problem.includes("dev-flow/SKILL.md: running-conversation flow lists Kepler agent sessions filtered by the worktree")
+    )
+  );
+});
+
+test("rejects naming the new place as a session in the opening flow", () => {
+  const drifted = RUNNING_CONVERSATION_OPENING.replace(
+    "new conversation in",
+    "new session in"
+  );
+  const problems = verify(
+    makeRepo({
+      skillOverrides: {
+        "dev-flow": {
+          body: `## Handoff rules\n\n${drifted}\n`,
+          omitHandoffRules: true,
+        },
+      },
+    })
+  );
+  assert.ok(
+    problems.some((problem) =>
+      problem.includes(
+        "dev-flow/SKILL.md: running-conversation flow names the new place as a session, a terminal, or a tab"
+      )
+    )
+  );
 });
 
 test("the CLI reports the real pack as OK", () => {

@@ -38,16 +38,16 @@ terminal on the worktree and never creates a duplicate.
 The repo/worktree/task id triple has one resolution point: this snippet. On a
 resume the check line lifts `repoId`, `worktreeId` and `taskId` from the
 matched terminal's `GET /terminal/list` entry; on a fresh chain the ids resolve
-from this grilling session's own Kepler metadata — `GET /agent/sessions`
-filtered by the worktree exposes `repoId`, `worktreeId` and `taskId`. A single
+from this grilling conversation's own Kepler row — `GET /agent/sessions` keyed
+by `KEPLER_SESSION_ID`, not the first conversation on the worktree. A single
 echo prints the triple on one line in a stable order (`CHAIN-IDS <repoId>
 <worktreeId> <taskId>`) before the fresh path attempts `POST /terminal/start`,
 so the Fresh start's step 4 can pass the echoed values as the three explicit
 `--repo-id/--worktree-id/--task-id` flags even if the start fails. A fresh
-chain whose resolution comes back empty — no session on the worktree, or
-empty id fields — stops loudly with a non-zero exit before the echo, so empty
-values never reach the step-4 flags. With `SPEC` set to the spec issue number,
-run:
+chain whose resolution comes back empty — no `KEPLER_SESSION_ID`, no matching
+row, or empty id fields — stops loudly with a non-zero exit before the echo,
+so empty values never reach the step-4 flags. With `SPEC` set to the spec issue
+number, run:
 
 ```bash
 SPEC=<spec>             # the chain's spec issue number
@@ -62,16 +62,19 @@ entry=$(curl -s "$API/terminal/list" | jq -r --arg wt "$WORKTREE" --arg want "ch
 read -r EXISTING REPO_ID WORKTREE_ID TASK_ID <<<"$entry"
 
 if [ -z "$EXISTING" ]; then
-  # Fresh chain: this session's own metadata on the same worktree is the
-  # only id source; the created terminal seeds the anchor.
-  ids=$(curl -s "$API/agent/sessions" | jq -r --arg wt "$WORKTREE" \
-    '.[] | select(.worktreePath == $wt) | "\(.repoId) \(.worktreeId) \(.taskId)"' | head -n1)
+  # Fresh chain: this conversation's row only — never the first on the worktree.
+  if [ -z "${KEPLER_SESSION_ID:-}" ]; then
+    echo "STOP: chain #$SPEC — no KEPLER_SESSION_ID for this conversation; refusing to guess an id triple on $WORKTREE" >&2
+    exit 1
+  fi
+  ids=$(curl -s "$API/agent/sessions" | jq -r --arg wt "$WORKTREE" --arg sid "$KEPLER_SESSION_ID" \
+    '.[] | select(.worktreePath == $wt and .id == $sid) | "\(.repoId) \(.worktreeId) \(.taskId)"')
   read -r REPO_ID WORKTREE_ID TASK_ID <<<"$ids"
 
   # An empty resolution stops the run instead of guessing: the triple rides
   # the Fresh start's step-4 flags, and empty values must never reach them.
   if [ -z "$REPO_ID" ] || [ -z "$WORKTREE_ID" ] || [ -z "$TASK_ID" ]; then
-    echo "STOP: chain #$SPEC — no id triple resolved on $WORKTREE; refusing to launch with empty --repo-id/--worktree-id/--task-id values" >&2
+    echo "STOP: chain #$SPEC — no id triple on Kepler session $KEPLER_SESSION_ID; refusing to launch with empty --repo-id/--worktree-id/--task-id values" >&2
     exit 1
   fi
 fi
@@ -162,12 +165,15 @@ Call the Skill tool for `handoff-step`, compacting this conversation for the
 dev-flow stage. The doc carries pointers only: the spec issue, the ADRs,
 `GLOSSARY.md`, the worktree.
 
-Start dev-flow in a new session that launches on the Agent of the first filled
-Provider slot, and launch it through the pack helper from the shared worktree, per
-[ADR-0006](../../../docs/adr/0006-chain-skills-cross-model-handoffs.md). The
-launch starts on that slot; a program that fails before the stage has begun
-its work steps to the next filled slot, and the stage then runs as that slot's
-Agent. The helper's bootstrap ids are the triple the
+Open dev-flow as a new conversation in whatever is hosting this one, per
+[ADR-0022](../../../docs/adr/0022-the-running-conversation-starts-the-next-assistant.md)
+and [ADR-0006](../../../docs/adr/0006-chain-skills-cross-model-handoffs.md).
+This conversation starts the Agent of the first filled Provider slot there,
+says here whether the start happened, and passes pointers only. Launch through
+the pack helper from the shared worktree. The launch starts on that slot; a
+program that fails before the stage has begun its work steps to the next filled
+slot, and the stage then runs as that slot's Agent. The helper's bootstrap ids
+are the triple the
 [Status terminal](#status-terminal)
 snippet echoed in step 3 — `CHAIN-IDS <repoId> <worktreeId> <taskId>` — so
 substitute those echoed values for the placeholders and pass all three flags
@@ -218,8 +224,8 @@ not run `to-spec` and do not write a new spec.
 
 ### 4. Resume
 
-Call the Skill tool for `handoff-step` for a fresh dev-flow session, then launch
-dev-flow through the pack helper from the shared worktree like every
+Call the Skill tool for `handoff-step` for a fresh dev-flow conversation, then
+launch dev-flow through the pack helper from the shared worktree like every
 mid-chain launch: no id flags — the stage launch anchors on the live
 `chain #<spec>: status` terminal that step 1 guarantees. Use the same
 `launch-stage.mjs` dev-flow prompt as Fresh start step 4 — read
@@ -233,10 +239,24 @@ Both entries follow the same rules, and so does every later stage:
 
 - Run `handoff-step` before launching the next stage. It follows the installed
   `handoff` skill, which writes the compacted doc to the OS temp directory;
-  the next session reads it by pointer.
+  the next conversation reads it by pointer.
 - Context travels as pointers to durable artifacts — the spec issue, tickets,
   ADRs, `GLOSSARY.md`, the review report — never as conversation.
-- Every stage is a new session. No stage inherits this session's context.
+- Opening the next stage: this conversation opens it as a new conversation in
+  whatever is hosting this one, and starts the Agent from the saved Provider
+  order there. That conversation has not seen this one. Say here whether the
+  start happened. If the new conversation cannot be opened, say so and stop;
+  do not try another Agent. If it opens and the Agent does not get as far as
+  starting, try the next filled slot in the saved order as a new conversation
+  again; when no filled slot is left, say so and stop. Do not list the
+  conversations in the folder, take the first of them, or stop because a
+  neighbor has nothing attached. A place a person opened with no Agent is not
+  a stage. Skillbook does not name that new conversation as a session, a
+  terminal, or a tab — dev-server owns those words.
+  [ADR-0022](../../../docs/adr/0022-the-running-conversation-starts-the-next-assistant.md)
+  records the decision.
+- Every stage is a new conversation in whatever is hosting this one. No stage
+  inherits this conversation's context.
 - Each launch stage starts on the first filled Provider slot and launches
   through the pack helper from the shared worktree:
   `node "<skill-dir>/scripts/launch-stage.mjs" <stage> <spec> '<pointers>'`.

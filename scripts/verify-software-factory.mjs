@@ -60,7 +60,10 @@
  *      `verifyAgentSteps`
  *      runs from this file's entry point. It stays out of
  *      `verifySoftwareFactoryPack` so the fixture, which builds only the four
- *      chain skills, keeps passing.
+ *      chain skills, keeps passing;
+ *  12. the running-conversation flow (ADR-0022, spec #281): stages that open
+ *      a next stage state the flow, do not regress to listing conversations on
+ *      the worktree or naming the new place as a session, terminal, or tab.
  */
 import { existsSync, readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
@@ -99,6 +102,32 @@ const PACK_README_FILE = "skills/software-factory/README.md";
 const GRILL_STAGE = { stage: "grill-with-spec", key: "GRILL" };
 // The skills that close with the shared `## Handoff rules` block.
 const HANDOFF_RULES_SKILLS = ["dev-flow", "code-review-loop"];
+// Stages that hand off to the next stage carry the running-conversation flow.
+const OPENING_NEXT_STAGE_SKILLS = ["grill-with-spec", "dev-flow", "code-review-loop"];
+
+const RUNNING_CONVERSATION_REQUIRED = [
+  "Opening the next stage:",
+  "new conversation in whatever is hosting this one",
+  "has not seen this one",
+  "saved Provider",
+  "cannot be opened",
+  "do not try another Agent",
+  "next filled slot",
+  "Do not list the conversations in the folder",
+  "Skillbook does not name that new conversation as a session, a terminal, or a tab",
+];
+
+const RUNNING_CONVERSATION_FORBIDDEN = [
+  {
+    pattern: /GET \/agent\/sessions[\s\S]*?filtered by the worktree/i,
+    reason: "lists Kepler agent sessions filtered by the worktree",
+  },
+  { pattern: /stops instead of guessing/i, reason: "stops instead of guessing after a worktree session listing" },
+  {
+    pattern: /\/agent\/sessions[\s\S]{0,400}select\(\.worktreePath == \$wt\)[\s\S]{0,120}head -n1/,
+    reason: "takes the first agent session on the worktree",
+  },
+];
 
 export function verifySoftwareFactoryPack(packDir) {
   const problems = [];
@@ -157,6 +186,7 @@ export function verifySoftwareFactoryPack(packDir) {
   checkGrillMechanism(problems, packDir);
   checkWakeMechanism(problems, packDir);
   checkHandoffRules(problems, packDir);
+  checkRunningConversationFlow(problems, packDir);
 
   if (!existsSync(join(packDir, "README.md"))) {
     problems.push(`${PACK_README_FILE}: missing`);
@@ -671,6 +701,37 @@ function checkWakeMechanism(problems, packDir) {
 function handoffRulesBlock(text) {
   const match = /^## Handoff rules[ \t]*$/m.exec(text);
   return match === null ? null : text.slice(match.index);
+}
+
+function openingNextStageSection(text) {
+  const match = /- Opening the next stage:[\s\S]*?(?=\n- [^\s]|\n## |\s*$)/.exec(text);
+  return match ? match[0] : "";
+}
+
+function checkRunningConversationFlow(problems, packDir) {
+  for (const skill of OPENING_NEXT_STAGE_SKILLS) {
+    const label = `skills/software-factory/${skill}/SKILL.md`;
+    const file = join(packDir, skill, "SKILL.md");
+    if (!existsSync(file)) continue;
+    const text = readFileSync(file, "utf8");
+    const normalized = text.replace(/\s+/g, " ");
+    for (const phrase of RUNNING_CONVERSATION_REQUIRED) {
+      if (!normalized.includes(phrase.replace(/\s+/g, " "))) {
+        problems.push(`${label}: running-conversation flow omits "${phrase}"`);
+      }
+    }
+    for (const { pattern, reason } of RUNNING_CONVERSATION_FORBIDDEN) {
+      if (pattern.test(text)) {
+        problems.push(`${label}: running-conversation flow ${reason}`);
+      }
+    }
+    const opening = openingNextStageSection(text);
+    if (opening !== "" && /\bnew (session|terminal|tab)\b/i.test(opening)) {
+      problems.push(
+        `${label}: running-conversation flow names the new place as a session, a terminal, or a tab`
+      );
+    }
+  }
 }
 
 function checkHandoffRules(problems, packDir) {

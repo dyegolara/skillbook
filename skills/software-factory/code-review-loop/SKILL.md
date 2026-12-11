@@ -27,16 +27,14 @@ standalone with `/code-review-loop`.
 
 **Standalone entry**: `/code-review-loop` without a task or a spec asks the
 user which one — the spec issue, or the tracker issue at hand — before it
-pins the fixed point. The answer names the run's subject, and the ids resolve
-from the answer's context: the standalone session's own Kepler metadata
-(`GET /agent/sessions`, filtered by the worktree) is the source when the
-harness registers it, and a live worktree entry (`GET /terminal/list`,
-chain-labeled preferred) is the fallback. All three ids ride the helper's
-explicit `--repo-id/--worktree-id/--task-id` flags on every route's launch —
-the dev-flow or create-pr stage, and the pause's grill session; the helper's
-no-anchor-no-flags hard error stands as the standalone path — standalone
-invocations are outside the chain's contract — so a run that resolves no ids
-stops instead of guessing.
+pins the fixed point. The answer names the run's subject. Opening the next
+stage follows [ADR-0022](../../../docs/adr/0022-the-running-conversation-starts-the-next-assistant.md)
+and the §Handoff rules below — this conversation does not list conversations
+in the folder to derive ids. Mid-chain route launches pass no id flags; the
+pack helper anchors on the live chain anchor. On a standalone route, pass
+explicit `--repo-id/--worktree-id/--task-id` on the chosen launch only when
+the host attached them to this conversation; when the host supplied none, say
+here that the new conversation cannot be opened and stop after the handoff.
 
 ## Process
 
@@ -108,15 +106,15 @@ Classify the findings, then take exactly one route:
 Always call the Skill tool for `handoff-step` first, tailored to the chosen stage.
 It points at the review report, the spec issue, the tickets and the PR.
 
-- **dev-flow** — launch a new session that starts on the first filled Provider
-  slot's Agent:
+- **dev-flow** — open a new conversation on the first filled Provider slot's
+  Agent:
 
   ```bash
   node "<skill-dir>/scripts/launch-stage.mjs" dev-flow <spec> 'Run the dev-flow skill for spec #<n>: read ~/.claude/skills/dev-flow/SKILL.md or ~/.agents/skills/dev-flow/SKILL.md and follow it. Do not call the Skill tool for dev-flow. Read the handoff doc at <path> and the review report at <path>. Publish the findings as fix tickets.'
   ```
 
-- **create-pr** — launch a new session that starts on the first filled Provider
-  slot's Agent:
+- **create-pr** — open a new conversation on the first filled Provider slot's
+  Agent:
 
   ```bash
   node "<skill-dir>/scripts/launch-stage.mjs" create-pr <spec> 'Run the create-pr skill for spec #<n>: read ~/.claude/skills/create-pr/SKILL.md or ~/.agents/skills/create-pr/SKILL.md and follow it. Do not call the Skill tool for create-pr. Read the handoff doc at <path> and the review report at <path>.'
@@ -143,11 +141,11 @@ It points at the review report, the spec issue, the tickets and the PR.
   re-enters with `/grill-with-spec` in Kepler. The pause ends when
   grill-with-spec hands off to dev-flow.
 
-Every route but the last starts the next stage as a new session. The route to
-grill-with-spec opens the pause itself: the grilling session is created on the
-task, and the durable report plus the handoff doc are the state it resumes
-from. Only when the helper cannot reach the API does the pause fall back to a
-printed notice waiting on a manual `/grill-with-spec` re-entry.
+Every route but the last opens the next stage as a new conversation. The route
+to grill-with-spec opens the pause itself: the grilling conversation is
+created on the task, and the durable report plus the handoff doc are the state
+it resumes from. Only when the helper cannot reach the API does the pause fall
+back to a printed notice waiting on a manual `/grill-with-spec` re-entry.
 
 ## Handoff rules
 
@@ -155,10 +153,24 @@ The chain's rules apply at this stage and every later one:
 
 - Run `handoff-step` before launching the next stage. It follows the installed
   `handoff` skill, which writes the compacted doc to the OS temp directory;
-  the next session reads it by pointer.
+  the next conversation reads it by pointer.
 - Context travels as pointers to durable artifacts — the spec issue, tickets,
   ADRs, `GLOSSARY.md`, the review report — never as conversation.
-- Every stage is a new session. No stage inherits this session's context.
+- Opening the next stage: this conversation opens it as a new conversation in
+  whatever is hosting this one, and starts the Agent from the saved Provider
+  order there. That conversation has not seen this one. Say here whether the
+  start happened. If the new conversation cannot be opened, say so and stop;
+  do not try another Agent. If it opens and the Agent does not get as far as
+  starting, try the next filled slot in the saved order as a new conversation
+  again; when no filled slot is left, say so and stop. Do not list the
+  conversations in the folder, take the first of them, or stop because a
+  neighbor has nothing attached. A place a person opened with no Agent is not
+  a stage. Skillbook does not name that new conversation as a session, a
+  terminal, or a tab — dev-server owns those words.
+  [ADR-0022](../../../docs/adr/0022-the-running-conversation-starts-the-next-assistant.md)
+  records the decision.
+- Every stage is a new conversation in whatever is hosting this one. No stage
+  inherits this conversation's context.
 - Each launch stage starts on the first filled Provider slot and launches
   through the pack helper from the shared worktree:
   `node "<skill-dir>/scripts/launch-stage.mjs" <stage> <spec> '<pointers>'`.
