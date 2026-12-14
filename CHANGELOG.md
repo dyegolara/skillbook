@@ -1,5 +1,14 @@
 # Changelog
 
+## 3.0.2
+
+- `copilot-review-smart`: `pr_monitor.mjs` compares real paths to decide it
+  is the invoked script. It compared the URL pathname, which is
+  percent-encoded, with `process.argv[1]`, so a tick started through a
+  symlinked skill directory or from a path with a space in it exited 0
+  without running.
+- Nothing changes for software-factory stages or dev-server sessions.
+
 ## 3.0.0
 
 - The stage launcher accepts any non-empty Effort that passes the same

@@ -43,6 +43,7 @@ import { promisify } from "node:util";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { decideWithLlm, newestRebaseRequestTsMs, NoDecisionSourceError } from "./decision.mjs";
 import { resolveAutoDecisionSource } from "./agents.mjs";
 import { DECISION_SOURCES, NO_DECISION_SOURCE_REASON } from "./decision_source.mjs";
@@ -1724,7 +1725,14 @@ async function main() {
   }
 }
 
-if (process.argv[1] && new URL(import.meta.url).pathname === process.argv[1]) {
+// Compare real paths: a URL pathname is percent-encoded (a space becomes
+// %20), and a skill installed through a symlinked directory is invoked by the
+// link while import.meta.url names the target. Either way the tick would
+// exit 0 without running.
+if (
+  process.argv[1] &&
+  fs.realpathSync(fileURLToPath(import.meta.url)) === fs.realpathSync(process.argv[1])
+) {
   main().catch((e) => {
     console.error(`⚠️ pr_monitor crashed: ${e.stack || e}`);
     process.exit(1);

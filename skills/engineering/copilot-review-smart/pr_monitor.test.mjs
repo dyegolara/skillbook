@@ -5,6 +5,7 @@ import fs from "node:fs";
 import http from "node:http";
 import os from "node:os";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { heartbeatTickInFlight, runMonitorOnce, tickInFlight } from "./pr_monitor.mjs";
 import { AGENT_ADAPTERS, cliOnPath, resolveAutoDecisionSource } from "./agents.mjs";
 import { spawnTick } from "./listener/src/tick-runner.mjs";
@@ -2893,6 +2894,44 @@ test("registering a new agent adds one adapter unit and touches no decision-path
     null,
     "no marker means no adapter: the chain falls through to the handled none case"
   );
+});
+
+function runUnscopedTick(scriptPath) {
+  return spawnSync(process.execPath, [scriptPath], {
+    encoding: "utf8",
+    timeout: 30_000,
+    env: { ...process.env, PR_MONITOR_REPOS: "", PR_MONITOR_PR: "", PR_MONITOR_REPORT: "" },
+  });
+}
+
+test("the tick runs when invoked through a symlinked skill directory", (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "pr-monitor-symlink-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const link = path.join(dir, "copilot-review-smart");
+  fs.symlinkSync(path.dirname(fileURLToPath(import.meta.url)), link, "dir");
+
+  const run = runUnscopedTick(path.join(link, "pr_monitor.mjs"));
+
+  assert.equal(run.status, 1, run.stderr);
+  assert.match(run.stderr, /Scope is required/);
+});
+
+test("the tick runs from a path with a space in it", (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "pr-monitor-space-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const skillDir = path.join(dir, "my skills", "copilot-review-smart");
+  fs.mkdirSync(skillDir, { recursive: true });
+  const sourceDir = path.dirname(fileURLToPath(import.meta.url));
+  for (const name of fs.readdirSync(sourceDir)) {
+    if (name.endsWith(".mjs") && !name.endsWith(".test.mjs")) {
+      fs.copyFileSync(path.join(sourceDir, name), path.join(skillDir, name));
+    }
+  }
+
+  const run = runUnscopedTick(path.join(skillDir, "pr_monitor.mjs"));
+
+  assert.equal(run.status, 1, run.stderr);
+  assert.match(run.stderr, /Scope is required/);
 });
 
 const CONTRACT_ENV = {
