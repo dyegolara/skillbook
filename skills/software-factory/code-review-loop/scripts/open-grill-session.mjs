@@ -55,6 +55,7 @@ import {
   resolveModel,
   resolveProviderSlots,
 } from "./env-defaults.mjs";
+import { chooseHost } from "./host-place.mjs";
 
 /** @typedef {import("./launch-stage.mjs").TaskIds} TaskIds */
 
@@ -151,6 +152,17 @@ export async function openGrillSession({ spec, prompt, flags, deps = {} }) {
   const label = stageLabel(spec, "grill-with-spec"); // a bad spec is a hard error before any fetch
   const reEntryPrompt = withRunPinContext(prompt, deps.env);
   const write = deps.write ?? ((line) => process.stdout.write(`${line}\n`));
+  const kind = await chooseHost(deps);
+  if (kind === "injected") return deps.host.wake({ kind: "grill", spec, prompt: reEntryPrompt, label });
+  if (kind === "hc") {
+    const { openHcNotice } = await import("./host-hc.mjs");
+    return openHcNotice({ kind: "grill", spec, label, prompt: reEntryPrompt, deps: { ...deps, write } });
+  }
+  if (kind === "none") {
+    const paused = { path: "pause", label, reason: "no multiplexer is hosting this conversation" };
+    for (const line of buildPauseLines({ label, prompt: reEntryPrompt, reason: paused.reason })) write(line);
+    return paused;
+  }
   try {
     grillPin(deps.env);
   } catch (error) {

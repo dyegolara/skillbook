@@ -5,7 +5,7 @@ import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { after, test } from "node:test";
 import assert from "node:assert/strict";
-import { verifyAgentSteps, verifySoftwareFactoryPack } from "./verify-software-factory.mjs";
+import { PACKAGED_HELPERS, verifyAgentSteps, verifySoftwareFactoryPack } from "./verify-software-factory.mjs";
 import { DEFAULTS, LAUNCH_STAGES } from "../skills/software-factory/scripts/env-defaults.mjs";
 
 // The four chain skills and the env-defaults stage key each one documents. The
@@ -394,23 +394,14 @@ function makeRepo({
         omitHandoffRules: omitHandoffRules === name || overrides?.omitHandoffRules === true,
       })
     );
-    if (name !== "create-pr" && !omitHelper) {
-      write(root, `skills/software-factory/${name}/scripts/launch-stage.mjs`, helperText);
-    }
     if (name === "code-review-loop" && !omitGrillHelper) {
       write(root, `skills/software-factory/${name}/scripts/open-grill-session.mjs`, grillHelperText);
     }
-    if (name !== "create-pr" && !omitWakeHelper) {
-      write(root, `skills/software-factory/${name}/scripts/open-wake-session.mjs`, wakeHelperText);
-    }
-    if (name !== "create-pr" && !omitDefaults) {
-      write(root, `skills/software-factory/${name}/scripts/env-defaults.mjs`, defaultsText);
-    }
-    if (name !== "create-pr" && !omitAgentCommands) {
-      write(root, `skills/software-factory/${name}/scripts/agent-commands.mjs`, agentCommandsText);
+    if (name !== "create-pr") {
+      writePackagedHelpers(root, `skills/software-factory/${name}/scripts`);
     }
   }
-  if (!omitHelper) write(root, "skills/software-factory/scripts/launch-stage.mjs", helperText);
+  writePackagedHelpers(root, "skills/software-factory/scripts");
   if (!omitGrillHelper) {
     write(root, "skills/software-factory/scripts/open-grill-session.mjs", grillHelperText);
   }
@@ -435,6 +426,23 @@ function makeRepo({
   write(root, "scripts/verify-publishing.mjs", publishingText);
   write(root, "package.json", JSON.stringify({ scripts: { "skills:install": skillsInstall } }));
   return join(root, "skills", "software-factory");
+
+  function writePackagedHelpers(repoRoot, dir) {
+    const bytes = {
+      "launch-stage.mjs": omitHelper ? null : helperText,
+      "open-wake-session.mjs": omitWakeHelper ? null : wakeHelperText,
+      "env-defaults.mjs": omitDefaults ? null : defaultsText,
+      "agent-commands.mjs": omitAgentCommands ? null : agentCommandsText,
+    };
+    for (const name of PACKAGED_HELPERS) {
+      if (Object.hasOwn(bytes, name)) {
+        if (bytes[name] === null) continue;
+        write(repoRoot, `${dir}/${name}`, bytes[name]);
+      } else {
+        write(repoRoot, `${dir}/${name}`, "export {};\n");
+      }
+    }
+  }
 }
 
 function verify(packDir) {
@@ -1279,6 +1287,20 @@ test("accepts the decided Fresh start launch shape with the echoed id triple", (
     "",
     "```bash",
     `node "<skill-dir>/scripts/launch-stage.mjs" dev-flow <spec> 'Run the dev-flow skill.' ${FRESH_START_FLAGS}`,
+    "```",
+    "",
+  ].join("\n");
+  const body = `${decided}\n## Handoff rules\n\nThe chain's rules apply:\n\n${RUNNING_CONVERSATION_OPENING}\n`;
+  assert.deepEqual(verify(makeRepo({ skillOverrides: { "grill-with-spec": { body } } })), []);
+});
+
+test("accepts a Fresh start fence when any dev-flow launch carries the id flags", () => {
+  const decided = [
+    "When the status step echoes CHAIN-IDS, run the flagged command. When it prints no triple, run the three-positional command.",
+    "",
+    "```bash",
+    `node "<skill-dir>/scripts/launch-stage.mjs" dev-flow <spec> 'Run the dev-flow skill.' ${FRESH_START_FLAGS}`,
+    `node "<skill-dir>/scripts/launch-stage.mjs" dev-flow <spec> 'Run the dev-flow skill.'`,
     "```",
     "",
   ].join("\n");

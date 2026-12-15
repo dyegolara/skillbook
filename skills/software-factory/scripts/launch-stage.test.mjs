@@ -1050,7 +1050,7 @@ test("direct helper entrypoints execute when invoked through symlinked skill ins
 });
 
 test("the shared fresh/re-entry status request encodes all required fields safely", () => {
-  const text = readFileSync(new URL("../grill-with-spec/SKILL.md", import.meta.url), "utf8");
+  const text = readFileSync(new URL("./kepler-status.sh", import.meta.url), "utf8");
   const command = /-d "\$\((jq -n[\s\S]*?)\)" \\/.exec(text)?.[1];
   assert.ok(command, "the status terminal body must be constructed with jq");
   const worktreePath = '/work/a "quoted"\\tree';
@@ -1065,7 +1065,7 @@ test("the shared fresh/re-entry status request encodes all required fields safel
 });
 
 test("the status loop surfaces printed FAILED markers and ignores the wrapper's quoted echo", () => {
-  const text = readFileSync(new URL("../grill-with-spec/SKILL.md", import.meta.url), "utf8");
+  const text = readFileSync(new URL("./kepler-status.sh", import.meta.url), "utf8");
   assert.ok(text.includes("terminal/buffer?terminalId=$tid"), "the loop reads each chain terminal's buffer");
   const pattern = /\| grep -Eq "([^"]+)"/.exec(text)?.[1];
   assert.ok(pattern, "the loop must grep the stripped buffer for the FAILED marker");
@@ -1081,7 +1081,7 @@ test("the status loop surfaces printed FAILED markers and ignores the wrapper's 
 });
 
 test("the status loop passes worktree values as quoted shell assignments", () => {
-  const text = readFileSync(new URL("../grill-with-spec/SKILL.md", import.meta.url), "utf8");
+  const text = readFileSync(new URL("./kepler-status.sh", import.meta.url), "utf8");
   assert.ok(text.includes('git -C "$WORKTREE"'), "the loop uses the WORKTREE variable");
   assert.ok(text.includes('curl -s "$API/terminal/list"'), "the loop uses the API variable");
   assert.ok(text.includes('FAILED: chain #$SPEC '), "the loop uses the SPEC variable");
@@ -1111,6 +1111,22 @@ test("the status loop passes worktree values as quoted shell assignments", () =>
   assert.equal(result.status, 0, result.stderr);
   assert.equal(result.stdout, worktreePath);
   assert.equal(existsSync(marker), false);
+});
+
+test("the Kepler status script exits before CHAIN-IDS when this conversation has no id triple", () => {
+  const home = mkdtempSync(join(tmpdir(), "kepler-status-home-"));
+  try {
+    const result = spawnSync("bash", [fileURLToPath(new URL("./kepler-status.sh", import.meta.url))], {
+      encoding: "utf8",
+      env: { PATH: process.env.PATH, HOME: home, SPEC: "55", TMPDIR: home },
+    });
+    assert.notEqual(result.status, 0);
+    assert.match(result.stderr, /no KEPLER_SESSION_ID/);
+    assert.equal(result.stdout.includes("CHAIN-IDS"), false);
+    assert.equal(result.stdout.includes("--repo-id"), false);
+  } finally {
+    rmSync(home, { recursive: true, force: true });
+  }
 });
 
 test("stageLabel delegates to chainLabel for the packaged helpers", () => {
@@ -2372,7 +2388,7 @@ test("readKeplerApiBase reads the host and port files instead of hardcoding them
 
 test("the Kepler data dir is derived home-relative, not hardcoded", () => {
   assert.equal(KEPLER_DATA_DIR, join(homedir(), ".kepler-server", "data"));
-  const source = readFileSync(new URL("./launch-stage.mjs", import.meta.url), "utf8");
+  const source = readFileSync(new URL("./host-kepler.mjs", import.meta.url), "utf8");
   assert.match(source, /homedir\(\)/);
   assert.ok(!source.includes('"/config/.kepler-server'));
 });

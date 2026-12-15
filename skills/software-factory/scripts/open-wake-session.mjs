@@ -47,6 +47,7 @@ import {
 } from "./launch-stage.mjs";
 import { AGENTS } from "./agent-commands.mjs";
 import { stageKey } from "./env-defaults.mjs";
+import { chooseHost } from "./host-place.mjs";
 
 /** The session label: the chain spec plus the failed stage, not another stage's name. */
 export function wakeLabel(spec, stage) {
@@ -157,6 +158,30 @@ export function parseOutcomeFlag(argv = []) {
  */
 export async function openWakeSession({ stage, spec, resumeCommand, agent, route, flags, deps = {} }) {
   stageKey(stage); // a bad stage is a hard error before any fetch
+  if (!AGENTS.includes(agent)) {
+    throw new Error(`unknown agent "${agent}" — the wake needs the Agent of the slot that gave up`);
+  }
+  const kind = await chooseHost(deps);
+  const prompt = buildWakePrompt({ stage, spec, resumeCommand, route });
+  const write = deps.write ?? ((line) => process.stdout.write(`${line}\n`));
+  if (kind === "injected") return deps.host.wake({ stage, spec, resumeCommand, agent, route, prompt });
+  if (kind === "hc") {
+    const { openHcNotice } = await import("./host-hc.mjs");
+    return openHcNotice({
+      kind: "wake",
+      spec,
+      stage,
+      label: wakeLabel(spec, stage),
+      prompt,
+      agent,
+      deps: { ...deps, write },
+    });
+  }
+  if (kind === "none") {
+    const reason = "no multiplexer is hosting this conversation";
+    for (const line of buildWakeFallbackLines({ reason, resumeCommand })) write(line);
+    return { path: "fallback", reason, resumeCommand };
+  }
   const adapterId = agentAdapter(agent); // and an Agent without an adapter too
   return runSessionHelper({
     label: wakeLabel(spec, stage), // a bad spec too

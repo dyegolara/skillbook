@@ -176,22 +176,17 @@ The chain's rules apply at this stage and every later one:
 - Each launch stage starts on the first filled Provider slot and launches
   through the pack helper from the shared worktree:
   `node "<skill-dir>/scripts/launch-stage.mjs" <stage> <spec> '<pointers>'`.
-  The helper starts a visible `chain #<spec>: <stage>` Kepler terminal, injects
-  the slot's command under a retry wrapper and prints the terminal id. The
-  wrapper is Agent-agnostic — no binary is load-bearing — and walks the filled
-  slots in order, so the stage runs as the Agent of the slot it ends on. A
-  program that fails before the stage has begun its work
-  (its first minute) steps to the next filled slot; a program that fails after
-  that stays on its Provider for 5 attempts with exponential backoff (a
-  ~10-minute window). On the last failure it leaves a loud FAILED marker in
-  the terminal buffer (Provider, launch error, stage, spec, the exact resume
-  command) and actuates a wake on that slot's Agent — an unread session on the
-  task carrying that resume command. A launch that never executes is caught by
-  the helper's post-injection check, which confirms the wrapper started after
-  injection and recovers. The detached `nohup` fallback fires only on a
-  connection-level failure to the terminal API and never after
-  `POST /terminal/start` succeeded — a reachable API never silently degrades —
-  and it preserves `error.message` while reporting which path it took.
+  The helper opens the next place and injects the slot's command under the retry
+  wrapper. The wrapper walks the filled slots in order, so the stage runs as the Agent
+  of the slot it ends on. A program that fails in its first minute, before the stage has
+  begun its work, steps to the next filled slot. A program that fails after that stays
+  on its Provider for 5 attempts with exponential backoff, about 10 minutes. On the last
+  failure it leaves a loud FAILED marker with the Provider, the launch error, the stage,
+  the spec, and the exact resume command, and actuates a wake on that slot's Agent
+  carrying that resume command. After injection, the helper confirms the wrapper
+  started. A connection-level failure before the place exists launches the first slot's
+  command unwrapped and reports that path. A failure after the place exists stays a hard
+  error. The unwrapped path preserves `error.message` and reports which path it took.
 - Every spawned command — the launch and each sub-agent — passes the launching
   slot's explicit pins when the slot carries them; for `pi` that is
   `--provider`, plus `--model` and `--thinking` when the stage sets those
