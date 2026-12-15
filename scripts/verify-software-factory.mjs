@@ -19,12 +19,11 @@
  *   5. the pack helpers exist and are referenced: every SKILL.md stage
  *      launch goes through launch-stage.mjs with the explicit `<stage> <spec>
  *      '<pointers>'` positionals, and grill-with-spec's Fresh start launch
- *      additionally carries the three explicit `--repo-id/--worktree-id/
- *      --task-id` flags (re-entry and mid-chain launches stay unpinned),
- *      code-review-loop's decision-forcing
- *      route goes through open-grill-session.mjs, and every launching skill
- *      packages launch-stage.mjs, open-wake-session.mjs, env-defaults.mjs and
- *      agent-commands.mjs byte-identically to their shared sources;
+ *      carries the three explicit `--repo-id/--worktree-id/--task-id` flags
+ *      on any dev-flow launch in that fence (re-entry and mid-chain launches
+ *      stay unpinned), code-review-loop's decision-forcing route goes through
+ *      open-grill-session.mjs, and every launching skill packages the helpers
+ *      in PACKAGED_HELPERS byte-identically to their shared sources;
  *   6. the launch, grill and wake helpers resolve through env-defaults.mjs and
  *      agent-commands.mjs: the pin helpers import the definition, the moved
  *      Agent names import the launch table directly, and neither helper
@@ -93,7 +92,19 @@ const DEFAULTS_FILE = "skills/software-factory/scripts/env-defaults.mjs";
 const AGENT_COMMANDS_FILE = "skills/software-factory/scripts/agent-commands.mjs";
 // The definition and the Agent launch table are packaged with the two helpers
 // beside the launch helper in every skill that launches a stage.
-const PACKAGED_HELPERS = ["launch-stage.mjs", "open-wake-session.mjs", "env-defaults.mjs", "agent-commands.mjs"];
+export const PACKAGED_HELPERS = [
+  "launch-stage.mjs",
+  "chain-wrapper.mjs",
+  "host-place.mjs",
+  "host-kepler.mjs",
+  "host-hc.mjs",
+  "host-none.mjs",
+  "open-status-place.mjs",
+  "kepler-status.sh",
+  "open-wake-session.mjs",
+  "env-defaults.mjs",
+  "agent-commands.mjs",
+];
 const ADR_FILE = "docs/adr/0006-chain-skills-cross-model-handoffs.md";
 const PACK_README_FILE = "skills/software-factory/README.md";
 // The grill stage is not a launch stage (LAUNCH_STAGES omits it), yet ADR-0006
@@ -344,19 +355,20 @@ function stripShellComment(line) {
   return line;
 }
 
-function freshStartLaunchTokens(block) {
+function freshStartLaunches(block) {
+  const launches = [];
   for (const line of block.replace(/\\\n\s*/g, " ").split("\n")) {
     const code = stripShellComment(line);
     const match = /launch-stage\.mjs["']?/.exec(code);
     if (match === null) continue;
     const tokens = scanShellArgs(code.slice(match.index + match[0].length));
-    if (tokens[0] === "dev-flow") return tokens;
+    if (tokens[0] === "dev-flow") launches.push(tokens);
   }
-  return [];
+  return launches;
 }
 
 function isFreshStartLaunch(block) {
-  return freshStartLaunchTokens(block)[0] === "dev-flow";
+  return freshStartLaunches(block).length > 0;
 }
 
 function hasLaunchFlagValue(tokens, flag) {
@@ -445,12 +457,17 @@ function checkLaunchSnippets(problems, label, text, skill, launchStages) {
     // launches anchor on the live terminal instead, and the §Handoff rules
     // inline mention carries no stage — neither is required to pass the flags.
     if (skill === "grill-with-spec" && isFreshStartLaunch(block)) {
-      const launchTokens = freshStartLaunchTokens(block);
-      for (const flag of LAUNCH_VALUE_FLAGS) {
-        if (!hasLaunchFlagValue(launchTokens, flag)) {
-          problems.push(
-            `${label}: Fresh start launch snippet lacks the explicit ${flag} or its value — pass the status snippet's echoed chain-ids triple`
-          );
+      const launches = freshStartLaunches(block);
+      const covered = launches.some((tokens) =>
+        [...LAUNCH_VALUE_FLAGS].every((flag) => hasLaunchFlagValue(tokens, flag))
+      );
+      if (!covered) {
+        for (const flag of LAUNCH_VALUE_FLAGS) {
+          if (!launches.some((tokens) => hasLaunchFlagValue(tokens, flag))) {
+            problems.push(
+              `${label}: Fresh start launch snippet lacks the explicit ${flag} or its value — pass the status snippet's echoed chain-ids triple`
+            );
+          }
         }
       }
     }
@@ -672,10 +689,8 @@ function checkWakeMechanism(problems, packDir) {
   if (!/from\s+"\.\/agent-commands\.mjs"/.test(text)) {
     problems.push(`${WAKE_HELPER_FILE}: does not import ${AGENT_COMMANDS_FILE}`);
   }
-  const launchPath = join(packDir, "scripts", "launch-stage.mjs");
-  const wrapper = existsSync(launchPath)
-    ? functionBody(readFileSync(launchPath, "utf8"), "buildRetryWrapper")
-    : null;
+  const owner = mechanismOwner(packDir, "buildRetryWrapper");
+  const wrapper = owner === null ? null : functionBody(owner.text, "buildRetryWrapper");
   // The missing-invocation case belongs to checkWakeReference; when the
   // wrapper does call the wake, the documented flags must be on the call.
   const callsWake =
@@ -756,26 +771,101 @@ function checkHandoffRules(problems, packDir) {
   }
 }
 
+const MECHANISM_MODULES = ["launch-stage.mjs", "chain-wrapper.mjs", "host-kepler.mjs", "host-place.mjs"];
+const SIZED_MODULES = [
+  ...MECHANISM_MODULES,
+  "host-hc.mjs",
+  "host-none.mjs",
+  "open-status-place.mjs",
+];
+const LOGIC_LINE_LIMIT = 500;
+
+function mechanismSources(packDir) {
+  const sources = [];
+  for (const name of MECHANISM_MODULES) {
+    const path = join(packDir, "scripts", name);
+    if (!existsSync(path)) continue;
+    sources.push({ name, text: readFileSync(path, "utf8") });
+  }
+  return sources;
+}
+
+function mechanismOwner(packDir, name) {
+  for (const source of mechanismSources(packDir)) {
+    if (functionBody(source.text, name) !== null) return source;
+  }
+  return null;
+}
+
+function logicLineCount(text) {
+  let count = 0;
+  let inBlock = false;
+  for (const line of text.split("\n")) {
+    const trimmed = line.trim();
+    if (inBlock) {
+      if (trimmed.includes("*/")) inBlock = false;
+      continue;
+    }
+    if (trimmed.startsWith("/*")) {
+      if (!trimmed.includes("*/")) inBlock = true;
+      continue;
+    }
+    if (trimmed.startsWith("*") || trimmed.startsWith("//") || trimmed === "") continue;
+    count += 1;
+  }
+  return count;
+}
+
+function checkModuleSize(problems, packDir) {
+  for (const name of SIZED_MODULES) {
+    const path = join(packDir, "scripts", name);
+    if (!existsSync(path)) continue;
+    const count = logicLineCount(readFileSync(path, "utf8"));
+    if (count > LOGIC_LINE_LIMIT) {
+      problems.push(
+        `skills/software-factory/scripts/${name}: ${count} lines of logic exceeds ADR-0002's ${LOGIC_LINE_LIMIT}`
+      );
+    }
+  }
+}
+
 function checkLaunchMechanism(problems, packDir, repoRoot, agentCommandsText) {
   const helperPath = join(packDir, "scripts", "launch-stage.mjs");
   if (!existsSync(helperPath)) {
     problems.push(`${HELPER_FILE}: missing`);
     return;
   }
-  const text = readFileSync(helperPath, "utf8");
-  if (!/from\s+"\.\/env-defaults\.mjs"/.test(text)) {
+  const sources = mechanismSources(packDir);
+  const combined = sources.map((source) => source.text).join("\n");
+  if (!/from\s+"\.\/env-defaults\.mjs"/.test(combined)) {
     problems.push(`${HELPER_FILE}: does not import ${DEFAULTS_FILE}`);
   }
-  if (!/from\s+"\.\/agent-commands\.mjs"/.test(text)) {
+  if (!/from\s+"\.\/agent-commands\.mjs"/.test(combined)) {
     problems.push(`${HELPER_FILE}: does not import ${AGENT_COMMANDS_FILE}`);
   }
-  if (text.includes("STAGE_PINS")) {
+  if (combined.includes("STAGE_PINS")) {
     problems.push(`${HELPER_FILE}: still carries the STAGE_PINS literal table`);
   }
 
-  const wrapper = checkRetryWrapper(problems, text);
-  checkWakeReference(problems, repoRoot, text, wrapper);
-  checkPinnedCommand(problems, text, agentCommandsText);
+  const owner = mechanismOwner(packDir, "buildRetryWrapper");
+  const ownerText = owner?.text ?? readFileSync(helperPath, "utf8");
+  const wrapper = checkRetryWrapper(problems, ownerText);
+  checkWakeReference(problems, repoRoot, ownerText, wrapper);
+  checkPinnedCommand(problems, ownerText, agentCommandsText);
+
+  const kepler = sources.find((source) => source.name === "host-kepler.mjs");
+  // A packaged stub in a fixture is not the Kepler module. The ownership
+  // check runs once the moved launch body is in that file.
+  if (kepler && /function launchInTerminal\(/.test(kepler.text)) {
+    if (functionBody(kepler.text, "keplerAdapterId") === null) {
+      problems.push("skills/software-factory/scripts/host-kepler.mjs: missing function keplerAdapterId");
+    }
+    const launch = sources.find((source) => source.name === "launch-stage.mjs");
+    if (launch && functionBody(launch.text, "keplerAdapterId") !== null) {
+      problems.push(`${HELPER_FILE}: still declares keplerAdapterId`);
+    }
+  }
+  checkModuleSize(problems, packDir);
 }
 
 /**

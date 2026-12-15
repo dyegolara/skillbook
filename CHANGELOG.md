@@ -1,5 +1,14 @@
 # Changelog
 
+## 2.1.0
+
+- The pack helper opens the next place through the multiplexer hosting this
+  conversation. Kepler, hc, and a conversation with no multiplexer are peers
+  behind one contract, and the launch helper splits into the chain script and
+  those host modules (ADR-0022, #166, #286). An hc place copies the hosting
+  terminal's `herdr.space` label, keeps this conversation as its parent, and
+  starts the Agent where Kepler leaves an unread session.
+
 ## 2.0.1
 
 - The conversation that was asked starts the next stage as a new conversation

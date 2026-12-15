@@ -24,112 +24,27 @@ session — rich input and output are the point.
 code-review-loop → (dev-flow | create-pr | this skill)`. The full map is in
 [`../README.md`](../README.md).
 
-## Status terminal
+## Status place
 
-A headless stage prints nothing until it finishes, so the chain keeps a live view in
-its own Kepler terminal: `chain #<spec>: status` runs a plain bash loop —
-branch log, fix tickets, chain terminals, failed stages — refreshed every
-30 seconds. The failed-stages check skips the status terminal itself and
-matches the marker as printed, not the injected wrapper's quoted echo of it.
-The Fresh start launches it once the spec is published; Re-entry makes sure
-it is alive when the chain resumes. The check reuses an existing live
-terminal on the worktree and never creates a duplicate.
+A headless stage prints nothing until it finishes, so the chain keeps a live
+view in its own place. `chain #<spec>: status` refreshes the branch log, the
+fix tickets, the chain places, and the failed stages every 30 seconds. The
+failed-stages check skips the status place and matches the marker as printed.
+Fresh start opens the place once the spec is published. Re-entry checks that
+the place is alive when the chain resumes. A live place on the worktree is
+reused.
 
-The repo/worktree/task id triple has one resolution point: this snippet. On a
-resume the check line lifts `repoId`, `worktreeId` and `taskId` from the
-matched terminal's `GET /terminal/list` entry; on a fresh chain the ids resolve
-from this grilling conversation's own Kepler row — `GET /agent/sessions` keyed
-by `KEPLER_SESSION_ID`, not the first conversation on the worktree. A single
-echo prints the triple on one line in a stable order (`CHAIN-IDS <repoId>
-<worktreeId> <taskId>`) before the fresh path attempts `POST /terminal/start`,
-so the Fresh start's step 4 can pass the echoed values as the three explicit
-`--repo-id/--worktree-id/--task-id` flags even if the start fails. A fresh
-chain whose resolution comes back empty — no `KEPLER_SESSION_ID`, no matching
-row, or empty id fields — stops loudly with a non-zero exit before the echo,
-so empty values never reach the step-4 flags. With `SPEC` set to the spec issue
-number, run:
+The repo, worktree, and task id triple has one resolution point, this helper.
+On a resume it reads the triple from the live status place. On a fresh chain
+that has the triple, it prints `CHAIN-IDS <repoId> <worktreeId> <taskId>`
+before it opens the place, so Fresh start step 4 can pass those values as
+`--repo-id`, `--worktree-id`, and `--task-id`. An empty resolution on that
+path exits non-zero before the echo, so empty values never reach the flags.
+A chain with no id triple opens the status place and prints no `CHAIN-IDS`
+line. With `SPEC` set to the spec issue number, run:
 
 ```bash
-SPEC=<spec>             # the chain's spec issue number
-WORKTREE=$(pwd)         # the shared worktree of this session
-API="http://$(cat ~/.kepler-server/data/server.host):$(cat ~/.kepler-server/data/server.port)"
-
-# Reuse an existing live status terminal; never create a duplicate. The
-# matched entry carries the id triple, so the reuse path needs no second
-# source.
-entry=$(curl -s "$API/terminal/list" | jq -r --arg wt "$WORKTREE" --arg want "chain #$SPEC: status" \
-  '.[] | select(.worktreePath == $wt and .label == $want and (.exited == false)) | "\(.id) \(.repoId) \(.worktreeId) \(.taskId)"' | head -n1)
-read -r EXISTING REPO_ID WORKTREE_ID TASK_ID <<<"$entry"
-
-if [ -z "$EXISTING" ]; then
-  # Fresh chain: this conversation's row only — never the first on the worktree.
-  if [ -z "${KEPLER_SESSION_ID:-}" ]; then
-    echo "STOP: chain #$SPEC — no KEPLER_SESSION_ID for this conversation; refusing to guess an id triple on $WORKTREE" >&2
-    exit 1
-  fi
-  ids=$(curl -s "$API/agent/sessions" | jq -r --arg wt "$WORKTREE" --arg sid "$KEPLER_SESSION_ID" \
-    '.[] | select(.worktreePath == $wt and .id == $sid) | "\(.repoId) \(.worktreeId) \(.taskId)"')
-  read -r REPO_ID WORKTREE_ID TASK_ID <<<"$ids"
-
-  # An empty resolution stops the run instead of guessing: the triple rides
-  # the Fresh start's step-4 flags, and empty values must never reach them.
-  if [ -z "$REPO_ID" ] || [ -z "$WORKTREE_ID" ] || [ -z "$TASK_ID" ]; then
-    echo "STOP: chain #$SPEC — no id triple on Kepler session $KEPLER_SESSION_ID; refusing to launch with empty --repo-id/--worktree-id/--task-id values" >&2
-    exit 1
-  fi
-fi
-
-# One echo closes both paths: the triple, repoId worktreeId taskId, on one
-# line. It precedes the start attempt, so a failed start still leaves it
-# standing for the Fresh start's step 4.
-echo "CHAIN-IDS $REPO_ID $WORKTREE_ID $TASK_ID"
-
-if [ -z "$EXISTING" ]; then
-  # Start the labeled terminal, then run the loop in it.
-  TERMINAL_ID=$(curl -s -X POST "$API/terminal/start" -H 'content-type: application/json' \
-    -d "$(jq -n --arg repoId "$REPO_ID" --arg worktreeId "$WORKTREE_ID" --arg taskId "$TASK_ID" \
-      --arg worktreePath "$WORKTREE" --arg terminalLabel "chain #$SPEC: status" \
-      '{repoId: $repoId, worktreeId: $worktreeId, taskId: $taskId, worktreePath: $worktreePath, label: $terminalLabel}')" \
-    | jq -r .terminalId)
-
-  LOOP=$(cat <<'LOOP_BODY'
-while true; do
-  clear
-  date
-  echo "== chain #$SPEC (software-factory) =="
-  echo "-- branch:"
-  git -C "$WORKTREE" log --oneline -6
-  echo
-  echo "-- fix tickets:"
-  cd "$WORKTREE"
-  gh issue list --state open --limit 100 --json number,state,title,parent \
-    --jq --argjson spec "$SPEC" '.[] | select(.parent.number == $spec) | "#\(.number) \(.state) \(.title[0:60])"'
-  echo
-  echo "-- chain terminals:"
-  curl -s "$API/terminal/list" | grep -o '"label":"chain[^"]*"'
-  echo
-  echo "-- failed stages:"
-  failed=0
-  while IFS=$'\t' read -r tid tlabel; do
-    [ -z "$tid" ] && continue
-    buffer=$(curl -s "$API/terminal/buffer?terminalId=$tid" \
-      | jq -r 'gsub("\u001b\\[[0-9;?]*[A-Za-z]"; "")' 2>/dev/null)
-    if printf '%s\n' "$buffer" | grep -Eq "(^|[^'])FAILED: chain #$SPEC "; then
-      echo "  $tlabel"
-      failed=1
-    fi
-  done < <(curl -s "$API/terminal/list" | jq -r --arg wt "$WORKTREE" --arg status "chain #$SPEC: status" \
-    '.[] | select(.worktreePath == $wt and (.label | startswith("chain #")) and .label != $status) | "\(.id)\t\(.label)"')
-  [ "$failed" -eq 0 ] && echo "  (none)"
-  sleep 30
-done
-LOOP_BODY
-)
-  LOOP=$(printf 'WORKTREE=%q\nAPI=%q\nSPEC=%q\n%s' "$WORKTREE" "$API" "$SPEC" "$LOOP")
-
-  curl -s -X POST "$API/terminal/input" -H 'content-type: application/json' \
-    -d "$(jq -n --arg id "$TERMINAL_ID" --arg input "$LOOP" '{terminalId: $id, input: ($input + "\n")}')"
-fi
+SPEC=<spec> node "<skill-dir>/scripts/open-status-place.mjs" "$SPEC"
 ```
 
 ## Fresh start
@@ -154,10 +69,10 @@ label. Do not ask questions after grilling. A question at this point means a
 decision was missed, and its answer is another grilling round, not a spec
 comment thread.
 
-### 3. Status terminal
+### 3. Status place
 
-Launch the `chain #<spec>: status` terminal per [Status terminal](#status-terminal)
-once the spec is published; it is the live view of the headless stages.
+Open the `chain #<spec>: status` place per [Status place](#status-place)
+once the spec is published. It is the live view of the headless stages.
 
 ### 4. Hand off
 
@@ -172,15 +87,14 @@ This conversation starts the Agent of the first filled Provider slot there,
 says here whether the start happened, and passes pointers only. Launch through
 the pack helper from the shared worktree. The launch starts on that slot; a
 program that fails before the stage has begun its work steps to the next filled
-slot, and the stage then runs as that slot's Agent. The helper's bootstrap ids
-are the triple the
-[Status terminal](#status-terminal)
-snippet echoed in step 3 — `CHAIN-IDS <repoId> <worktreeId> <taskId>` — so
-substitute those echoed values for the placeholders and pass all three flags
-together after the pointers:
+slot, and the stage then runs as that slot's Agent. When step 3 prints
+`CHAIN-IDS <repoId> <worktreeId> <taskId>`, substitute those values and run
+the flagged command. When step 3 prints no triple, run the command with three
+positionals and no id flags. Run one of the two commands.
 
 ```bash
 node "<skill-dir>/scripts/launch-stage.mjs" dev-flow <spec> 'Run the dev-flow skill on spec issue #<spec> in this worktree: read ~/.claude/skills/dev-flow/SKILL.md or ~/.agents/skills/dev-flow/SKILL.md and follow it. Do not call the Skill tool for dev-flow. Read the handoff doc at <path> first.' --repo-id <repoId> --worktree-id <worktreeId> --task-id <taskId>
+node "<skill-dir>/scripts/launch-stage.mjs" dev-flow <spec> 'Run the dev-flow skill on spec issue #<spec> in this worktree: read ~/.claude/skills/dev-flow/SKILL.md or ~/.agents/skills/dev-flow/SKILL.md and follow it. Do not call the Skill tool for dev-flow. Read the handoff doc at <path> first.'
 ```
 
 ## Re-entry
@@ -202,11 +116,11 @@ to the first launch-helper command; empty values intentionally select the
 shared defaults, and the helper propagates the configuration to later stages
 and resumes. Provider credentials are never part of this context.
 
-### 1. Status terminal
+### 1. Status place
 
-Make sure the `chain #<spec>: status` terminal is alive on resume, per
-[Status terminal](#status-terminal); the check reuses the live terminal and
-starts one only if it has exited or is gone.
+Make sure the `chain #<spec>: status` place is alive on resume, per
+[Status place](#status-place). The check reuses the live place and
+starts one only when it has exited or is gone.
 
 ### 2. Grill the decision
 
@@ -226,8 +140,8 @@ not run `to-spec` and do not write a new spec.
 
 Call the Skill tool for `handoff-step` for a fresh dev-flow conversation, then
 launch dev-flow through the pack helper from the shared worktree like every
-mid-chain launch: no id flags — the stage launch anchors on the live
-`chain #<spec>: status` terminal that step 1 guarantees. Use the same
+mid-chain launch, with no id flags. The stage launch anchors on the live
+`chain #<spec>: status` place that step 1 guarantees. Use the same
 `launch-stage.mjs` dev-flow prompt as Fresh start step 4 — read
 `~/.claude/skills/dev-flow/SKILL.md` or `~/.agents/skills/dev-flow/SKILL.md`
 and do not call the Skill tool for dev-flow — with the handoff doc path
@@ -262,22 +176,17 @@ Both entries follow the same rules, and so does every later stage:
 - Each launch stage starts on the first filled Provider slot and launches
   through the pack helper from the shared worktree:
   `node "<skill-dir>/scripts/launch-stage.mjs" <stage> <spec> '<pointers>'`.
-  The helper starts a visible `chain #<spec>: <stage>` Kepler terminal, injects
-  the slot's command under a retry wrapper and prints the terminal id. The
-  wrapper is Agent-agnostic — no binary is load-bearing — and walks the filled
-  slots in order, so the stage runs as the Agent of the slot it ends on. A
-  program that fails before the stage has begun its work
-  (its first minute) steps to the next filled slot; a program that fails after
-  that stays on its Provider for 5 attempts with exponential backoff (a
-  ~10-minute window). On the last failure it leaves a loud FAILED marker in
-  the terminal buffer (Provider, launch error, stage, spec, the exact resume
-  command) and actuates a wake on that slot's Agent — an unread session on the
-  task carrying that resume command. A launch that never executes is caught by
-  the helper's post-injection check, which confirms the wrapper started after
-  injection and recovers. The detached `nohup` fallback fires only on a
-  connection-level failure to the terminal API and never after
-  `POST /terminal/start` succeeded — a reachable API never silently degrades —
-  and it preserves `error.message` while reporting which path it took.
+  The helper opens the next place and injects the slot's command under the retry
+  wrapper. The wrapper walks the filled slots in order, so the stage runs as the Agent
+  of the slot it ends on. A program that fails in its first minute, before the stage has
+  begun its work, steps to the next filled slot. A program that fails after that stays
+  on its Provider for 5 attempts with exponential backoff, about 10 minutes. On the last
+  failure it leaves a loud FAILED marker with the Provider, the launch error, the stage,
+  the spec, and the exact resume command, and actuates a wake on that slot's Agent
+  carrying that resume command. After injection, the helper confirms the wrapper
+  started. A connection-level failure before the place exists launches the first slot's
+  command unwrapped and reports that path. A failure after the place exists stays a hard
+  error. The unwrapped path preserves `error.message` and reports which path it took.
 - Every spawned command — the launch and each sub-agent — passes the launching
   slot's explicit pins when the slot carries them; for `pi` that is
   `--provider`, plus `--model` and `--thinking` when the stage sets those

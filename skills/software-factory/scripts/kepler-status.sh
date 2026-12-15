@@ -1,0 +1,82 @@
+#!/bin/bash
+# Kepler status place for one chain. A missing id triple exits before CHAIN-IDS.
+SPEC="${SPEC:?SPEC is required}"
+WORKTREE="${WORKTREE:-$(pwd)}"
+API="http://$(cat ~/.kepler-server/data/server.host):$(cat ~/.kepler-server/data/server.port)"
+
+# Reuse an existing live status terminal; never create a duplicate. The
+# matched entry carries the id triple, so the reuse path needs no second
+# source.
+entry=$(curl -s "$API/terminal/list" | jq -r --arg wt "$WORKTREE" --arg want "chain #$SPEC: status" \
+  '.[] | select(.worktreePath == $wt and .label == $want and (.exited == false)) | "\(.id) \(.repoId) \(.worktreeId) \(.taskId)"' | head -n1)
+read -r EXISTING REPO_ID WORKTREE_ID TASK_ID <<<"$entry"
+
+if [ -z "$EXISTING" ]; then
+  # Fresh chain: this conversation's row only — never the first on the worktree.
+  if [ -z "${KEPLER_SESSION_ID:-}" ]; then
+    echo "STOP: chain #$SPEC — no KEPLER_SESSION_ID for this conversation; refusing to guess an id triple on $WORKTREE" >&2
+    exit 1
+  fi
+  ids=$(curl -s "$API/agent/sessions" | jq -r --arg wt "$WORKTREE" --arg sid "$KEPLER_SESSION_ID" \
+    '.[] | select(.worktreePath == $wt and .id == $sid) | "\(.repoId) \(.worktreeId) \(.taskId)"')
+  read -r REPO_ID WORKTREE_ID TASK_ID <<<"$ids"
+
+  # An empty resolution stops the run instead of guessing: the triple rides
+  # the Fresh start's step-4 flags, and empty values must never reach them.
+  if [ -z "$REPO_ID" ] || [ -z "$WORKTREE_ID" ] || [ -z "$TASK_ID" ]; then
+    echo "STOP: chain #$SPEC — no id triple on Kepler session $KEPLER_SESSION_ID; refusing to launch with empty --repo-id/--worktree-id/--task-id values" >&2
+    exit 1
+  fi
+fi
+
+# One echo closes both paths: the triple, repoId worktreeId taskId, on one
+# line. It precedes the start attempt, so a failed start still leaves it
+# standing for the Fresh start's step 4.
+echo "CHAIN-IDS $REPO_ID $WORKTREE_ID $TASK_ID"
+
+if [ -z "$EXISTING" ]; then
+  # Start the labeled terminal, then run the loop in it.
+  TERMINAL_ID=$(curl -s -X POST "$API/terminal/start" -H 'content-type: application/json' \
+    -d "$(jq -n --arg repoId "$REPO_ID" --arg worktreeId "$WORKTREE_ID" --arg taskId "$TASK_ID" \
+      --arg worktreePath "$WORKTREE" --arg terminalLabel "chain #$SPEC: status" \
+      '{repoId: $repoId, worktreeId: $worktreeId, taskId: $taskId, worktreePath: $worktreePath, label: $terminalLabel}')" \
+    | jq -r .terminalId)
+
+  LOOP=$(cat <<'LOOP_BODY'
+while true; do
+  clear
+  date
+  echo "== chain #$SPEC (software-factory) =="
+  echo "-- branch:"
+  git -C "$WORKTREE" log --oneline -6
+  echo
+  echo "-- fix tickets:"
+  cd "$WORKTREE"
+  gh issue list --state open --limit 100 --json number,state,title,parent \
+    --jq --argjson spec "$SPEC" '.[] | select(.parent.number == $spec) | "#\(.number) \(.state) \(.title[0:60])"'
+  echo
+  echo "-- chain terminals:"
+  curl -s "$API/terminal/list" | grep -o '"label":"chain[^"]*"'
+  echo
+  echo "-- failed stages:"
+  failed=0
+  while IFS=$'\t' read -r tid tlabel; do
+    [ -z "$tid" ] && continue
+    buffer=$(curl -s "$API/terminal/buffer?terminalId=$tid" \
+      | jq -r 'gsub("\u001b\\[[0-9;?]*[A-Za-z]"; "")' 2>/dev/null)
+    if printf '%s\n' "$buffer" | grep -Eq "(^|[^'])FAILED: chain #$SPEC "; then
+      echo "  $tlabel"
+      failed=1
+    fi
+  done < <(curl -s "$API/terminal/list" | jq -r --arg wt "$WORKTREE" --arg status "chain #$SPEC: status" \
+    '.[] | select(.worktreePath == $wt and (.label | startswith("chain #")) and .label != $status) | "\(.id)\t\(.label)"')
+  [ "$failed" -eq 0 ] && echo "  (none)"
+  sleep 30
+done
+LOOP_BODY
+)
+  LOOP=$(printf 'WORKTREE=%q\nAPI=%q\nSPEC=%q\n%s' "$WORKTREE" "$API" "$SPEC" "$LOOP")
+
+  curl -s -X POST "$API/terminal/input" -H 'content-type: application/json' \
+    -d "$(jq -n --arg id "$TERMINAL_ID" --arg input "$LOOP" '{terminalId: $id, input: ($input + "\n")}')"
+fi
