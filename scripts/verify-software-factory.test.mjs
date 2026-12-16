@@ -87,7 +87,7 @@ const wakeHelper = [
 ].join("\n");
 
 const GRILL_ROUTE = [
-  "Decision-forcing findings open the grilling session instead of waiting:",
+  "Decision-forcing findings open the grilling conversation instead of waiting:",
   "",
   "```bash",
   'node "<skill-dir>/scripts/open-grill-session.mjs" <spec> \'Run the grill-with-spec skill: read grill-with-spec/SKILL.md and follow the Re-entry section.\'',
@@ -1841,6 +1841,34 @@ test("rejects taking the first listed conversation in a fresh spelling", () => {
   for (const sentence of [
     "Take the first listed conversation on the worktree as the next stage.",
     "Of the conversations in the folder, pick the earliest one as the next stage.",
+    "Choose the earliest session returned by the host.",
+    "Use the first agent session on the worktree to continue.",
+    "Take the first one of the listed conversations.",
+    "Select the oldest conversation in the folder.",
+  ]) {
+    const problems = verify(
+      makeRepo({
+        skillOverrides: {
+          "dev-flow": {
+            body: [defaultSkillBody("dev-flow"), sentence].join("\n"),
+          },
+        },
+      })
+    );
+    assert.ok(
+      problems.some((problem) =>
+        problem.includes("dev-flow/SKILL.md: running-conversation flow takes the first agent session on the worktree")
+      ),
+      `${sentence}\n${problems.join("\n")}`
+    );
+  }
+});
+
+test("rejects head -n1 tied to a conversation or worktree listing", () => {
+  for (const sentence of [
+    "List the conversations in the folder and pipe the result through `head -n1`.",
+    "The worktree session list is cut to one row with `head -n1`.",
+    "Use `head -n1` on the agent sessions returned for this worktree.",
   ]) {
     const problems = verify(
       makeRepo({
@@ -1865,6 +1893,12 @@ test("rejects stopping because a neighbor has nothing attached", () => {
     "If a neighbor has nothing attached, stop instead of starting the next stage.",
     "If a neighboring conversation has no new piece of work attached, say so and stop.",
     "Stop when no neighbor has a piece of work attached.",
+    "If another conversation has no piece of work attached, stop.",
+    "When one of the other sessions has nothing attached, say so and stop instead of starting the next stage.",
+    "Stop when a conversation in the folder has no work attached.",
+    "If another place has no task attached, stop.",
+    "When no session has a piece of work attached, stop.",
+    "If one of them has nothing attached, stop.",
   ]) {
     const problems = verify(
       makeRepo({
@@ -1881,6 +1915,75 @@ test("rejects stopping because a neighbor has nothing attached", () => {
       ),
       `${sentence}\n${problems.join("\n")}`
     );
+  }
+});
+
+test("accepts prescriptive negation of the neighbor stop in every spelling", () => {
+  for (const prescriptive of [
+    "Do not stop because another conversation has no piece of work attached.",
+    "Do not list the conversations in the folder, take the first of them, or stop because another conversation has nothing attached.",
+  ]) {
+    const problems = verify(
+      makeRepo({
+        skillOverrides: {
+          "dev-flow": {
+            body: [defaultSkillBody("dev-flow"), prescriptive].join("\n"),
+          },
+        },
+      })
+    );
+    assert.deepEqual(problems, [], `${prescriptive}\n${problems.join("\n")}`);
+  }
+});
+
+test("rejects a forbidden clause after an unrelated negation in the same sentence", () => {
+  for (const sentence of [
+    "The stage does not guess; it lists the conversations in the folder and takes the first of them.",
+    "The stage does not guess, and it lists the conversations in the folder and takes the first of them.",
+    "The stage does not guess but lists the conversations in the folder and takes the first of them.",
+  ]) {
+    const problems = verify(
+      makeRepo({
+        skillOverrides: {
+          "dev-flow": {
+            body: [defaultSkillBody("dev-flow"), sentence].join("\n"),
+          },
+        },
+      })
+    );
+    assert.ok(
+      problems.some((problem) =>
+        problem.includes("dev-flow/SKILL.md: running-conversation flow lists Kepler agent sessions filtered by the worktree")
+      ),
+      `${sentence}\n${problems.join("\n")}`
+    );
+    assert.ok(
+      problems.some((problem) =>
+        problem.includes("dev-flow/SKILL.md: running-conversation flow takes the first agent session on the worktree")
+      ),
+      `${sentence}\n${problems.join("\n")}`
+    );
+  }
+});
+
+test("accepts unrelated prose that mentions first or head -n1 without selecting a conversation", () => {
+  for (const sentence of [
+    "Read the first finding with `head -n1`.",
+    "Read the first finding with `head -n1` and report it.",
+    "The first stage opens a new conversation.",
+    "The first stage opens a new conversation in whatever is hosting this one.",
+    "Use the first approach to read the file.",
+  ]) {
+    const problems = verify(
+      makeRepo({
+        skillOverrides: {
+          "dev-flow": {
+            body: [defaultSkillBody("dev-flow"), sentence].join("\n"),
+          },
+        },
+      })
+    );
+    assert.deepEqual(problems, [], `${sentence}\n${problems.join("\n")}`);
   }
 });
 
@@ -1964,6 +2067,49 @@ test("rejects naming the new place as a session in the opening flow", () => {
         "dev-flow/SKILL.md: running-conversation flow names the new place as a session, a terminal, or a tab"
       )
     )
+  );
+});
+
+test("rejects naming the next stage as a session, terminal, or tab outside the opening flow", () => {
+  for (const sentence of [
+    "The implement-spec session owns the rest.",
+    "Hand off to a fresh implement-spec session.",
+    "The babysit-pr session owns the PR from there.",
+    "Started at the end of the implement-spec session.",
+    "Route to grill-with-spec, which opens the grilling session on the task.",
+    "Open the next stage as a new session.",
+    "The implementer names the new conversation as a terminal.",
+  ]) {
+    const problems = verify(
+      makeRepo({
+        skillOverrides: {
+          "dev-flow": {
+            body: [defaultSkillBody("dev-flow"), sentence].join("\n"),
+          },
+        },
+      })
+    );
+    assert.ok(
+      problems.some((problem) =>
+        problem.includes("dev-flow/SKILL.md: running-conversation flow names the new place as a session, a terminal, or a tab")
+      ),
+      `${sentence}\n${problems.join("\n")}`
+    );
+  }
+});
+
+test("accepts wake and own-run prose that uses session and terminal words", () => {
+  const body = [
+    defaultSkillBody("dev-flow"),
+    "The helper creates, on the task, a session on that Provider slot's Agent, labels it `chain #<spec>: grill-with-spec`, pins its model and effort, and sends the re-entry prompt — so a fresh grilling session lands `unread` on the maintainer's task.",
+    "The re-entry prompt tells that session to read grill-with-spec/SKILL.md and follow the Re-entry section.",
+    "It runs headless as a session on the Agent of the Provider slot it launches with — the first filled slot — launched by the pack helper into a visible Kepler terminal from the shared worktree; if an early failure steps to a later filled slot, it runs as that slot's Agent.",
+    "Run this stage as a Kepler session — rich input and output are the point.",
+    "Sub-agents run headless inside their stage's terminal, on the Agent of the slot their stage launched with and carrying that slot's pin — one terminal per stage, none per sub-agent.",
+  ].join("\n");
+  assert.deepEqual(
+    verify(makeRepo({ skillOverrides: { "dev-flow": { body } } })),
+    []
   );
 });
 

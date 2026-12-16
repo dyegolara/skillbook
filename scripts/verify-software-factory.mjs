@@ -143,15 +143,38 @@ const RUNNING_CONVERSATION_REQUIRED = [
 
 const RUNNING_CONVERSATION_NOUN = "(?:conversations?|sessions?|neighbou?rs?|places?|terminals?|tabs?)";
 const RUNNING_CONVERSATION_LOCATION = "(?:worktree|work[\\s-]?tree|folder|workspace|directory)";
+const RUNNING_CONVERSATION_CONTEXT = `(?:${RUNNING_CONVERSATION_NOUN}|agents?|${RUNNING_CONVERSATION_LOCATION})`;
+const RUNNING_CONVERSATION_STAGE_NAMES = `(?:${[...OPENING_NEXT_STAGE_SKILLS, "implement-spec"].join("|")})`;
 const RUNNING_CONVERSATION_LISTING_ACTION =
   "(?:list(?:s|ed|ing)?|enumerat(?:e|es|ed|ing)|fetch(?:es|ed|ing)?|quer(?:y|ies|ied|ying)|read(?:s|ing)?|scan(?:s|ned|ning)?|inspect(?:s|ed|ing)?|discover(?:s|ed|ing)?|dump(?:s|ed|ing)?|collect(?:s|ed|ing)?|show(?:s|n|ing)?|get(?:s|ting)?|see(?:s|ing)?|check(?:s|ed|ing)?|ask(?:s|ed|ing)?|find(?:s|ing)?|search(?:es|ed|ing)?|curl(?:s|ed|ing)?|request(?:s|ed|ing)?|catalog(?:s|ed|ing)?|survey(?:s|ed|ing)?|pull(?:s|ed|ing)?|download(?:s|ed|ing)?|gather(?:s|ed|ing)?|retrieve(?:s|d|ing)?|look(?:s|ed|ing)?\\s+up|lookup)";
 const RUNNING_CONVERSATION_LISTED_PASSIVE =
   "(?:listed|enumerated|fetched|queried|shown|returned|read|scanned|inspected|discovered|dumped|collected|catalogued|surveyed|pulled|downloaded|gathered|retrieved|looked\\s+up)";
 const RUNNING_CONVERSATION_FIRST = "(?:first|1st|earliest|oldest|topmost)";
 const RUNNING_CONVERSATION_FIRST_ACTION =
-  "(?:take|takes|taking|pick|picks|picking|choose|chooses|choosing|select|selects|selecting|use|uses|using|grab|grabs|grabbing|return|returns|returning)";
-const RUNNING_CONVERSATION_ABSENCE = "(?:nothing|no|without|not|none|zero|empty|missing)";
+  "(?:take|takes|taking|pick|picks|picking|choose|chooses|choosing|select|selects|selecting|use|uses|using|grab|grabs|grabbing|return|returns|returning|claim|claims|claiming|adopt|adopts|adopting)";
+const RUNNING_CONVERSATION_ABSENCE =
+  "(?:nothing|no|without|not|none|zero|empty|missing|lack(?:s|ing)?)";
 const RUNNING_CONVERSATION_ATTACHMENT = "(?:attached|work|task|piece|bound|linked|assigned|claimed)";
+const RUNNING_CONVERSATION_NEIGHBOR_SUBJECT = `(?:${RUNNING_CONVERSATION_NOUN}|agents?|one\\s+of\\s+them)`;
+
+/** Wrap a pattern fragment in word boundaries. */
+function bound(pattern) {
+  return `\\b${pattern}\\b`;
+}
+
+/** An ordered regex fragment with at most `gaps[i]` characters between each part. */
+function orderedPattern(parts, gaps) {
+  return parts
+    .map((part, index) => (index === 0 ? part : `[\\s\\S]{0,${gaps[index - 1]}}${part}`))
+    .join("");
+}
+
+/** Join ordered patterns into one alternation. */
+function orderedAlternation(entries) {
+  return entries.map(([parts, gaps]) => orderedPattern(parts, gaps)).join("|");
+}
+
+const RUNNING_CONVERSATION_LIST_PATTERN = `(?:${RUNNING_CONVERSATION_NOUN}[\\s-]+(?:list|listing|index))`;
 
 // The forbidden behaviors are matched on sentences so a prescriptive negation
 // ("Do not list conversations ..., take the first of them, or stop because a
@@ -160,16 +183,64 @@ const RUNNING_CONVERSATION_ATTACHMENT = "(?:attached|work|task|piece|bound|linke
 const RUNNING_CONVERSATION_FORBIDDEN = [
   {
     pattern: new RegExp(
-      [
-        `\\b${RUNNING_CONVERSATION_LISTING_ACTION}\\b[\\s\\S]{0,80}\\b${RUNNING_CONVERSATION_NOUN}\\b[\\s\\S]{0,100}\\b${RUNNING_CONVERSATION_LOCATION}\\b`,
-        `\\b${RUNNING_CONVERSATION_LISTING_ACTION}\\b[\\s\\S]{0,60}\\b${RUNNING_CONVERSATION_LOCATION}\\b[\\s\\S]{0,60}\\b${RUNNING_CONVERSATION_NOUN}\\b`,
-        `\\b${RUNNING_CONVERSATION_LOCATION}\\b[\\s\\S]{0,60}\\b${RUNNING_CONVERSATION_LISTING_ACTION}\\b[\\s\\S]{0,80}\\b${RUNNING_CONVERSATION_NOUN}\\b`,
-        `\\b${RUNNING_CONVERSATION_NOUN}\\b[\\s\\S]{0,60}\\b${RUNNING_CONVERSATION_LOCATION}\\b[\\s\\S]{0,60}\\b${RUNNING_CONVERSATION_LISTED_PASSIVE}\\b`,
-        `\\b${RUNNING_CONVERSATION_LOCATION}\\b[\\s\\S]{0,60}\\b${RUNNING_CONVERSATION_NOUN}\\b[\\s\\S]{0,60}\\b${RUNNING_CONVERSATION_LISTED_PASSIVE}\\b`,
-        `\\b${RUNNING_CONVERSATION_NOUN}\\b[\\s\\S]{0,60}\\b${RUNNING_CONVERSATION_LISTED_PASSIVE}\\b[\\s\\S]{0,60}\\b${RUNNING_CONVERSATION_LOCATION}\\b`,
-        `\\b${RUNNING_CONVERSATION_NOUN}[\\s-]+(?:list|listing|index)\\b[\\s\\S]{0,60}\\b${RUNNING_CONVERSATION_LOCATION}\\b`,
-        `\\b${RUNNING_CONVERSATION_LOCATION}\\b[\\s\\S]{0,60}\\b${RUNNING_CONVERSATION_NOUN}[\\s-]+(?:list|listing|index)\\b`,
-      ].join("|"),
+      orderedAlternation([
+        [
+          [
+            bound(RUNNING_CONVERSATION_LISTING_ACTION),
+            bound(RUNNING_CONVERSATION_NOUN),
+            bound(RUNNING_CONVERSATION_LOCATION),
+          ],
+          [80, 100],
+        ],
+        [
+          [
+            bound(RUNNING_CONVERSATION_LISTING_ACTION),
+            bound(RUNNING_CONVERSATION_LOCATION),
+            bound(RUNNING_CONVERSATION_NOUN),
+          ],
+          [60, 60],
+        ],
+        [
+          [
+            bound(RUNNING_CONVERSATION_LOCATION),
+            bound(RUNNING_CONVERSATION_LISTING_ACTION),
+            bound(RUNNING_CONVERSATION_NOUN),
+          ],
+          [60, 80],
+        ],
+        [
+          [
+            bound(RUNNING_CONVERSATION_NOUN),
+            bound(RUNNING_CONVERSATION_LOCATION),
+            bound(RUNNING_CONVERSATION_LISTED_PASSIVE),
+          ],
+          [60, 60],
+        ],
+        [
+          [
+            bound(RUNNING_CONVERSATION_LOCATION),
+            bound(RUNNING_CONVERSATION_NOUN),
+            bound(RUNNING_CONVERSATION_LISTED_PASSIVE),
+          ],
+          [60, 60],
+        ],
+        [
+          [
+            bound(RUNNING_CONVERSATION_NOUN),
+            bound(RUNNING_CONVERSATION_LISTED_PASSIVE),
+            bound(RUNNING_CONVERSATION_LOCATION),
+          ],
+          [60, 60],
+        ],
+        [
+          [bound(RUNNING_CONVERSATION_LIST_PATTERN), bound(RUNNING_CONVERSATION_LOCATION)],
+          [60],
+        ],
+        [
+          [bound(RUNNING_CONVERSATION_LOCATION), bound(RUNNING_CONVERSATION_LIST_PATTERN)],
+          [60],
+        ],
+      ]),
       "i"
     ),
     reason:
@@ -182,11 +253,36 @@ const RUNNING_CONVERSATION_FORBIDDEN = [
   {
     pattern: new RegExp(
       [
-        `\\b${RUNNING_CONVERSATION_FIRST}\\b[\\s\\S]{0,50}\\b${RUNNING_CONVERSATION_NOUN}\\b`,
-        `\\b${RUNNING_CONVERSATION_FIRST_ACTION}\\b[\\s\\S]{0,30}\\b(?:the\\s+)?(?:${RUNNING_CONVERSATION_FIRST}|head\\s+-n?\\s*1)\\b`,
+        // `first` qualifying a conversation noun, e.g. "the first listed conversation"
+        `\\b${RUNNING_CONVERSATION_FIRST}\\b(?:\\s+of\\s+the)?(?:\\s+[a-z-]+){0,2}\\s+${bound(RUNNING_CONVERSATION_NOUN)}`,
+        // A selection verb plus `first` tied to a conversation or worktree context
+        orderedPattern(
+          [
+            bound(RUNNING_CONVERSATION_FIRST_ACTION),
+            `\\b(?:the\\s+)?${RUNNING_CONVERSATION_FIRST}\\b`,
+            bound(RUNNING_CONVERSATION_CONTEXT),
+          ],
+          [40, 40]
+        ),
+        orderedPattern(
+          [
+            bound(RUNNING_CONVERSATION_CONTEXT),
+            bound(RUNNING_CONVERSATION_FIRST_ACTION),
+            `\\b(?:the\\s+)?${RUNNING_CONVERSATION_FIRST}\\b`,
+          ],
+          [80, 30]
+        ),
         `\\b${RUNNING_CONVERSATION_NOUN}\\b[\\s\\S]{0,80}\\[\\s*0\\s*\\]`,
         `\\[\\s*0\\s*\\][\\s\\S]{0,80}\\b${RUNNING_CONVERSATION_NOUN}\\b`,
-        `\\bhead\\s+-n?\\s*1\\b`,
+        // `head -n1` tied to a conversation/session/worktree selection
+        orderedPattern(
+          [bound(RUNNING_CONVERSATION_CONTEXT), "\\bhead\\s+-n?\\s*1\\b"],
+          [160]
+        ),
+        orderedPattern(
+          ["\\bhead\\s+-n?\\s*1\\b", bound(RUNNING_CONVERSATION_CONTEXT)],
+          [160]
+        ),
       ].join("|"),
       "i"
     ),
@@ -194,23 +290,59 @@ const RUNNING_CONVERSATION_FORBIDDEN = [
   },
   {
     pattern: new RegExp(
-      [
-        `\\b(?:neighbou?r(?:ing|s|'s)?|adjacent)\\b[\\s\\S]{0,120}\\b${RUNNING_CONVERSATION_ABSENCE}\\b[\\s\\S]{0,80}\\b${RUNNING_CONVERSATION_ATTACHMENT}\\b`,
-        `\\b${RUNNING_CONVERSATION_ABSENCE}\\b[\\s\\S]{0,80}\\b(?:neighbou?r\\w*|adjacent)\\b[\\s\\S]{0,80}\\b${RUNNING_CONVERSATION_ATTACHMENT}\\b`,
-        `\\b${RUNNING_CONVERSATION_ABSENCE}\\b[\\s\\S]{0,80}\\b${RUNNING_CONVERSATION_ATTACHMENT}\\b[\\s\\S]{0,120}\\b(?:neighbou?r\\w*|adjacent)\\b`,
-      ].join("|"),
+      orderedAlternation([
+        [
+          [
+            bound(RUNNING_CONVERSATION_NEIGHBOR_SUBJECT),
+            bound(RUNNING_CONVERSATION_ABSENCE),
+            bound(RUNNING_CONVERSATION_ATTACHMENT),
+          ],
+          [120, 80],
+        ],
+        [
+          [
+            bound(RUNNING_CONVERSATION_ABSENCE),
+            bound(RUNNING_CONVERSATION_NEIGHBOR_SUBJECT),
+            bound(RUNNING_CONVERSATION_ATTACHMENT),
+          ],
+          [80, 80],
+        ],
+        [
+          [
+            bound(RUNNING_CONVERSATION_ABSENCE),
+            bound(RUNNING_CONVERSATION_ATTACHMENT),
+            bound(RUNNING_CONVERSATION_NEIGHBOR_SUBJECT),
+          ],
+          [80, 120],
+        ],
+      ]),
       "i"
     ),
     reason: "stops because a neighbor has nothing attached",
+  },
+  {
+    pattern: new RegExp(
+      [
+        `\\b${RUNNING_CONVERSATION_STAGE_NAMES}\\b(?:\\s+(?:stage|conversation|agent))?\\s+(?:session|terminal|tab)s?\\b`,
+        `\\bopens?\\s+(?:the\\s+|a\\s+|an\\s+)?(?:[\\w-]+\\s+){0,4}(?:session|terminal|tab)s?\\b`,
+        `\\bnew\\s+(?:stage\\s+)?(?:session|terminal|tab)s?\\b`,
+        `\\bnew\\s+conversation\\s+(?:as|is|a|an)\\s+(?:a\\s+|an\\s+)?(?:session|terminal|tab)\\b`,
+      ].join("|"),
+      "i"
+    ),
+    reason: "names the new place as a session, a terminal, or a tab",
   },
 ];
 
 // A sentence that tells the stage not to do one of the forbidden behaviors is
 // the stages' own rule, not a regression. The negation has to precede the
-// matched behavior; a prohibition that follows the whole sentence ("X is
-// forbidden") is also prescriptive.
+// matched behavior in the same clause; a clause after a semicolon or a
+// conjunction is a new scope. A prohibition that follows the matching clause
+// ("X is forbidden") is also prescriptive.
 const RUNNING_CONVERSATION_NEGATION =
-  /\b(?:do not|don't|does not|doesn't|did not|didn't|must not|mustn't|should not|shouldn't|cannot|can't|never|not to|avoid(?:s|ing)?|forbid(?:s|den|ding)?|prohibit(?:s|ed|ing)?|disallow(?:s|ed|ing)?)\b/i;
+  /\b(?:do\s+not|don't|does\s+not|doesn't|did\s+not|didn't|must\s+not|mustn't|should\s+not|shouldn't|cannot|can't|never|not\s+to|avoid(?:s|ing)?|forbid(?:s|den|ding)?|prohibit(?:s|ed|ing)?|disallow(?:s|ed|ing)?)\b/i;
+const RUNNING_CONVERSATION_CLAUSE_BOUNDARY =
+  /;\s*|—|--|\b(?:and|but|yet|so|however|whereas|while|though|although)\b/i;
 const RUNNING_CONVERSATION_POSTFIX_PROHIBITION =
   /\b(?:is|are|be)\s+(?:forbidden|prohibited|not\s+allowed|disallowed)\b|\b(?:forbidden|prohibited)\s+to\b/i;
 
@@ -814,7 +946,12 @@ function openingNextStageSection(text) {
   return match ? match[0] : "";
 }
 
-/** Sentences and wrapped list items — whitespace normalized, code fences kept whole per line block. */
+/**
+ * Sentences and wrapped list items — whitespace normalized. Fenced code is
+ * collected line by line like prose and then split on sentence punctuation
+ * with every other block; list markers and headings start a fresh item and a
+ * blank line flushes the current one.
+ */
 function runningConversationSentences(text) {
   const blocks = [];
   let block = [];
@@ -853,10 +990,15 @@ function runningConversationSentences(text) {
   return sentences;
 }
 
-function isPrescriptivelyNegated(sentence, matchIndex) {
-  const prefix = sentence.slice(0, matchIndex);
+function isPrescriptivelyNegated(sentence, matchIndex, matchText) {
+  const clausePrefix = sentence
+    .slice(0, matchIndex)
+    .split(RUNNING_CONVERSATION_CLAUSE_BOUNDARY)
+    .pop();
+  const firstWord = /^\s*(\w+)/.exec(matchText)?.[1] ?? "";
+  const scope = `${clausePrefix} ${firstWord}`.replace(/\s+/g, " ");
   return (
-    RUNNING_CONVERSATION_NEGATION.test(prefix) ||
+    RUNNING_CONVERSATION_NEGATION.test(scope) ||
     RUNNING_CONVERSATION_POSTFIX_PROHIBITION.test(sentence)
   );
 }
@@ -866,7 +1008,7 @@ function matchesForbiddenBehavior(sentence, pattern) {
   const global = new RegExp(pattern.source, flags);
   let match;
   while ((match = global.exec(sentence)) !== null) {
-    if (!isPrescriptivelyNegated(sentence, match.index)) return true;
+    if (!isPrescriptivelyNegated(sentence, match.index, match[0])) return true;
     if (match.index === global.lastIndex) global.lastIndex += 1;
   }
   return false;
