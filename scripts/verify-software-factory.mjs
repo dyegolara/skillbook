@@ -42,9 +42,10 @@
  *      explicit --provider/--model/--thinking flags, the grok-build row
  *      launches the unified grok binary with -p, and no row carries a
  *      trust or approval flag;
- *   9. the shared `## Handoff rules` block is byte-identical between the two
- *      block-carrying skills: dev-flow and code-review-loop close with the
- *      same block, and a drift between them is a pack-contract problem;
+ *   9. the shared `## Handoff rules` block is byte-identical between the
+ *      block-carrying skills: dev-flow, code-review-loop, babysit-pr and
+ *      create-pr close with the same block, and a drift between them is a
+ *      pack-contract problem;
  *   10. ADR-0006's documented pin rows cross-check against the DEFAULTS table:
  *      every expected stage (the LAUNCH_STAGES map plus the grill stage) must
  *      have a parsed ADR row, and the verifier reads each row's model and
@@ -58,7 +59,7 @@
  *      referenced skill's SKILL.md, and are what the chain calls.
  *      `verifyAgentSteps`
  *      runs from this file's entry point. It stays out of
- *      `verifySoftwareFactoryPack` so the fixture, which builds only the four
+ *      `verifySoftwareFactoryPack` so the fixture, which builds only the five
  *      chain skills, keeps passing;
  *  12. the running-conversation flow (ADR-0022, spec #281): stages that open
  *      a next stage state the flow, do not regress to listing conversations on
@@ -114,9 +115,9 @@ const PACK_README_FILE = "skills/software-factory/README.md";
 // expected pin-row set for both surfaces is this row plus the map.
 const GRILL_STAGE = { stage: "grill-with-spec", key: "GRILL" };
 // The skills that close with the shared `## Handoff rules` block.
-const HANDOFF_RULES_SKILLS = ["dev-flow", "code-review-loop", "babysit-pr"];
+const HANDOFF_RULES_SKILLS = ["dev-flow", "code-review-loop", "babysit-pr", "create-pr"];
 // Stages that hand off to the next stage carry the running-conversation flow.
-const OPENING_NEXT_STAGE_SKILLS = ["grill-with-spec", "dev-flow", "code-review-loop", "babysit-pr"];
+const OPENING_NEXT_STAGE_SKILLS = ["grill-with-spec", "dev-flow", "code-review-loop", "babysit-pr", "create-pr"];
 // The stages whose decision-forcing route actuates the grill helper.
 const GRILL_ROUTE_SKILLS = ["code-review-loop", "babysit-pr"];
 
@@ -204,6 +205,7 @@ export function verifySoftwareFactoryPack(packDir) {
   checkWakeMechanism(problems, packDir);
   checkHandoffRules(problems, packDir);
   checkRunningConversationFlow(problems, packDir);
+  checkCreatePrHandoff(problems, packDir);
 
   if (!existsSync(join(packDir, "README.md"))) {
     problems.push(`${PACK_README_FILE}: missing`);
@@ -488,7 +490,7 @@ function checkLaunchSnippets(problems, label, text, skill, launchStages) {
 }
 
 function checkPackagedHelpers(problems, packDir, skill, text) {
-  const helpers = skill === "create-pr" ? [] : [...PACKAGED_HELPERS];
+  const helpers = [...PACKAGED_HELPERS];
   if (GRILL_ROUTE_SKILLS.includes(skill)) helpers.push("open-grill-session.mjs");
   for (const helper of helpers) {
     const label = `skills/software-factory/${skill}/scripts/${helper}`;
@@ -752,6 +754,38 @@ function checkRunningConversationFlow(problems, packDir) {
         `${label}: running-conversation flow names the new place as a session, a terminal, or a tab`
       );
     }
+  }
+}
+
+const CREATE_PR_TERMINAL_PHRASES = [
+  "The chain ends here",
+  "no next stage",
+  "terminal stage",
+  "launches nothing",
+];
+
+/**
+ * create-pr is no longer the terminal stage: it runs handoff-step, reads
+ * babysit-pr's SKILL.md in the launch prompt and launches babysit-pr through
+ * its packaged copy of the launch helper. The old terminal-stage sentences
+ * must be gone.
+ */
+function checkCreatePrHandoff(problems, packDir) {
+  const label = "skills/software-factory/create-pr/SKILL.md";
+  const file = join(packDir, "create-pr", "SKILL.md");
+  if (!existsSync(file)) return; // the chain-skill check reports the missing file
+  const text = readFileSync(file, "utf8");
+  for (const phrase of CREATE_PR_TERMINAL_PHRASES) {
+    if (text.includes(phrase)) {
+      problems.push(`${label}: still carries the terminal-stage phrase "${phrase}"`);
+    }
+  }
+  if (
+    !fencedCodeBlocks(text).some(
+      (block) => block.includes("launch-stage.mjs") && block.includes("babysit-pr")
+    )
+  ) {
+    problems.push(`${label}: Handoff does not launch babysit-pr through ${HELPER_FILE}`);
   }
 }
 
@@ -1288,8 +1322,8 @@ const STEP_CALLERS = [
   },
   {
     skill: "create-pr",
-    calls: [],
-    reads: [],
+    calls: ["handoff-step"],
+    reads: ["babysit-pr/SKILL.md"],
   },
 ];
 

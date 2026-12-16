@@ -1,6 +1,6 @@
 ---
 name: create-pr
-description: "Software-factory chain stage: push the verified integration branch, write the PR body with the pr skill, then use the branch's PR in whichever state it is — mark a draft ready, apply the written body to an already-ready PR, or open a ready PR against main when there is none, never a draft — and close the spec and its tickets. Use for /create-pr or shipping a reviewed chain run."
+description: "Software-factory chain stage: push the verified integration branch, write the PR body with the pr skill, use the branch's PR in whichever state it is — mark a draft ready, apply the written body to an already-ready PR, or open a ready PR against main when there is none, never a draft — close the spec and its tickets, then hand off to babysit-pr to keep the ready PR mergeable until it merges. Use for /create-pr or shipping a reviewed chain run."
 disable-model-invocation: true
 license: MIT
 metadata:
@@ -11,7 +11,8 @@ metadata:
 # create-pr
 
 Ship verified work: push the integration branch and open — or finish — a ready
-PR against `main` that closes the spec and its tickets.
+PR against `main` that closes the spec and its tickets, then hand off to
+babysit-pr.
 
 **Model pin**: `opencode-go/muse-spark-1.3-contributor`, `--thinking xhigh`
 (the provider's cap). It runs headless as a session on the Agent of the
@@ -23,9 +24,15 @@ failure steps to a later filled slot, it runs as that slot's Agent. Started by
 **Standalone entry**: `/create-pr` without a task or a spec asks the user
 which one — the spec issue, or the tracker issue at hand — before it reads
 the handoff doc; the answer names the run's subject and the issues the PR
-closes. Standalone invocations are outside the chain's contract; `create-pr`
-is the chain's last stage and launches nothing, so no ids resolve and no
-helper flags apply on this path.
+closes. Opening the next stage follows
+[ADR-0022](../../../docs/adr/0022-the-running-conversation-starts-the-next-assistant.md)
+and the §Handoff rules below — this conversation does not list conversations
+in the folder to derive ids. Mid-chain launches pass no id flags; the pack
+helper anchors on the live chain anchor. On a standalone handoff, pass
+explicit `--repo-id/--worktree-id/--task-id` on the babysit-pr launch only
+when the host attached them to this conversation; when the host supplied none,
+say here that the new conversation cannot be opened and stop after the
+handoff.
 
 ## Chain rules
 
@@ -70,10 +77,86 @@ helper flags apply on this path.
    links with `gh pr edit`. Verify with
    `gh pr view --json closingIssuesReferences`.
 
-6. Report the PR URL, the branch and the closing links. The chain ends here.
+6. Report the PR URL, the branch and the closing links.
 
 ## Handoff
 
-This is the terminal stage, so there is no next stage: no `handoff` doc, no
-next session. The ready PR is the durable artifact, the review report is its
-evidence, and the maintainer takes it from there.
+Call the Skill tool for `handoff-step` for the babysit-pr stage. Pointers
+only: the spec issue, the tickets, the ready PR URL, the review report, the
+worktree, and the closing links.
+
+Open babysit-pr as a new conversation in whatever is hosting this one, per
+[ADR-0022](../../../docs/adr/0022-the-running-conversation-starts-the-next-assistant.md)
+and the §Handoff rules below. This conversation starts the Agent of the first
+filled Provider slot there, says here whether the start happened, and passes
+pointers only. Launch through the pack helper from the shared worktree:
+
+```bash
+node "<skill-dir>/scripts/launch-stage.mjs" babysit-pr <spec> 'Run the babysit-pr skill for spec #<n>: read ~/.claude/skills/babysit-pr/SKILL.md or ~/.agents/skills/babysit-pr/SKILL.md and follow it. Do not call the Skill tool for babysit-pr. Read the handoff doc at <path>, the ready PR at <url> and the review report at <path>; keep PR #<pr> mergeable until it merges or closes.'
+```
+
+Report the launch line the helper printed, then stop. The babysit-pr session
+owns the PR from there until it is merged or closed.
+
+## Handoff rules
+
+The chain's rules apply at this stage and every later one:
+
+- Run `handoff-step` before launching the next stage. It follows the installed
+  `handoff` skill, which writes the compacted doc to the OS temp directory;
+  the next conversation reads it by pointer.
+- Context travels as pointers to durable artifacts — the spec issue, tickets,
+  ADRs, `GLOSSARY.md`, the review report — never as conversation.
+- Opening the next stage: this conversation opens it as a new conversation in
+  whatever is hosting this one, and starts the Agent from the saved Provider
+  order there. That conversation has not seen this one. Say here whether the
+  start happened. If the new conversation cannot be opened, say so and stop;
+  do not try another Agent. If it opens and the Agent does not get as far as
+  starting, try the next filled slot in the saved order as a new conversation
+  again; when no filled slot is left, say so and stop. Do not list the
+  conversations in the folder, take the first of them, or stop because a
+  neighbor has nothing attached. A place a person opened with no Agent is not
+  a stage. Skillbook does not name that new conversation as a session, a
+  terminal, or a tab — dev-server owns those words. When the stage commits,
+  the commits land on the integration branch this conversation is already on,
+  and the stage does not stop to ask permission to commit.
+  [ADR-0022](../../../docs/adr/0022-the-running-conversation-starts-the-next-assistant.md)
+  records the decision.
+- Every stage is a new conversation in whatever is hosting this one. No stage
+  inherits this conversation's context.
+- Each launch stage starts on the first filled Provider slot and launches
+  through the pack helper from the shared worktree:
+  `node "<skill-dir>/scripts/launch-stage.mjs" <stage> <spec> '<pointers>'`.
+  The helper opens the next place and injects the slot's command under the retry
+  wrapper. The wrapper walks the filled slots in order, so the stage runs as the Agent
+  of the slot it ends on. A program that fails in its first minute, before the stage has
+  begun its work, steps to the next filled slot. A program that fails after that stays
+  on its Provider for 5 attempts with exponential backoff, about 10 minutes. On the last
+  failure it leaves a loud FAILED marker with the Provider, the launch error, the stage,
+  the spec, and the exact resume command, and actuates a wake on that slot's Agent
+  carrying that resume command. After injection, the helper confirms the wrapper
+  started. A connection-level failure before the place exists launches the first slot's
+  command unwrapped and reports that path. A failure after the place exists stays a hard
+  error. The unwrapped path preserves `error.message` and reports which path it took.
+- Every spawned command — the launch and each sub-agent — passes the launching
+  slot's explicit pins when the slot carries them; for `pi` that is
+  `--provider`, plus `--model` and `--thinking` when the stage sets those
+  variables. When a slot omits its model or effort, the command passes no
+  such value for that pin and the program uses its own default (ADR-0019).
+  Never drop a pin the slot carries (the kimi-k3 incident: three un-pinned
+  spawns burned the most expensive model in the account — the ambient default
+  is an environment fact, not a chain decision). The one exception is the
+  Effort on an Agent that offers no effort surface: neither an effort flag
+  nor a model id carrying the `#variant` suffix. A `hermes` slot's present
+  Effort does not ride the command: it drops deliberately, and the program
+  runs at its own default effort (ADR-0019). The `opencode` row has no effort
+  flag either, but its emitted model id is a surface: the Effort rides
+  `--model provider/model#variant` (ADR-0011).
+- Sub-agents run headless inside their stage's terminal, on the Agent of the
+  slot their stage launched with and carrying that slot's pin — one terminal
+  per stage, none per sub-agent.
+- Every stage shares one git worktree.
+
+[ADR-0006](../../../docs/adr/0006-chain-skills-cross-model-handoffs.md) is the
+canonical record of the shared chain rules and the pins they carry; this copy
+stays for self-containment.

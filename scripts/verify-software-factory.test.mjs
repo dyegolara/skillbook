@@ -242,7 +242,7 @@ const SKILL_LAUNCHES = {
   "grill-with-spec": ["dev-flow"],
   "dev-flow": ["implement-spec"],
   "code-review-loop": ["dev-flow", "create-pr"],
-  "create-pr": [],
+  "create-pr": ["babysit-pr"],
   "babysit-pr": ["dev-flow", "implement-spec"],
 };
 
@@ -326,7 +326,7 @@ function skillFrontmatter(name, overrides = {}) {
 function skillContent(name, overrides = {}) {
   const { body, omitHandoffRules, ...frontmatterOverrides } = overrides;
   const content = body ?? defaultSkillBody(name);
-  const carriesHandoff = ["dev-flow", "code-review-loop", "babysit-pr"].includes(name) && !omitHandoffRules;
+  const carriesHandoff = ["dev-flow", "code-review-loop", "babysit-pr", "create-pr"].includes(name) && !omitHandoffRules;
   const handoff = carriesHandoff ? `\n${HANDOFF_RULES}` : "";
   return `${skillFrontmatter(name, frontmatterOverrides)}\n${content}${handoff}`;
 }
@@ -401,9 +401,7 @@ function makeRepo({
     if (["code-review-loop", "babysit-pr"].includes(name) && !omitGrillHelper) {
       write(root, `skills/software-factory/${name}/scripts/open-grill-session.mjs`, grillHelperText);
     }
-    if (name !== "create-pr") {
-      writePackagedHelpers(root, `skills/software-factory/${name}/scripts`);
-    }
+    writePackagedHelpers(root, `skills/software-factory/${name}/scripts`);
   }
   writePackagedHelpers(root, "skills/software-factory/scripts");
   if (!omitGrillHelper) {
@@ -497,9 +495,13 @@ test("accepts an identical non-canonical Handoff rules pair", () => {
         body: bodyWithHandoff("babysit-pr", CUSTOM_HANDOFF_RULES),
         omitHandoffRules: true,
       },
+      "create-pr": {
+        body: bodyWithHandoff("create-pr", CUSTOM_HANDOFF_RULES),
+        omitHandoffRules: true,
+      },
     },
   });
-  for (const name of ["dev-flow", "code-review-loop", "babysit-pr"]) {
+  for (const name of ["dev-flow", "code-review-loop", "babysit-pr", "create-pr"]) {
     assert.ok(
       readFileSync(join(pack, name, "SKILL.md"), "utf8").endsWith(CUSTOM_HANDOFF_RULES),
       `${name} closes with the custom block`
@@ -519,6 +521,10 @@ test("rejects a one-byte drift between the custom Handoff rules blocks", () => {
         },
         "babysit-pr": {
           body: bodyWithHandoff("babysit-pr", CUSTOM_HANDOFF_RULES),
+          omitHandoffRules: true,
+        },
+        "create-pr": {
+          body: bodyWithHandoff("create-pr", CUSTOM_HANDOFF_RULES),
           omitHandoffRules: true,
         },
       },
@@ -1811,6 +1817,92 @@ test("rejects a babysit-pr missing its closing Handoff rules block", () => {
       problem.includes(
         'skills/software-factory/babysit-pr/SKILL.md: missing the closing "## Handoff rules" block'
       )
+    )
+  );
+});
+
+
+test("rejects create-pr still carrying a terminal-stage phrase", () => {
+  const problems = verify(
+    makeRepo({
+      skillOverrides: {
+        "create-pr": {
+          body: `${defaultSkillBody("create-pr")}\nThe chain ends here.\n`,
+        },
+      },
+    })
+  );
+  assert.ok(
+    problems.some((problem) =>
+      problem.includes(
+        'skills/software-factory/create-pr/SKILL.md: still carries the terminal-stage phrase "The chain ends here"'
+      )
+    )
+  );
+});
+
+test("rejects create-pr whose Handoff does not launch babysit-pr through the helper", () => {
+  const problems = verify(
+    makeRepo({
+      skillOverrides: {
+        "create-pr": { body: "Ship the PR and stop.\n" },
+      },
+    })
+  );
+  assert.ok(
+    problems.some((problem) =>
+      problem.includes(
+        "skills/software-factory/create-pr/SKILL.md: Handoff does not launch babysit-pr through skills/software-factory/scripts/launch-stage.mjs"
+      )
+    )
+  );
+});
+
+test("rejects create-pr missing its packaged launch helper", () => {
+  const pack = makeRepo();
+  rmSync(join(pack, "create-pr/scripts/launch-stage.mjs"));
+  assert.ok(
+    verify(pack).some((problem) =>
+      problem.includes("create-pr/scripts/launch-stage.mjs: missing packaged helper")
+    )
+  );
+});
+
+test("rejects create-pr missing the handoff-step call", () => {
+  const problems = verifyAgentSteps(
+    makeRepo({
+      skillOverrides: {
+        "create-pr": { body: "Read babysit-pr/SKILL.md and follow it.\n" },
+      },
+    })
+  );
+  assert.ok(
+    problems.some((problem) =>
+      problem.includes("skills/software-factory/create-pr/SKILL.md: does not call the Skill tool for handoff-step")
+    )
+  );
+});
+
+test("rejects create-pr whose launch prompt does not read babysit-pr's SKILL.md", () => {
+  const problems = verifyAgentSteps(
+    makeRepo({
+      skillOverrides: {
+        "create-pr": {
+          body: [
+            "Call the Skill tool for `handoff-step`.",
+            "",
+            "```bash",
+            'node "<skill-dir>/scripts/launch-stage.mjs" babysit-pr <spec> \'Run it.\'',
+            "```",
+            "",
+          ].join("\n"),
+        },
+      },
+    })
+  );
+  assert.ok(
+    problems.some((problem) =>
+      problem.includes("skills/software-factory/create-pr/SKILL.md: launch prompt does not read babysit-pr/SKILL.md")
     )
   );
 });
