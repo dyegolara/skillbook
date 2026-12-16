@@ -1,5 +1,16 @@
 # Changelog
 
+## 3.0.3
+
+- Land ADR-0023, "A factory stage commits without asking": the maintainer
+  ratified the commit-without-asking policy as its own decision. ADR-0022 no
+  longer carries the commit-permission paragraph and returns to its
+  running-conversation subject. The five software-factory stage instructions
+  re-attribute their Handoff rules commit sentences to ADR-0023 while the
+  opening-flow sentences keep ADR-0022; the byte-identical Handoff rules blocks
+  and their fixture move together. The glossary's Chain entry and the
+  verifier's required phrases are unchanged (#312).
+
 ## 3.0.0
 
 - The stage launcher accepts any non-empty Effort that passes the same

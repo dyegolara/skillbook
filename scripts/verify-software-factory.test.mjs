@@ -106,9 +106,22 @@ const RUNNING_CONVERSATION_OPENING = [
   "  conversations in the folder, take the first of them, or stop because a",
   "  neighbor has nothing attached. A place a person opened with no Agent is not",
   "  a stage. Skillbook does not name that new conversation as a session, a",
-  "  terminal, or a tab — dev-server owns those words. When the stage commits,",
-  "  the commits land on the integration branch this conversation is already on,",
-  "  and the stage does not stop to ask permission to commit.",
+  "  terminal, or a tab — dev-server owns those words.",
+  "  [ADR-0022](../../../docs/adr/0022-the-running-conversation-starts-the-next-assistant.md)",
+  "  records the decision.",
+].join("\n");
+
+const COMMIT_POLICY_BULLET = [
+  "- When the stage commits, the commits land on the integration branch this",
+  "  conversation is already on, and the stage does not stop to ask permission to",
+  "  commit.",
+  "  [ADR-0023](../../../docs/adr/0023-a-factory-stage-commits-without-asking.md)",
+  "  records the decision.",
+].join("\n");
+
+const RUNNING_CONVERSATION_RULES = [
+  RUNNING_CONVERSATION_OPENING,
+  COMMIT_POLICY_BULLET,
 ].join("\n");
 
 const HANDOFF_RULES = [
@@ -116,7 +129,7 @@ const HANDOFF_RULES = [
   "",
   "The chain's rules apply at this stage and every later one:",
   "",
-  RUNNING_CONVERSATION_OPENING,
+  RUNNING_CONVERSATION_RULES,
   "",
   "- Every stage shares one git worktree.",
   "",
@@ -349,7 +362,7 @@ function defaultSkillBody(name, { includeGrillRoute = true } = {}) {
           })
           .join("\n");
   if (name === "grill-with-spec") {
-    return `${launches}\n## Handoff rules\n\nThe chain's rules apply:\n\n${RUNNING_CONVERSATION_OPENING}\n`;
+    return `${launches}\n## Handoff rules\n\nThe chain's rules apply:\n\n${RUNNING_CONVERSATION_RULES}\n`;
   }
   if (!["code-review-loop", "babysit-pr"].includes(name) || !includeGrillRoute) return launches;
   const stepCall =
@@ -1313,7 +1326,7 @@ test("accepts the decided Fresh start launch shape with the echoed id triple", (
     "```",
     "",
   ].join("\n");
-  const body = `${decided}\n## Handoff rules\n\nThe chain's rules apply:\n\n${RUNNING_CONVERSATION_OPENING}\n`;
+  const body = `${decided}\n## Handoff rules\n\nThe chain's rules apply:\n\n${RUNNING_CONVERSATION_RULES}\n`;
   assert.deepEqual(verify(makeRepo({ skillOverrides: { "grill-with-spec": { body } } })), []);
 });
 
@@ -1327,7 +1340,7 @@ test("accepts a Fresh start fence when any dev-flow launch carries the id flags"
     "```",
     "",
   ].join("\n");
-  const body = `${decided}\n## Handoff rules\n\nThe chain's rules apply:\n\n${RUNNING_CONVERSATION_OPENING}\n`;
+  const body = `${decided}\n## Handoff rules\n\nThe chain's rules apply:\n\n${RUNNING_CONVERSATION_RULES}\n`;
   assert.deepEqual(verify(makeRepo({ skillOverrides: { "grill-with-spec": { body } } })), []);
 });
 
@@ -1672,6 +1685,40 @@ test("accepts the real pack's running-conversation flow in stage instructions", 
   assert.deepEqual(problems, []);
 });
 
+test("attributes handoff commit sentences to ADR-0023 and the opening flow to ADR-0022", () => {
+  const packDir = resolve(dirname(fileURLToPath(import.meta.url)), "../skills/software-factory");
+  for (const name of ["grill-with-spec", "dev-flow", "code-review-loop", "create-pr", "babysit-pr"]) {
+    const text = readFileSync(join(packDir, name, "SKILL.md"), "utf8");
+    const block = text.slice(text.indexOf("## Handoff rules"));
+    const bullets = block.split(/\n(?=- )/);
+    const opening = bullets.find((bullet) => bullet.includes("- Opening the next stage:"));
+    const commits = bullets.find((bullet) => bullet.includes("When the stage commits"));
+    assert.ok(opening, `${name} states the opening flow`);
+    assert.ok(commits, `${name} states the commit policy`);
+    assert.notEqual(commits, opening, `${name} separates the commit policy from the opening flow`);
+    assert.match(
+      opening,
+      /0022-the-running-conversation-starts-the-next-assistant\.md/,
+      `${name} cites ADR-0022 on the opening flow`
+    );
+    assert.doesNotMatch(
+      opening,
+      /0023-a-factory-stage-commits-without-asking\.md/,
+      `${name} does not cite ADR-0023 on the opening flow`
+    );
+    assert.match(
+      commits,
+      /0023-a-factory-stage-commits-without-asking\.md/,
+      `${name} cites ADR-0023 on the commit policy`
+    );
+    assert.doesNotMatch(
+      commits,
+      /0022-the-running-conversation-starts-the-next-assistant\.md/,
+      `${name} does not cite ADR-0022 on the commit policy`
+    );
+  }
+});
+
 test("rejects a worktree agent-session listing for standalone id resolution", () => {
   const problems = verify(
     makeRepo({
@@ -1694,8 +1741,8 @@ test("rejects a worktree agent-session listing for standalone id resolution", ()
 
 test("rejects a stage that omits committing on the branch it is already on", () => {
   const drifted = HANDOFF_RULES.replace(
-    "does not stop to ask permission to commit.",
-    "waits until the person says so."
+    "  conversation is already on, and the stage does not stop to ask permission to\n  commit.",
+    "  conversation is already on, and the stage waits until the person says so."
   );
   const problems = verify(
     makeRepo({
