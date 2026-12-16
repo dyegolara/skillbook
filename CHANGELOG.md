@@ -10,8 +10,8 @@
   no longer publishes an effort list; stages run with whatever effort they are
   given. Stage `DEFAULTS` are unchanged.
 - Update the glossary, software-factory pack README, ADRs, grill helper help,
-  and verifier fixtures so nothing claims Effort is limited to max, xhigh, or
-  high (#318, #321).
+  and verifier fixtures so no line states or implies a closed Effort set; stage
+  `DEFAULTS` pin rows stay as defaults (#318, #321, #324).
 - This is a **major** release because the published DEV_ENV contract drops
   `efforts`. Merge only after the dashboard stops requiring
   `definition.efforts` (see

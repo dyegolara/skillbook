@@ -189,9 +189,8 @@ context is not independent.
   before a session exists is the only fallback, and it prints
   `error.message` plus the resume command so it is never lost; every
   failure after the session exists is a hard error carrying its id.
-- Each stage's `SKILL.md` pins its model, invoked at the model's highest
-  available effort/thinking (whatever the model exposes — max, xhigh or
-  high):
+- Each stage's `SKILL.md` pins its model and a default effort from
+  `DEFAULTS` (used when the slot omits that variable, not an allowed list):
   - grill-with-spec — `opencode-go/glm-5.3` (effort max)
   - dev-flow — `opencode-go/glm-5.3` (`--thinking max`)
   - implement-spec — `opencode-go/deepseek-v4.1-flash` (`--thinking max`)
