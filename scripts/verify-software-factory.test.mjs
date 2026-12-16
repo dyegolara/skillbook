@@ -102,11 +102,12 @@ const RUNNING_CONVERSATION_OPENING = [
   "  start happened. If the new conversation cannot be opened, say so and stop;",
   "  do not try another Agent. If it opens and the Agent does not get as far as",
   "  starting, try the next filled slot in the saved order as a new conversation",
-  "  again; when no filled slot is left, say so and stop. Do not list the",
-  "  conversations in the folder, take the first of them, or stop because a",
-  "  neighbor has nothing attached. A place a person opened with no Agent is not",
-  "  a stage. Skillbook does not name that new conversation as a session, a",
-  "  terminal, or a tab — dev-server owns those words.",
+  "  again; when no filled slot is left, say so and stop. An order with no filled",
+  "  slot already fails before a program starts; that failure is said here too.",
+  "  Do not list the conversations in the folder, take the first of them, or stop",
+  "  because a neighbor has nothing attached. A place a person opened with no",
+  "  Agent is not a stage. Skillbook does not name that new conversation as a",
+  "  session, a terminal, or a tab — dev-server owns those words.",
   "  [ADR-0022](../../../docs/adr/0022-the-running-conversation-starts-the-next-assistant.md)",
   "  records the decision.",
 ].join("\n");
@@ -1751,6 +1752,20 @@ test("attributes handoff commit sentences to ADR-0023 and the opening flow to AD
       commits,
       /0022-the-running-conversation-starts-the-next-assistant\.md/,
       `${name} does not cite ADR-0022 on the commit policy`
+    );
+  }
+});
+
+test("every stage's opening-next-stage prose says the empty-order stop", () => {
+  const packDir = resolve(dirname(fileURLToPath(import.meta.url)), "../skills/software-factory");
+  for (const name of ["grill-with-spec", "dev-flow", "code-review-loop", "create-pr", "babysit-pr"]) {
+    const text = readFileSync(join(packDir, name, "SKILL.md"), "utf8");
+    const opening = /- Opening the next stage:[\s\S]*?(?=\n- [^\s]|\n## |\s*$)/.exec(text)?.[0] ?? "";
+    const normalized = opening.replace(/\s+/g, " ");
+    assert.match(
+      normalized,
+      /An order with no filled slot already fails before a program starts; that failure is said here too\./,
+      `${name} says the empty-order stop in its opening-next-stage prose`
     );
   }
 });
