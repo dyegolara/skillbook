@@ -20,6 +20,14 @@ function runTickEntry(scriptPath) {
   });
 }
 
+function assertMissingScopeViaSymlinkInDir(dir) {
+  const script = path.join(dir, "pr_monitor.mjs");
+  fs.symlinkSync(fs.realpathSync(PR_MONITOR_PATH), script);
+  const run = runTickEntry(script);
+  assert.notEqual(run.status, 0);
+  assert.match(`${run.stdout}\n${run.stderr}`, SCOPE_REQUIRED);
+}
+
 test("tick entry on the normal script path reaches the missing-scope failure", () => {
   const run = runTickEntry(PR_MONITOR_PATH);
   assert.notEqual(run.status, 0);
@@ -28,21 +36,13 @@ test("tick entry on the normal script path reaches the missing-scope failure", (
 
 test("tick entry through a symlinked script path reaches the missing-scope failure", () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "pr-monitor-link-"));
-  const link = path.join(dir, "pr_monitor.mjs");
-  fs.symlinkSync(fs.realpathSync(PR_MONITOR_PATH), link);
-  const run = runTickEntry(link);
-  assert.notEqual(run.status, 0);
-  assert.match(`${run.stdout}\n${run.stderr}`, SCOPE_REQUIRED);
+  assertMissingScopeViaSymlinkInDir(dir);
 });
 
 test("tick entry when argv contains a space reaches the missing-scope failure", () => {
   const dir = path.join(os.tmpdir(), `pr monitor ${Date.now()}`);
   fs.mkdirSync(dir);
-  const script = path.join(dir, "pr_monitor.mjs");
-  fs.symlinkSync(fs.realpathSync(PR_MONITOR_PATH), script);
-  const run = runTickEntry(script);
-  assert.notEqual(run.status, 0);
-  assert.match(`${run.stdout}\n${run.stderr}`, SCOPE_REQUIRED);
+  assertMissingScopeViaSymlinkInDir(dir);
 });
 
 function makePr(headSha = "abc123") {

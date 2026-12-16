@@ -8,6 +8,8 @@
 - Scrub concrete dev-server identifiers from the public watchdog research note,
   replacing them with placeholders while keeping conclusions and command shapes
   (#337, #339).
+- Factor shared symlink setup for tick entry missing-scope tests in
+  `copilot-review-smart` (#344).
 
 ## 3.0.1
 
