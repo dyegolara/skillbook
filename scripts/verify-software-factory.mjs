@@ -144,6 +144,9 @@ const RUNNING_CONVERSATION_REQUIRED = [
 const RUNNING_CONVERSATION_NOUN = "(?:conversations?|sessions?|neighbou?rs?|places?|terminals?|tabs?)";
 const RUNNING_CONVERSATION_LOCATION = "(?:worktree|work[\\s-]?tree|folder|workspace|directory)";
 const RUNNING_CONVERSATION_CONTEXT = `(?:${RUNNING_CONVERSATION_NOUN}|agents?|${RUNNING_CONVERSATION_LOCATION})`;
+const RUNNING_CONVERSATION_LISTABLE_NOUN = "(?:conversations?|sessions?|agents?)";
+const RUNNING_CONVERSATION_ENUMERATE_ACTION =
+  "(?:list(?:s|ed|ing)?|enumerat(?:e|es|ed|ing)|fetch(?:es|ed|ing)?|quer(?:y|ies|ied|ying)|scan(?:s|ned|ning)?|inspect(?:s|ed|ing)?|discover(?:s|ed|ing)?|catalog(?:s|ed|ing)?|survey(?:s|ed|ing)?|pull(?:s|ed|ing)?|gather(?:s|ed|ing)?|retrieve(?:s|d|ing)?)";
 const RUNNING_CONVERSATION_STAGE_NAMES = `(?:${[...OPENING_NEXT_STAGE_SKILLS, "implement-spec"].join("|")})`;
 const RUNNING_CONVERSATION_LISTING_ACTION =
   "(?:list(?:s|ed|ing)?|enumerat(?:e|es|ed|ing)|fetch(?:es|ed|ing)?|quer(?:y|ies|ied|ying)|read(?:s|ing)?|scan(?:s|ned|ning)?|inspect(?:s|ed|ing)?|discover(?:s|ed|ing)?|dump(?:s|ed|ing)?|collect(?:s|ed|ing)?|show(?:s|n|ing)?|get(?:s|ting)?|see(?:s|ing)?|check(?:s|ed|ing)?|ask(?:s|ed|ing)?|find(?:s|ing)?|search(?:es|ed|ing)?|curl(?:s|ed|ing)?|request(?:s|ed|ing)?|catalog(?:s|ed|ing)?|survey(?:s|ed|ing)?|pull(?:s|ed|ing)?|download(?:s|ed|ing)?|gather(?:s|ed|ing)?|retrieve(?:s|d|ing)?|look(?:s|ed|ing)?\\s+up|lookup)";
@@ -154,7 +157,8 @@ const RUNNING_CONVERSATION_FIRST_ACTION =
   "(?:take|takes|taking|pick|picks|picking|choose|chooses|choosing|select|selects|selecting|use|uses|using|grab|grabs|grabbing|return|returns|returning|claim|claims|claiming|adopt|adopts|adopting)";
 const RUNNING_CONVERSATION_ABSENCE =
   "(?:nothing|no|without|not|none|zero|empty|missing|lack(?:s|ing)?)";
-const RUNNING_CONVERSATION_ATTACHMENT = "(?:attached|work|task|piece|bound|linked|assigned|claimed)";
+const RUNNING_CONVERSATION_ATTACHMENT =
+  "(?:attached|attachment|work|task|piece|bound|linked|assigned|claimed)";
 const RUNNING_CONVERSATION_NEIGHBOR_SUBJECT = `(?:${RUNNING_CONVERSATION_NOUN}|agents?|one\\s+of\\s+them)`;
 
 /** Wrap a pattern fragment in word boundaries. */
@@ -240,6 +244,13 @@ const RUNNING_CONVERSATION_FORBIDDEN = [
           [bound(RUNNING_CONVERSATION_LOCATION), bound(RUNNING_CONVERSATION_LIST_PATTERN)],
           [60],
         ],
+        [
+          [
+            bound(RUNNING_CONVERSATION_ENUMERATE_ACTION),
+            bound(RUNNING_CONVERSATION_LISTABLE_NOUN),
+          ],
+          [80],
+        ],
       ]),
       "i"
     ),
@@ -315,6 +326,14 @@ const RUNNING_CONVERSATION_FORBIDDEN = [
           ],
           [80, 120],
         ],
+        [
+          [bound(RUNNING_CONVERSATION_NEIGHBOR_SUBJECT), "\\b(?:is\\s+)?empty\\b"],
+          [80],
+        ],
+        [
+          ["\\bstop\\b", bound(RUNNING_CONVERSATION_NEIGHBOR_SUBJECT), "\\b(?:is\\s+)?empty\\b"],
+          [80, 80],
+        ],
       ]),
       "i"
     ),
@@ -327,6 +346,9 @@ const RUNNING_CONVERSATION_FORBIDDEN = [
         `\\bopens?\\s+(?:the\\s+|a\\s+|an\\s+)?(?:[\\w-]+\\s+){0,4}(?:session|terminal|tab)s?\\b`,
         `\\bnew\\s+(?:stage\\s+)?(?:session|terminal|tab)s?\\b`,
         `\\bnew\\s+conversation\\s+(?:as|is|a|an)\\s+(?:a\\s+|an\\s+)?(?:session|terminal|tab)\\b`,
+        `\\b(?:start|open)s?\\s+(?:the\\s+)?next\\s+conversation\\s+in\\s+(?:a|an|the)\\s+(?:session|terminal|tab)\\b`,
+        `\\b(?:the\\s+)?new\\s+place\\s+is\\s+(?:a|an|the)\\s+(?:session|terminal|tab)\\b`,
+        `\\bname\\s+(?:the\\s+)?new\\s+place\\s+(?:a|an|the)\\s+(?:session|terminal|tab)\\b`,
       ].join("|"),
       "i"
     ),
@@ -336,15 +358,48 @@ const RUNNING_CONVERSATION_FORBIDDEN = [
 
 // A sentence that tells the stage not to do one of the forbidden behaviors is
 // the stages' own rule, not a regression. The negation has to precede the
-// matched behavior in the same clause; a clause after a semicolon or a
-// conjunction is a new scope. A prohibition that follows the matching clause
-// ("X is forbidden") is also prescriptive.
+// matched behavior in the same clause; a clause after a semicolon, comma, or a
+// conjunction is a new scope — except a leading "Do not …, …, or …" compound,
+// where every comma-separated part stays under that prohibition. A prohibition
+// that immediately follows the matched phrase in the same conjunct ("X is
+// forbidden") is prescriptive; "is forbidden" elsewhere in the sentence does
+// not exempt another match.
 const RUNNING_CONVERSATION_NEGATION =
   /\b(?:do\s+not|don't|does\s+not|doesn't|did\s+not|didn't|must\s+not|mustn't|should\s+not|shouldn't|cannot|can't|never|not\s+to|avoid(?:s|ing)?|forbid(?:s|den|ding)?|prohibit(?:s|ed|ing)?|disallow(?:s|ed|ing)?)\b/i;
 const RUNNING_CONVERSATION_CLAUSE_BOUNDARY =
-  /;\s*|—|--|\b(?:and|but|yet|so|however|whereas|while|though|although)\b/i;
+  /,\s*|;\s*|—|--|\b(?:and|but|yet|so|however|whereas|while|though|although)\b/i;
 const RUNNING_CONVERSATION_POSTFIX_PROHIBITION =
   /\b(?:is|are|be)\s+(?:forbidden|prohibited|not\s+allowed|disallowed)\b|\b(?:forbidden|prohibited)\s+to\b/i;
+
+function runningConversationClauses(sentence) {
+  const spans = [];
+  let start = 0;
+  const boundary = new RegExp(RUNNING_CONVERSATION_CLAUSE_BOUNDARY.source, "gi");
+  let match;
+  while ((match = boundary.exec(sentence)) !== null) {
+    const end = match.index;
+    if (end > start) spans.push({ start, text: sentence.slice(start, end) });
+    start = boundary.lastIndex;
+  }
+  if (start < sentence.length) spans.push({ start, text: sentence.slice(start) });
+  if (spans.length === 0) spans.push({ start: 0, text: sentence });
+  return spans;
+}
+
+function clauseAt(sentence, index) {
+  const clauses = runningConversationClauses(sentence);
+  for (const clause of clauses) {
+    const end = clause.start + clause.text.length;
+    if (index >= clause.start && index < end) return { ...clause, end };
+  }
+  return clauses[clauses.length - 1];
+}
+
+function leadingDoNotCompoundCovers(sentence, matchIndex) {
+  if (!/^\s*(?:do\s+not|don't)\b/i.test(sentence)) return false;
+  const before = sentence.slice(0, matchIndex);
+  return !/(?:;|—|--)\s*|\b(?:but|yet|however|whereas)\b/i.test(before);
+}
 
 export function verifySoftwareFactoryPack(packDir) {
   const problems = [];
@@ -952,13 +1007,13 @@ function openingNextStageSection(text) {
  * with every other block; list markers and headings start a fresh item and a
  * blank line flushes the current one.
  */
-function runningConversationSentences(text) {
+function runningConversationBlocks(text) {
   const blocks = [];
   let block = [];
   let inFence = false;
   const flush = () => {
     if (block.length === 0) return;
-    blocks.push(block.join(" ").replace(/\s+/g, " ").trim());
+    blocks.push({ inFence, text: block.join(" ").replace(/\s+/g, " ").trim() });
     block = [];
   };
   for (const rawLine of text.split("\n")) {
@@ -980,8 +1035,12 @@ function runningConversationSentences(text) {
     block.push(line);
   }
   flush();
+  return blocks;
+}
+
+function runningConversationSentences(text) {
   const sentences = [];
-  for (const item of blocks) {
+  for (const { text: item } of runningConversationBlocks(text)) {
     for (const piece of item.split(/(?<=[.!?])\s+/)) {
       const sentence = piece.trim();
       if (sentence !== "") sentences.push(sentence);
@@ -990,17 +1049,33 @@ function runningConversationSentences(text) {
   return sentences;
 }
 
+/** Prose splits on sentences; fenced blocks stay whole so path dots are not clause breaks. */
+function runningConversationCheckUnits(text) {
+  const units = [];
+  for (const { inFence, text: item } of runningConversationBlocks(text)) {
+    if (inFence) {
+      if (item !== "") units.push(item);
+      continue;
+    }
+    for (const piece of item.split(/(?<=[.!?])\s+/)) {
+      const sentence = piece.trim();
+      if (sentence !== "") units.push(sentence);
+    }
+  }
+  return units;
+}
+
 function isPrescriptivelyNegated(sentence, matchIndex, matchText) {
-  const clausePrefix = sentence
-    .slice(0, matchIndex)
-    .split(RUNNING_CONVERSATION_CLAUSE_BOUNDARY)
-    .pop();
+  if (leadingDoNotCompoundCovers(sentence, matchIndex)) return true;
+  const clause = clauseAt(sentence, matchIndex);
+  const localIndex = matchIndex - clause.start;
+  const clausePrefix = clause.text.slice(0, localIndex);
   const firstWord = /^\s*(\w+)/.exec(matchText)?.[1] ?? "";
   const scope = `${clausePrefix} ${firstWord}`.replace(/\s+/g, " ");
-  return (
-    RUNNING_CONVERSATION_NEGATION.test(scope) ||
-    RUNNING_CONVERSATION_POSTFIX_PROHIBITION.test(sentence)
-  );
+  if (RUNNING_CONVERSATION_NEGATION.test(scope)) return true;
+  const after = clause.text.slice(localIndex + matchText.length);
+  const sameConjunct = after.split(/\band\b/i)[0]?.slice(0, 72) ?? "";
+  return RUNNING_CONVERSATION_POSTFIX_PROHIBITION.test(sameConjunct);
 }
 
 function matchesForbiddenBehavior(sentence, pattern) {
@@ -1012,6 +1087,34 @@ function matchesForbiddenBehavior(sentence, pattern) {
     if (match.index === global.lastIndex) global.lastIndex += 1;
   }
   return false;
+}
+
+function continuationOfLeadingDoNotProhibition(sentence, clauseStart) {
+  if (!/^\s*(?:do\s+not|don't)\b/i.test(sentence)) return false;
+  const before = sentence.slice(0, clauseStart);
+  return !/(?:;|—|--)\s*|\b(?:but|yet|however|whereas)\b/i.test(before);
+}
+
+/** Match forbidden behaviors per clause so ordered patterns cannot span a negation. */
+function sentenceForbidsBehavior(sentence, pattern) {
+  const clauses = runningConversationClauses(sentence);
+  const entries = clauses.length > 0 ? clauses : [{ start: 0, text: sentence }];
+  for (const [index, clause] of entries.entries()) {
+    if (!matchesForbiddenBehavior(clause.text, pattern)) continue;
+    if (index > 0 && continuationOfLeadingDoNotProhibition(sentence, clause.start)) continue;
+    return true;
+  }
+  if (!matchesForbiddenBehavior(sentence, pattern)) return false;
+  if (entries.length === 1) return true;
+  // Comma-spanning ordered patterns (e.g. "Of the conversations, pick the first")
+  // without a leading Do-not / must-not compound that prescriptively covers the rest.
+  if (
+    /^\s*(?:do\s+not|don't)\b/i.test(sentence) ||
+    /^\s*[^,]*\b(?:must\s+not|mustn't)\b/i.test(sentence)
+  ) {
+    return false;
+  }
+  return true;
 }
 
 function checkRunningConversationFlow(problems, packDir) {
@@ -1026,9 +1129,9 @@ function checkRunningConversationFlow(problems, packDir) {
         problems.push(`${label}: running-conversation flow omits "${phrase}"`);
       }
     }
-    const sentences = runningConversationSentences(text);
+    const units = runningConversationCheckUnits(text);
     for (const { pattern, reason } of RUNNING_CONVERSATION_FORBIDDEN) {
-      if (sentences.some((sentence) => matchesForbiddenBehavior(sentence, pattern))) {
+      if (units.some((unit) => sentenceForbidsBehavior(unit, pattern))) {
         problems.push(`${label}: running-conversation flow ${reason}`);
       }
     }

@@ -1941,6 +1941,7 @@ test("rejects a forbidden clause after an unrelated negation in the same sentenc
     "The stage does not guess; it lists the conversations in the folder and takes the first of them.",
     "The stage does not guess, and it lists the conversations in the folder and takes the first of them.",
     "The stage does not guess but lists the conversations in the folder and takes the first of them.",
+    "The stage does not guess, it lists the conversations in the folder and takes the first of them.",
   ]) {
     const problems = verify(
       makeRepo({
@@ -1964,6 +1965,50 @@ test("rejects a forbidden clause after an unrelated negation in the same sentenc
       `${sentence}\n${problems.join("\n")}`
     );
   }
+});
+
+test("rejects listing in a later clause after must not in an earlier clause", () => {
+  const sentence =
+    "The stage must not list conversations, but it lists the conversations in the folder anyway.";
+  const problems = verify(
+    makeRepo({
+      skillOverrides: {
+        "dev-flow": {
+          body: [defaultSkillBody("dev-flow"), sentence].join("\n"),
+        },
+      },
+    })
+  );
+  assert.ok(
+    problems.some((problem) =>
+      problem.includes(
+        "dev-flow/SKILL.md: running-conversation flow lists Kepler agent sessions filtered by the worktree"
+      )
+    ),
+    problems.join("\n")
+  );
+});
+
+test("rejects listing when taking the first is forbidden in another conjunct", () => {
+  const sentence =
+    "It lists the conversations on the worktree and taking the first is forbidden.";
+  const problems = verify(
+    makeRepo({
+      skillOverrides: {
+        "dev-flow": {
+          body: [defaultSkillBody("dev-flow"), sentence].join("\n"),
+        },
+      },
+    })
+  );
+  assert.ok(
+    problems.some((problem) =>
+      problem.includes(
+        "dev-flow/SKILL.md: running-conversation flow lists Kepler agent sessions filtered by the worktree"
+      )
+    ),
+    problems.join("\n")
+  );
 });
 
 test("accepts unrelated prose that mentions first or head -n1 without selecting a conversation", () => {
@@ -2068,6 +2113,79 @@ test("rejects naming the new place as a session in the opening flow", () => {
       )
     )
   );
+});
+
+test("rejects fresh spellings that name the new conversation as a session, terminal, or tab", () => {
+  for (const sentence of [
+    "Start the next conversation in a terminal.",
+    "The new place is a terminal.",
+    "Name the new place a session.",
+    "The new conversation is a tab.",
+  ]) {
+    const problems = verify(
+      makeRepo({
+        skillOverrides: {
+          "dev-flow": {
+            body: [defaultSkillBody("dev-flow"), sentence].join("\n"),
+          },
+        },
+      })
+    );
+    assert.ok(
+      problems.some((problem) =>
+        problem.includes(
+          "dev-flow/SKILL.md: running-conversation flow names the new place as a session, a terminal, or a tab"
+        )
+      ),
+      `${sentence}\n${problems.join("\n")}`
+    );
+  }
+});
+
+test("rejects listing conversations without naming a worktree location", () => {
+  const sentence = "List every conversation before the next stage starts.";
+  const problems = verify(
+    makeRepo({
+      skillOverrides: {
+        "dev-flow": {
+          body: [defaultSkillBody("dev-flow"), sentence].join("\n"),
+        },
+      },
+    })
+  );
+  assert.ok(
+    problems.some((problem) =>
+      problem.includes(
+        "dev-flow/SKILL.md: running-conversation flow lists Kepler agent sessions filtered by the worktree"
+      )
+    ),
+    problems.join("\n")
+  );
+});
+
+test("rejects neighbor stops that use attachment or empty in fresh spellings", () => {
+  for (const sentence of [
+    "When a conversation has no attachment, stop.",
+    "Stop when another conversation is empty.",
+  ]) {
+    const problems = verify(
+      makeRepo({
+        skillOverrides: {
+          "dev-flow": {
+            body: [defaultSkillBody("dev-flow"), sentence].join("\n"),
+          },
+        },
+      })
+    );
+    assert.ok(
+      problems.some((problem) =>
+        problem.includes(
+          "dev-flow/SKILL.md: running-conversation flow stops because a neighbor has nothing attached"
+        )
+      ),
+      `${sentence}\n${problems.join("\n")}`
+    );
+  }
 });
 
 test("rejects naming the next stage as a session, terminal, or tab outside the opening flow", () => {
