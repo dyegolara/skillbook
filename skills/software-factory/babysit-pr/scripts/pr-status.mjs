@@ -17,7 +17,9 @@
  *   ciFailure        any failed check run or status on the head sha
  *   reviewFeedback   CHANGES_REQUESTED reviews, plus review/top-level comments
  *                    from the repo owner or a house agent with no reply or
- *                    later commit addressing them
+ *                    later commit addressing them; a comment carrying the
+ *                    babysit-pr marker is the Stage's own reply, never new
+ *                    feedback
  *   stalledChain     draft PR with no pushes, comments or reviews for 2 hours
  */
 import { spawnSync } from "node:child_process";
@@ -28,6 +30,9 @@ export const MERGEABILITY_RETRY_DELAYS_MS = Object.freeze([1000, 2000, 4000, 800
 
 /** Decision 4: a draft PR with no stage activity for two hours is stalled. */
 export const STALLED_CHAIN_THRESHOLD_MS = 2 * 60 * 60 * 1000;
+
+/** Every PR comment or reply babysit-pr writes carries this marker. */
+export const BABYSIT_PR_MARKER = "<!-- babysit-pr -->";
 
 const PR_VIEW_FIELDS = [
   "number",
@@ -212,6 +217,10 @@ function itemAssociation(item) {
   return item?.authorAssociation ?? item?.author_association ?? "";
 }
 
+function carriesBabysitPrMarker(body) {
+  return String(body ?? "").includes(BABYSIT_PR_MARKER);
+}
+
 function isOwnerOrHouseAgent(item, repoOwner, prAuthor) {
   const login = String(itemLogin(item)).toLowerCase();
   if (!login) return false;
@@ -304,6 +313,7 @@ function readReviewFeedbackSignal({ pr, reviewComments, repo }) {
     const otherMs = other.ms ?? 0;
     const candidateMs = candidate.ms ?? 0;
     if (otherMs <= candidateMs) return false;
+    if (carriesBabysitPrMarker(other.body)) return true;
     if (candidate.kind === "review-comment") {
       if (other.kind !== "review-comment") return false;
       const root = reviewCommentRoot(other.raw, byId);
@@ -323,6 +333,7 @@ function readReviewFeedbackSignal({ pr, reviewComments, repo }) {
 
   const unaddressedComments = [];
   for (const candidate of allComments) {
+    if (carriesBabysitPrMarker(candidate.body)) continue;
     if (!isOwnerOrHouseAgent(candidate.raw, repoOwner, prAuthor)) continue;
     if (candidate.inReplyTo !== null && candidate.inReplyTo !== undefined) continue;
     const candidateMs = candidate.ms ?? 0;

@@ -6,6 +6,7 @@ import { dirname, join } from "node:path";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import {
+  BABYSIT_PR_MARKER,
   MERGEABILITY_RETRY_DELAYS_MS,
   STALLED_CHAIN_THRESHOLD_MS,
   collectPrStatus,
@@ -305,6 +306,63 @@ test("review feedback fires for an unaddressed owner or house-agent comment and 
     }),
   });
   assert.equal(referenced.status.signals.reviewFeedback.active, false);
+});
+
+test("review feedback treats a comment carrying the babysit-pr marker as a reply", async () => {
+  const ownerComment = {
+    id: 30,
+    author: { login: "dyegolara" },
+    authorAssociation: "OWNER",
+    body: "Please fix this",
+    createdAt: "2026-12-16T10:00:00Z",
+    url: "https://example.test/comment/30",
+  };
+  const houseComment = {
+    id: 31,
+    author: { login: "marcus-agent" },
+    authorAssociation: "MEMBER",
+    body: "Requesting a change",
+    createdAt: "2026-12-16T10:05:00Z",
+    url: "https://example.test/comment/31",
+  };
+  const unmarked = await collect({
+    pr: basePr({ author: { login: "dev-master" }, comments: [ownerComment, houseComment] }),
+  });
+  assert.equal(unmarked.status.signals.reviewFeedback.active, true);
+  assert.deepEqual(
+    unmarked.status.signals.reviewFeedback.unaddressedComments.map((comment) => comment.id),
+    [30, 31]
+  );
+
+  const marked = await collect({
+    pr: basePr({
+      author: { login: "dev-master" },
+      comments: [
+        { ...ownerComment, body: `${ownerComment.body} ${BABYSIT_PR_MARKER}` },
+        { ...houseComment, body: `${BABYSIT_PR_MARKER}\n${houseComment.body}` },
+      ],
+    }),
+  });
+  assert.equal(marked.status.signals.reviewFeedback.active, false);
+  assert.deepEqual(marked.status.signals.reviewFeedback.unaddressedComments, []);
+
+  const replied = await collect({
+    pr: basePr({
+      author: { login: "dev-master" },
+      comments: [
+        ownerComment,
+        {
+          id: 32,
+          author: { login: "dyegolara" },
+          authorAssociation: "OWNER",
+          body: `Fixed in commit abc123. ${BABYSIT_PR_MARKER}`,
+          createdAt: "2026-12-16T10:20:00Z",
+        },
+      ],
+    }),
+  });
+  assert.equal(replied.status.signals.reviewFeedback.active, false);
+  assert.deepEqual(replied.status.signals.reviewFeedback.unaddressedComments, []);
 });
 
 test("review feedback clears an inline review comment when a reply or later commit addresses it", async () => {
