@@ -90,7 +90,7 @@ const GRILL_ROUTE = [
   "Decision-forcing findings open the grilling session instead of waiting:",
   "",
   "```bash",
-  'node "<skill-dir>/scripts/open-grill-session.mjs" <spec> \'<re-entry prompt>\'',
+  'node "<skill-dir>/scripts/open-grill-session.mjs" <spec> \'Run the grill-with-spec skill: read grill-with-spec/SKILL.md and follow the Re-entry section.\'',
   "```",
   "",
 ].join("\n");
@@ -243,7 +243,7 @@ const SKILL_LAUNCHES = {
   "dev-flow": ["implement-spec"],
   "code-review-loop": ["dev-flow", "create-pr"],
   "create-pr": ["babysit-pr"],
-  "babysit-pr": ["dev-flow", "implement-spec"],
+  "babysit-pr": ["implement-spec", "code-review-loop", "dev-flow"],
 };
 
 // The Fresh start's decided launch shape: the triple the status snippet echoed
@@ -344,7 +344,7 @@ function defaultSkillBody(name, { includeGrillRoute = true } = {}) {
               `Launch ${stage}:`,
               "",
               "```bash",
-              `node "<skill-dir>/scripts/launch-stage.mjs" ${stage} <spec> 'Run the ${stage} skill.'${flags}`,
+              `node "<skill-dir>/scripts/launch-stage.mjs" ${stage} <spec> 'Run the ${stage} skill: read ${stage}/SKILL.md and follow it.'${flags}`,
               "```",
               "",
             ].join("\n");
@@ -356,11 +356,7 @@ function defaultSkillBody(name, { includeGrillRoute = true } = {}) {
   if (!["code-review-loop", "babysit-pr"].includes(name) || !includeGrillRoute) return launches;
   const stepCall =
     name === "babysit-pr"
-      ? [
-          "Call the Skill tool for `handoff-step` before launching a stage.",
-          "Read implement-spec/SKILL.md, code-review-loop/SKILL.md and dev-flow/SKILL.md.",
-          "",
-        ].join("\n")
+      ? "Call the Skill tool for `handoff-step` before launching a stage.\n"
       : "";
   return `${launches}\n${GRILL_ROUTE}${stepCall ? `${stepCall}\n` : ""}`;
 }
@@ -1892,7 +1888,14 @@ test("rejects create-pr missing the handoff-step call", () => {
   const problems = verifyAgentSteps(
     makeRepo({
       skillOverrides: {
-        "create-pr": { body: "Read babysit-pr/SKILL.md and follow it.\n" },
+        "create-pr": {
+          body: [
+            "```bash",
+            `node "<skill-dir>/scripts/launch-stage.mjs" babysit-pr <spec> 'Run the babysit-pr skill: read babysit-pr/SKILL.md and follow it.'`,
+            "```",
+            "",
+          ].join("\n"),
+        },
       },
     })
   );
@@ -1928,15 +1931,11 @@ test("rejects create-pr whose launch prompt does not read babysit-pr's SKILL.md"
 });
 
 test("rejects a babysit-pr missing the handoff-step call", () => {
-  const problems = verifyAgentSteps(
-    makeRepo({
-      skillOverrides: {
-        "babysit-pr": {
-          body: "Read implement-spec/SKILL.md, code-review-loop/SKILL.md and dev-flow/SKILL.md.\n",
-        },
-      },
-    })
+  const body = defaultSkillBody("babysit-pr").replace(
+    "Call the Skill tool for `handoff-step` before launching a stage.\n",
+    ""
   );
+  const problems = verifyAgentSteps(makeRepo({ skillOverrides: { "babysit-pr": { body } } }));
   assert.ok(
     problems.some((problem) =>
       problem.includes("skills/software-factory/babysit-pr/SKILL.md: does not call the Skill tool for handoff-step")
@@ -1944,22 +1943,35 @@ test("rejects a babysit-pr missing the handoff-step call", () => {
   );
 });
 
-test("rejects a babysit-pr whose launch prompt drops a stage SKILL.md read", () => {
+test("rejects a babysit-pr whose launch prompt drops a stage SKILL.md read even when prose survives", () => {
   const reads = ["implement-spec/SKILL.md", "code-review-loop/SKILL.md", "dev-flow/SKILL.md"];
+  const stages = ["implement-spec", "code-review-loop", "dev-flow"];
   for (const missing of reads) {
+    const fences = stages.map((stage) => {
+      const read = `${stage}/SKILL.md`;
+      const prompt =
+        read === missing
+          ? `Run the ${stage} skill.`
+          : `Run the ${stage} skill: read ${read} and follow it.`;
+      return [
+        "```bash",
+        `node "<skill-dir>/scripts/launch-stage.mjs" ${stage} <spec> '${prompt}'`,
+        "```",
+        "",
+      ].join("\n");
+    });
     const body = [
       "Call the Skill tool for `handoff-step`.",
-      `Read ${reads.filter((read) => read !== missing).join(", ")}.`,
+      `Prose still mentions ${reads.join(", ")}.`,
       "",
+      ...fences,
     ].join("\n");
     const problems = verifyAgentSteps(makeRepo({ skillOverrides: { "babysit-pr": { body } } }));
-    assert.ok(
-      problems.some((problem) =>
-        problem.includes(
-          `skills/software-factory/babysit-pr/SKILL.md: launch prompt does not read ${missing}`
-        )
-      ),
-      `${missing} was not reported`
+    const readProblems = problems.filter((problem) => problem.includes("launch prompt does not read"));
+    assert.deepEqual(
+      readProblems,
+      [`skills/software-factory/babysit-pr/SKILL.md: launch prompt does not read ${missing}`],
+      `${missing} was not reported alone`
     );
   }
 });

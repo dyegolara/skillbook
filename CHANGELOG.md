@@ -36,7 +36,10 @@
   records the handoff, and the pack verifier checks the new stage's pins and
   packaged helpers on every cross-checked surface (#291). The verifier also
   holds `babysit-pr` to the Chain's `handoff-step` call and its three launch
-  prompt reads, as it does every other chain call site (#295).
+  prompt reads, as it does every other chain call site; each call site's reads
+  are checked inside its fenced launch and re-entry snippets, never across the
+  whole text or prose alone, and `code-review-loop`'s re-entry fence carries
+  its `grill-with-spec/SKILL.md` read (#295, #300).
 - The DEV_ENV contract is regenerated for the `BABYSIT_PR` Stage and its
   `babysit-pr` launch name; the glossary counts six chain positions, and the
   book's tables and documentation follow the five chain skills.

@@ -417,6 +417,21 @@ function codeSegments(text) {
   return segments;
 }
 
+/**
+ * The fenced snippets that carry a launch or re-entry prompt: stage-launch
+ * blocks (the launch helper, a node stage launch, or a pinned spawn naming a
+ * stage) plus the `open-grill-session.mjs` re-entry block. Prose and inline
+ * code spans are excluded.
+ */
+function launchPromptSnippets(text, launchStages) {
+  return fencedCodeBlocks(text).filter(
+    (block) =>
+      block.includes("launch-stage.mjs") ||
+      block.includes("open-grill-session.mjs") ||
+      isStageLaunch(block, piSpawnCommands(block), launchStages)
+  );
+}
+
 function piSpawnCommands(block) {
   const commands = [];
   for (const line of block.replace(/\\\n\s*/g, " ").split("\n")) {
@@ -1349,6 +1364,7 @@ export function verifyAgentSteps(packDir) {
   const problems = [];
   const repoRoot = resolve(packDir, "../..");
   const registered = readRegisteredSkills(repoRoot, problems);
+  const launchStages = readLaunchStages(packDir, problems).map((entry) => entry.stage);
 
   for (const step of AGENT_STEPS) {
     const label = `skills/software-factory/${step.name}/SKILL.md`;
@@ -1394,13 +1410,16 @@ export function verifyAgentSteps(packDir) {
       continue;
     }
     const text = readFileSync(file, "utf8");
+    const snippets = launchPromptSnippets(text, launchStages);
     for (const step of caller.calls) {
       if (!text.includes(`Skill tool for \`${step}\``)) {
         problems.push(`${label}: does not call the Skill tool for ${step}`);
       }
     }
     for (const path of caller.reads) {
-      if (!text.includes(path)) problems.push(`${label}: launch prompt does not read ${path}`);
+      if (!snippets.some((snippet) => snippet.includes(path))) {
+        problems.push(`${label}: launch prompt does not read ${path}`);
+      }
     }
     for (const phrase of USER_INVOKED_SKILL_TOOL_CALLS) {
       if (text.includes(phrase)) problems.push(`${label}: still contains "${phrase}"`);
