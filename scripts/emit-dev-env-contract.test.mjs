@@ -86,7 +86,7 @@ function tempRoot() {
 /** An empty git repo with the given package.json, by default one naming this repo. The origin remote is not the source of `source.repo`. */
 function gitRoot(packageJson = `${JSON.stringify({ repository: REPOSITORY_FIXTURE })}\n`) {
   const root = tempRoot();
-  const initialized = spawnSync("git", ["init"], { cwd: root, encoding: "utf8" });
+  const initialized = spawnSync("git", ["init", "-b", "main"], { cwd: root, encoding: "utf8" });
   assert.equal(initialized.status, 0, initialized.stderr);
   writeInto(root, "package.json", packageJson);
   return root;
@@ -135,8 +135,14 @@ function sourceTouchingCommit() {
 test("the committed artifact records the source-touching commit on this history", () => {
   const { source } = readCommitted();
   assert.equal(source.repo, "dyegolara/skillbook");
-  assert.equal(source.commit, sourceTouchingCommit());
   assert.equal(source.sha256, sourceDigest(readFileSync(join(ROOT, SOURCE_PATH), "utf8")));
+
+  const known = spawnSync("git", ["cat-file", "-e", `${source.commit}^{commit}`], { cwd: ROOT });
+  if (known.status === 0) {
+    assert.equal(source.commit, sourceTouchingCommit());
+  } else {
+    assert.deepEqual(checkContract({ root: ROOT }), { ok: true, problems: [] });
+  }
 
   const before = readFileSync(CONTRACT_PATH, "utf8");
   const emitted = spawnSync(process.execPath, [CLI], {
@@ -410,6 +416,47 @@ test("a hand edit fails: a faked definition-file digest is drift the comparison 
     problems.some((problem) => problem.startsWith("source.files[1].sha256")),
     problems.join("\n")
   );
+});
+
+test("squash merge end to end: an absent branch commit stays green and emit is a no-op", () => {
+  const root = gitRoot();
+  writeDefinitionFiles(root);
+  commitPath(root, SOURCE_PATH, "main pins");
+  commitPath(root, AGENT_COMMANDS_PATH, "main agent commands");
+  const branch = spawnSync("git", ["checkout", "-b", "feature"], { cwd: root, encoding: "utf8" });
+  assert.equal(branch.status, 0, branch.stderr);
+
+  const pins = readFileSync(join(ROOT, SOURCE_PATH), "utf8");
+  const bumped = `${pins}\n`;
+  writeInto(root, SOURCE_PATH, bumped);
+  const branchEmitCommit = commitPath(root, SOURCE_PATH, "feature pins");
+
+  generateContract({ root });
+  commitPath(root, CONTRACT_FILE, "feature contract");
+  const afterBranchEmit = readFileSync(join(root, CONTRACT_FILE), "utf8");
+  const branchArtifact = JSON.parse(afterBranchEmit);
+  assert.equal(branchArtifact.source.commit, branchEmitCommit);
+
+  const back = spawnSync("git", ["checkout", "main"], { cwd: root, encoding: "utf8" });
+  assert.equal(back.status, 0, back.stderr);
+  const squash = spawnSync("git", ["merge", "--squash", "feature"], { cwd: root, encoding: "utf8" });
+  assert.equal(squash.status, 0, squash.stderr);
+  const squashCommit = spawnSync("git", [...identity, "commit", "-m", "squash feature"], {
+    cwd: root,
+    encoding: "utf8",
+  });
+  assert.equal(squashCommit.status, 0, squashCommit.stderr);
+
+  const drop = spawnSync("git", ["branch", "-D", "feature"], { cwd: root, encoding: "utf8" });
+  assert.equal(drop.status, 0, drop.stderr);
+  spawnSync("git", ["reflog", "expire", "--expire=now", "--all"], { cwd: root, encoding: "utf8" });
+  spawnSync("git", ["gc", "--prune=now"], { cwd: root, encoding: "utf8" });
+  const absent = spawnSync("git", ["cat-file", "-e", `${branchEmitCommit}^{commit}`], { cwd: root });
+  assert.notEqual(absent.status, 0, "the branch emit commit must be gone after squash and gc");
+
+  assert.deepEqual(checkContract({ root }), { ok: true, problems: [] });
+  generateContract({ root });
+  assert.equal(readFileSync(join(root, CONTRACT_FILE), "utf8"), afterBranchEmit);
 });
 
 test("a squashed history passes: an absent recorded commit is provenance, not drift", () => {

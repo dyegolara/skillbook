@@ -59,8 +59,12 @@
  * pointer cannot be re-authenticated after history is rewritten. That is why
  * the digests exist.
  * Regenerating on any tree of the same history produces no diff by itself,
- * because `source.commit` follows the source file rather than HEAD. A hand
- * edit fails with a concrete diff. The check never writes.
+ * because `source.commit` follows the source file rather than HEAD. After a
+ * squash merge the committed artifact may still name a branch commit that is
+ * not on this checkout; when every digest matches today's Definition bytes and
+ * the check is clean, emit leaves that provenance pointer in place instead of
+ * restamping to `git log -1` on the pins file. A hand edit fails with a
+ * concrete diff. The check never writes.
  */
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -561,6 +565,14 @@ export function checkContract({ root = REPO_ROOT } = {}) {
 }
 
 export function generateContract({ root = REPO_ROOT } = {}) {
+  const path = join(root, CONTRACT_FILE);
+  const check = checkContract({ root });
+  if (existsSync(path) && check.ok) {
+    const { source } = JSON.parse(readFileSync(path, "utf8"));
+    console.log(`[OK  ] ${CONTRACT_FILE} unchanged (source commit ${source.commit})`);
+    return;
+  }
+
   const commit = sourceTouchingCommit(root);
   const source = readFileSync(join(root, SOURCE_PATH), "utf8");
   assertSourceMatchesCommit(root, commit, source);
@@ -568,7 +580,6 @@ export function generateContract({ root = REPO_ROOT } = {}) {
   const files = readDefinitionFiles(root);
   const sha256 = files[0].sha256;
   const contract = buildContract({ repo, path: SOURCE_PATH, commit, sha256, files });
-  const path = join(root, CONTRACT_FILE);
   mkdirSync(dirname(path), { recursive: true });
   writeFileSync(path, serializeContract(contract));
   console.log(`[OK  ] wrote ${CONTRACT_FILE} (source commit ${commit})`);
