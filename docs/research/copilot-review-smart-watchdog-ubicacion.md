@@ -3,7 +3,7 @@
 > Nota posterior: `CONTEXT.md` se renombró a `GLOSSARY.md` al redactar el spec.
 > Las citas a `CONTEXT.md` en este informe apuntan al mismo contenido.
 
-Fecha: 2026-10-10. Ambiente probado: el contenedor donde corre esta sesión (`hostname e1e7f6f50788`, usuario `dojomojocasahouse`).
+Fecha: 2026-10-10. Ambiente probado: el contenedor donde corre esta sesión (`hostname <container>`, usuario `<dev-user>`).
 Repo y rama de la investigación: skillbook, `kepler/research-cuando-se-ejecuta`.
 Cada afirmación lleva su fuente primaria (ruta + línea, URL oficial, herramienta MCP observada o salida de comando verificada en este ambiente).
 
@@ -14,7 +14,7 @@ No existe convención para notas de investigación, así que se creó `docs/rese
 
 ## Respuesta corta
 
-1. **Dónde corre:** donde tú lo invocas. El skill no instala ningún daemon global: cada tick es un proceso `node` hijo del runtime del agente, y el Listener es otro proceso `node` que tú levantas en primer plano (`--serve`) o separado (`--daemon`). En un ambiente como este, eso significa **dentro de este mismo contenedor dev-server**, con el usuario `dojomojocasahouse`, sin systemd, sin cron y sin Docker adentro. Cada dev-server es un contenedor separado: si lo levantas aquí, solo existe aquí.
+1. **Dónde corre:** donde tú lo invocas. El skill no instala ningún daemon global: cada tick es un proceso `node` hijo del runtime del agente, y el Listener es otro proceso `node` que tú levantas en primer plano (`--serve`) o separado (`--daemon`). En un ambiente como este, eso significa **dentro de este mismo contenedor dev-server**, con el usuario `<dev-user>`, sin systemd, sin cron y sin Docker adentro. Cada dev-server es un contenedor separado: si lo levantas aquí, solo existe aquí.
 2. **¿Se puede vigilar en una terminal de Kepler?** **Sí.** No existe herramienta MCP para terminales (catálogo `kepler-workspace` observado en esta sesión, sin ninguna operación de terminal), pero la API HTTP local de Kepler sí expone terminales y fue verificada por prueba directa en este ambiente. Creas una terminal atada a esta tarea, le inyectas el comando del Listener o del tick, y su buffer es el log en vivo visible en la UI de Kepler.
 
 ## 1. Qué es el "watchdog process": dos procesos, no uno
@@ -61,17 +61,17 @@ Puerto y endpoint: por defecto bind `127.0.0.1:8787`, `GET /healthz` (liveness +
 
 Todo lo de esta sección se verificó con comandos en esta sesión el 2026-10-10 (salidas completas en la transcripción de la sesión; aquí el resumen con la evidencia):
 
-- **Es un contenedor, no una VM con systemd.** `/.dockerenv` existe; `mount` muestra `overlay` de `containerd`; `hostname` es `e1e7f6f50788` (id de contenedor); PID 1 es `sshd`, no systemd; `systemctl status` responde `System has not been booted with systemd as init system`. No hay binarios `docker`, `podman` ni `crontab` adentro.
-- **El agente vive en ese contenedor.** `ps aux` muestra el servidor Kepler (`/config/.kepler-server/server/index.js`), varios `opencode acp` y los puentes MCP `gk … mcp --host=opencode`. La herramienta bash de esta sesión corre como hijo de ese runtime (`/bin/bash -c …` bajo el usuario `dojomojocasahouse`).
-- **Usuario y home compartido.** `whoami` = `dojomojocasahouse`, `HOME=/config`. Por eso el estado por defecto del monitor es `/config/.cache/pr-monitor/…`, compartido por todos los worktrees de este contenedor (evidencia: `~/.cache/pr-monitor/state.json` ya contenía el tick del PR `dyegolara/dashboard#12` corrido desde otra sesión — ver sección 4).
-- **Cada dev-server = un contenedor hermano.** `/config` está montado desde el host (`/dev/vdb1 on /config`), y los worktrees cuelgan de `/config/kepler/worktrees/`. La red del contenedor es propia (`172.17.0.2`). Un proceso `node` levantado aquí solo existe en este contenedor: no lo ves desde otro dev-server salvo por efectos externos (comentarios en GitHub, Hooks registrados).
-- **Variables Kepler de la sesión:** `TERM_PROGRAM=Kepler`, `KEPLER_SESSION_ID=41db7ecc-…`, `KEPLER_TASK_ID=684da629-…`, `KEPLER_WORKTREE_ID=ba0a4702198c623b`, `KEPLER_REPO_ID=8f5ba174-…` (salida de `env`). El bind por defecto del Listener (`127.0.0.1`) solo es alcanzable dentro del contenedor; GitHub necesita una URL pública (Tailscale Funnel, ngrok, cloudflared o proxy inverso — `resources/deploy/README.md:28-37`, recetas en `resources/deploy/ingress/`, p. ej. `ingress/tailscale-funnel.md:1-21`). Sin endpoint público, el modo correcto es cron (`SKILL.md:182-183`, `SKILL.md:307-327`).
+- **Es un contenedor, no una VM con systemd.** `/.dockerenv` existe; `mount` muestra `overlay` de `containerd`; `hostname` es `<container>` (id de contenedor); PID 1 es `sshd`, no systemd; `systemctl status` responde `System has not been booted with systemd as init system`. No hay binarios `docker`, `podman` ni `crontab` adentro.
+- **El agente vive en ese contenedor.** `ps aux` muestra el servidor Kepler (`<home>/.kepler-server/server/index.js`), varios `opencode acp` y los puentes MCP `gk … mcp --host=opencode`. La herramienta bash de esta sesión corre como hijo de ese runtime (`/bin/bash -c …` bajo el usuario `<dev-user>`).
+- **Usuario y home compartido.** `whoami` = `<dev-user>`, `HOME=<home>`. Por eso el estado por defecto del monitor es `<home>/.cache/pr-monitor/…`, compartido por todos los worktrees de este contenedor (evidencia: `~/.cache/pr-monitor/state.json` ya contenía el tick del PR `dyegolara/dashboard#12` corrido desde otra sesión — ver sección 4).
+- **Cada dev-server = un contenedor hermano.** `<home>` está montado desde el host (`<disk-device> on <home>`), y los worktrees cuelgan de `<worktrees-root>/`. La red del contenedor es propia (`<bridge-address>`). Un proceso `node` levantado aquí solo existe en este contenedor: no lo ves desde otro dev-server salvo por efectos externos (comentarios en GitHub, Hooks registrados).
+- **Variables Kepler de la sesión:** `TERM_PROGRAM=Kepler`, `KEPLER_SESSION_ID=<kepler-session-id>`, `KEPLER_TASK_ID=<kepler-task-id>`, `KEPLER_WORKTREE_ID=<kepler-worktree-id>`, `KEPLER_REPO_ID=<kepler-repo-id>` (salida de `env`). El bind por defecto del Listener (`127.0.0.1`) solo es alcanzable dentro del contenedor; GitHub necesita una URL pública (Tailscale Funnel, ngrok, cloudflared o proxy inverso — `resources/deploy/README.md:28-37`, recetas en `resources/deploy/ingress/`, p. ej. `ingress/tailscale-funnel.md:1-21`). Sin endpoint público, el modo correcto es cron (`SKILL.md:182-183`, `SKILL.md:307-327`).
 
-**Consecuencia directa para la pregunta:** si ejecutas el skill desde una sesión de agente en este dev-server, el watchdog corre **en este contenedor (`e1e7f6f50788`), bajo `dojomojocasahouse`, como descendiente del proceso `opencode acp`**, con cwd en el worktree desde donde lo lanzaste y estado en `/config/.cache/pr-monitor/`. Con `--serve` muere con tu sesión; con `--daemon`/systemd/Docker sobrevive según el supervisor que elijas (tabla de sección 2). **No es visible desde Kepler como objeto propio**: Kepler lista sesiones y terminales, no procesos arbitrarios (ver sección 5).
+**Consecuencia directa para la pregunta:** si ejecutas el skill desde una sesión de agente en este dev-server, el watchdog corre **en este contenedor (`<container>`), bajo `<dev-user>`, como descendiente del proceso `opencode acp`**, con cwd en el worktree desde donde lo lanzaste y estado en `<home>/.cache/pr-monitor/`. Con `--serve` muere con tu sesión; con `--daemon`/systemd/Docker sobrevive según el supervisor que elijas (tabla de sección 2). **No es visible desde Kepler como objeto propio**: Kepler lista sesiones y terminales, no procesos arbitrarios (ver sección 5).
 
 ## 4. Evidencia en vivo de que el tick corre en-sesión
 
-La sesión `kepler-session:12e87875-3f87-483f-b9a5-c95ee6e7294e` ("Copilot review watchdog for dashboard PR 12", leída vía `kepler-workspace_session_read`) ejecutó un tick con alcance `dyegolara/dashboard#12` y reportó `action: wait` por falta de `OPENROUTER_API_KEY` más la guardia de trabajo activo (< 3 h desde el último commit). El rastro en disco lo confirma: `/config/.cache/pr-monitor/state.json` contiene la entrada `dyegolara/dashboard#12` con `llm_failures: 1` y `last_head_sha: cfb4d6d…` (leído con `cat` en esta sesión). Esto prueba el modelo de ejecución: el agente corre `node pr_monitor.mjs` como subproceso propio, en el contenedor, con el home compartido.
+La sesión `<kepler-session-id>` ("Copilot review watchdog for dashboard PR 12", leída vía `kepler-workspace_session_read`) ejecutó un tick con alcance `dyegolara/dashboard#12` y reportó `action: wait` por falta de `OPENROUTER_API_KEY` más la guardia de trabajo activo (< 3 h desde el último commit). El rastro en disco lo confirma: `<home>/.cache/pr-monitor/state.json` contiene la entrada `dyegolara/dashboard#12` con `llm_failures: 1` y `last_head_sha: cfb4d6d…` (leído con `cat` en esta sesión). Esto prueba el modelo de ejecución: el agente corre `node pr_monitor.mjs` como subproceso propio, en el contenedor, con el home compartido.
 
 ## 5. ¿Se puede abrir en una terminal de Kepler para vigilarlo? Sí
 
@@ -81,13 +81,13 @@ Catálogo `kepler-workspace` observado en esta sesión (fuente primaria: la list
 
 ### 5.2. Lo que SÍ existe: API HTTP local de terminales (verificada por prueba)
 
-Fuente documental: `skills/software-factory/docs/kepler-api.md:1-26` (nota: vive en otro worktree, `skillbook-grill-docs-necesitamos-asegurarnos-8f5ba174`, trabajo aún no fusionado a `main` al momento de escribir; se cita como fuente secundaria interna y por eso se re-verificó todo por prueba directa).
+Fuente documental: `skills/software-factory/docs/kepler-api.md:1-26` (nota: vive en otro worktree, `<other-worktree-dir>`, trabajo aún no fusionado a `main` al momento de escribir; se cita como fuente secundaria interna y por eso se re-verificó todo por prueba directa).
 
 Verificación propia en este ambiente (2026-10-10, comandos `curl` contra la API local):
 
-- Base en `~/.kepler-server/data/server.host` + `server.port` (aquí `127.0.0.1:36325`; el puerto cambia entre arranques — leer siempre los archivos, nunca fijarlo). El helper la resuelve así (`launch-stage.mjs:72-79`).
-- `GET /terminal/list` devuelve el arreglo de terminales con `id`, `label`, `worktreePath`, `repoId`, `worktreeId`, `taskId`, `exited`, `closing` (probado: lista 9+ terminales, p. ej. `chain #55: status` `544749d8-…`).
-- `POST /terminal/start` crea una terminal atada a `repoId` + `worktreeId` + `taskId` + `worktreePath` (los cuatro requeridos) más `label`/`shell` opcionales. `POST /terminal/input` con `{terminalId, input}` teclea en su bash (PTY real; `\n` ejecuta). `GET /terminal/buffer?terminalId=…` devuelve el scrollback como **string JSON desnudo** con escapes ANSI (probado: el buffer de `544749d8-…` muestra el loop de status corriendo en `e1e7f6f50788`, mismo host que esta sesión — prueba de que las terminales Kepler corren **en este mismo contenedor**).
+- Base en `~/.kepler-server/data/server.host` + `server.port` (aquí `127.0.0.1:<ephemeral-api-port>`; el puerto cambia entre arranques — leer siempre los archivos, nunca fijarlo). El helper la resuelve así (`launch-stage.mjs:72-79`).
+- `GET /terminal/list` devuelve el arreglo de terminales con `id`, `label`, `worktreePath`, `repoId`, `worktreeId`, `taskId`, `exited`, `closing` (probado: lista 9+ terminales, p. ej. `chain #55: status` `<terminal-id>`).
+- `POST /terminal/start` crea una terminal atada a `repoId` + `worktreeId` + `taskId` + `worktreePath` (los cuatro requeridos) más `label`/`shell` opcionales. `POST /terminal/input` con `{terminalId, input}` teclea en su bash (PTY real; `\n` ejecuta). `GET /terminal/buffer?terminalId=…` devuelve el scrollback como **string JSON desnudo** con escapes ANSI (probado: el buffer de `<terminal-id>` muestra el loop de status corriendo en `<container>`, mismo host que esta sesión — prueba de que las terminales Kepler corren **en este mismo contenedor**).
 - Sin autenticación en loopback (misma fuente, verificada implícitamente: los `curl` sin token funcionaron).
 - Receta de descubrimiento si la API cambia: `kepler-api.md:49-70` (rutas en el bundle JS de la UI, errores de validación que nombran campos requeridos).
 
@@ -95,42 +95,42 @@ El helper `skills/software-factory/scripts/launch-stage.mjs:1-25,90-94` (mismo w
 
 ### 5.3. Cómo hacerlo: comandos concretos para ESTA tarea
 
-Ids de esta tarea (de `env` en esta sesión): `repoId=8f5ba174-47dd-40fd-858b-326c45c8c503`, `worktreeId=ba0a4702198c623b`, `taskId=684da629-70c3-49f9-91e6-142fbf963e56`, `worktreePath=/config/kepler/worktrees/skillbook-research-cuando-se-ejecuta-8f5ba174`.
+Ids de esta tarea (de `env` en esta sesión): `repoId=<kepler-repo-id>`, `worktreeId=<kepler-worktree-id>`, `taskId=<kepler-task-id>`, `worktreePath=<worktrees-root>/<worktree-dir>`.
 
 ```bash
 API="http://$(cat ~/.kepler-server/data/server.host):$(cat ~/.kepler-server/data/server.port)"
 
 # 1. Crear la terminal atada a esta tarea (los 4 ids son obligatorios)
 curl -s "$API/terminal/start" -H 'Content-Type: application/json' -d '{
-  "repoId": "8f5ba174-47dd-40fd-858b-326c45c8c503",
-  "worktreeId": "ba0a4702198c623b",
-  "taskId": "684da629-70c3-49f9-91e6-142fbf963e56",
-  "worktreePath": "/config/kepler/worktrees/skillbook-research-cuando-se-ejecuta-8f5ba174",
+  "repoId": "<kepler-repo-id>",
+  "worktreeId": "<kepler-worktree-id>",
+  "taskId": "<kepler-task-id>",
+  "worktreePath": "<worktrees-root>/<worktree-dir>",
   "label": "copilot-watchdog: listener",
   "shell": "/bin/bash",
   "cols": 118, "rows": 30
 }'
-# → {"terminalId": "<id>"} (guardar el id)
+# → {"terminalId": "<terminal-id>"} (guardar el id)
 
 # 2a. Vigilar el Listener en primer plano (ver log en vivo en la UI de Kepler)
 curl -s "$API/terminal/input" -H 'Content-Type: application/json' -d "{
-  \"terminalId\": \"<id>\",
-  \"input\": \"cd /config/kepler/worktrees/skillbook-research-cuando-se-ejecuta-8f5ba174 && PR_MONITOR_REPOS=\\\"owner/repo\\\" PR_MONITOR_WEBHOOK_SECRET=\\\"$(openssl rand -hex 32)\\\" node skills/engineering/copilot-review-smart/pr_monitor_webhook.mjs --serve --keep-alive\n\"
+  \"terminalId\": \"<terminal-id>\",
+  \"input\": \"cd <worktrees-root>/<worktree-dir> && PR_MONITOR_REPOS=\\\"owner/repo\\\" PR_MONITOR_WEBHOOK_SECRET=\\\"$(openssl rand -hex 32)\\\" node skills/engineering/copilot-review-smart/pr_monitor_webhook.mjs --serve --keep-alive\n\"
 }"
 
 # 2b. Alternativa: loop de ticks de un solo PR (sin webhook público)
 curl -s "$API/terminal/input" -H 'Content-Type: application/json' -d "{
-  \"terminalId\": \"<id>\",
-  \"input\": \"cd /config/kepler/worktrees/skillbook-research-cuando-se-ejecuta-8f5ba174 && while true; do DRY_RUN=1 PR_MONITOR_REPOS=\\\"owner/repo\\\" node skills/engineering/copilot-review-smart/pr_monitor.mjs; sleep 3600; done\n\"
+  \"terminalId\": \"<terminal-id>\",
+  \"input\": \"cd <worktrees-root>/<worktree-dir> && while true; do DRY_RUN=1 PR_MONITOR_REPOS=\\\"owner/repo\\\" node skills/engineering/copilot-review-smart/pr_monitor.mjs; sleep 3600; done\n\"
 }"
 
 # 3. Leer el log desde cualquier sesión (el buffer es el log de la etapa)
-curl -s "$API/terminal/buffer?terminalId=<id>" | python3 -c "import json,sys,re; print(re.sub(r'\x1b\[[0-9;?]*[a-zA-Z]','',json.loads(sys.stdin.read()))[-3000:])"
+curl -s "$API/terminal/buffer?terminalId=<terminal-id>" | python3 -c "import json,sys,re; print(re.sub(r'\x1b\[[0-9;?]*[a-zA-Z]','',json.loads(sys.stdin.read()))[-3000:])"
 ```
 
 Notas operativas (todas con fuente):
 
-- La terminal aparece en la UI de Kepler bajo esta tarea y su buffer es el log persistente de la etapa (patrón ya usado por el chain #55: terminales `chain #55: status/dev-flow/…` listadas en `GET /terminal/list`, sesión `kepler-session:7ea0feb5-…`).
+- La terminal aparece en la UI de Kepler bajo esta tarea y su buffer es el log persistente de la etapa (patrón ya usado por el chain #55: terminales `chain #55: status/dev-flow/…` listadas en `GET /terminal/list`, sesión `<kepler-session-id>`).
 - `--serve` en primer plano ata la vida del Listener a la terminal: si la cierras, muere (`POST /terminal/close` con `{terminalId}`). Para que sobreviva al cierre, usa `--daemon` dentro de la misma terminal (pid + log en `~/.cache/pr-monitor/`, `listener/src/daemon.mjs:137-178`) o el loop `while` de 2b.
 - Sustituye `owner/repo` por los repos vigilados (el skill nunca los asume por defecto: `SKILL.md:38-40`, `pr_monitor.mjs:140-158`). Guarda `PR_MONITOR_WEBHOOK_SECRET` y `OPENROUTER_API_KEY` fuera del buffer (env file `~/.pr-monitor.env`, cfr. `pr_monitor.mjs:192-207`).
 - Para webhook real necesitas además registrar el Hook (`--setup-hooks`, que verifica la URL pública y espera el `ping` de GitHub: `listener/src/cli.mjs:213-239`) y una URL pública que llegue al contenedor (sección 3). Sin ella, usa 2b.
@@ -152,9 +152,9 @@ systemctl status 2>&1 | head -2; command -v docker podman crontab || echo "sin d
 env | grep -E '^(KEPLER|TERM_PROGRAM|HOME|PWD)=' | sort
 
 # B. El tick corre aquí mismo como hijo del agente (prueba seca, no publica nada)
-cd /config/kepler/worktrees/skillbook-research-cuando-se-ejecuta-8f5ba174
+cd <worktrees-root>/<worktree-dir>
 DRY_RUN=1 PR_MONITOR_REPOS="owner/repo" node skills/engineering/copilot-review-smart/pr_monitor.mjs; echo "exit=$?"
-ls -la /config/.cache/pr-monitor/   # estado compartido del contenedor
+ls -la <home>/.cache/pr-monitor/   # estado compartido del contenedor
 
 # C. La API de terminales existe y enumera (puerto dinámico: leer archivos)
 API="http://$(cat ~/.kepler-server/data/server.host):$(cat ~/.kepler-server/data/server.port)"
@@ -167,7 +167,7 @@ curl -s "$API/agent/sessions" | head -c 200  # sesiones ≠ terminales
 
 ## 7. Límites y cosas sin fuente primaria
 
-- **Orquestador de dev-servers:** desde adentro del contenedor no hay fuente primaria de cuántos dev-servers existen ni de quién los crea (sin API del orquestador, sin `docker`, sin manifiesto). "Tengo varios" se toma del operador; lo verificado es que este es uno (`e1e7f6f50788`) y que el estado en `/config/.cache` es por contenedor.
+- **Orquestador de dev-servers:** desde adentro del contenedor no hay fuente primaria de cuántos dev-servers existen ni de quién los crea (sin API del orquestador, sin `docker`, sin manifiesto). "Tengo varios" se toma del operador; lo verificado es que este es uno (`<container>`) y que el estado en `<home>/.cache` es por contenedor.
 - **Alcanzabilidad pública de este dev-server:** depende del networking del operador (Funnel/túnel/proxy). El skill solo exige `PR_MONITOR_PUBLIC_URL` y verifica el `ping` antes de declarar éxito (`listener/src/cli.mjs:213-239`); no se probó exponer este contenedor concreto.
-- **`kepler-api.md` y `launch-stage.mjs` citados** viven en el worktree `skillbook-grill-docs-necesitamos-asegurarnos-8f5ba174`, no fusionado a `main` al escribir esto. Se usaron como pista y cada endpoint citado se re-verificó por prueba directa (sección 5.2); si Kepler sube de build, re-verificar con la receta de `kepler-api.md:49-70`.
-- **Puertos:** el `36325` visto es efímero; el `8787` del Listener es el default configurable (`PR_MONITOR_WEBHOOK_PORT`). Leer siempre `~/.kepler-server/data/server.port` y no fijar valores.
+- **`kepler-api.md` y `launch-stage.mjs` citados** viven en el worktree `<other-worktree-dir>`, no fusionado a `main` al escribir esto. Se usaron como pista y cada endpoint citado se re-verificó por prueba directa (sección 5.2); si Kepler sube de build, re-verificar con la receta de `kepler-api.md:49-70`.
+- **Puertos:** el `<ephemeral-api-port>` visto es efímero; el `8787` del Listener es el default configurable (`PR_MONITOR_WEBHOOK_PORT`). Leer siempre `~/.kepler-server/data/server.port` y no fijar valores.
