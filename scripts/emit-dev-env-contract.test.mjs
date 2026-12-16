@@ -71,6 +71,20 @@ function writeAgentCommands(root) {
   writeInto(root, AGENT_COMMANDS_PATH, readFileSync(join(ROOT, AGENT_COMMANDS_PATH), "utf8"));
 }
 
+/** Whether `sha` resolves to a commit object in a fixture or checkout root. */
+function commitObjectPresent(root, sha) {
+  const result = spawnSync("git", ["cat-file", "-e", `${sha}^{commit}`], { cwd: root });
+  return result.status === 0;
+}
+
+/** Assert the contract check is clean; return the full result (includes `sourceCommit` when ok). */
+function expectCleanCheck(root = ROOT) {
+  const result = checkContract({ root });
+  assert.equal(result.ok, true);
+  assert.deepEqual(result.problems, []);
+  return result;
+}
+
 /** The CLI's environment without the chain pins a parent session exports. */
 function cleanEnv() {
   return Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith("DEV_ENV_")));
@@ -127,7 +141,7 @@ test("the committed artifact records the source-touching commit on this history"
   assert.equal(source.repo, "dyegolara/skillbook");
   assert.equal(source.sha256, sourceDigest(readFileSync(join(ROOT, SOURCE_PATH), "utf8")));
 
-  assert.deepEqual(checkContract({ root: ROOT }), { ok: true, problems: [] });
+  expectCleanCheck(ROOT);
 
   const before = readFileSync(CONTRACT_PATH, "utf8");
   const emitted = spawnSync(process.execPath, [CLI], {
@@ -191,7 +205,7 @@ test("buildContract records the source object it was given", () => {
 });
 
 test("checkContract reports the committed artifact clean", () => {
-  assert.deepEqual(checkContract({ root: ROOT }), { ok: true, problems: [] });
+  expectCleanCheck(ROOT);
 });
 
 test("checkContract reports a missing artifact", () => {
@@ -296,7 +310,7 @@ test("regeneration is idempotent and the check never rewrites the artifact", () 
   assert.equal(first, readFileSync(CONTRACT_PATH, "utf8"));
 
   const before = statSync(CONTRACT_PATH);
-  assert.deepEqual(checkContract({ root: ROOT }), { ok: true, problems: [] });
+  expectCleanCheck(ROOT);
   const afterCheck = statSync(CONTRACT_PATH);
   assert.equal(readFileSync(CONTRACT_PATH, "utf8"), first);
   assert.equal(afterCheck.mtimeMs, before.mtimeMs);
@@ -311,8 +325,7 @@ test("source.commit is a full SHA and, when available, records the source file t
 
   // Provenance is verified when the object is available. After a squash merge
   // it may be absent; the body comparison is the drift guard in that case.
-  const known = spawnSync("git", ["cat-file", "-e", `${source.commit}^{commit}`], { cwd: ROOT });
-  if (known.status === 0) {
+  if (commitObjectPresent(ROOT, source.commit)) {
     const shown = spawnSync("git", ["show", `${source.commit}:${SOURCE_PATH}`], {
       cwd: ROOT,
       encoding: "utf8",
@@ -432,8 +445,7 @@ test("squash merge end to end: a present branch commit stays green when the bran
   });
   assert.equal(squashCommit.status, 0, squashCommit.stderr);
 
-  const present = spawnSync("git", ["cat-file", "-e", `${branchEmitCommit}^{commit}`], { cwd: root });
-  assert.equal(present.status, 0, present.stderr);
+  assert.ok(commitObjectPresent(root, branchEmitCommit));
   const ancestor = spawnSync("git", ["merge-base", "--is-ancestor", branchEmitCommit, "HEAD"], { cwd: root });
   assert.notEqual(ancestor.status, 0, "the branch emit commit must not be on main's history after squash");
   const logOnPins = spawnSync("git", ["log", "-1", "--format=%H", "--", SOURCE_PATH], {
@@ -443,7 +455,7 @@ test("squash merge end to end: a present branch commit stays green when the bran
   assert.equal(logOnPins.status, 0, logOnPins.stderr);
   assert.notEqual(branchEmitCommit, logOnPins.stdout.trim());
 
-  assert.deepEqual(checkContract({ root }), { ok: true, problems: [] });
+  expectCleanCheck(root);
   generateContract({ root });
   assert.equal(readFileSync(join(root, CONTRACT_FILE), "utf8"), afterBranchEmit);
 });
@@ -481,10 +493,9 @@ test("squash merge end to end: an absent branch commit stays green and emit is a
   assert.equal(drop.status, 0, drop.stderr);
   spawnSync("git", ["reflog", "expire", "--expire=now", "--all"], { cwd: root, encoding: "utf8" });
   spawnSync("git", ["gc", "--prune=now"], { cwd: root, encoding: "utf8" });
-  const absent = spawnSync("git", ["cat-file", "-e", `${branchEmitCommit}^{commit}`], { cwd: root });
-  assert.notEqual(absent.status, 0, "the branch emit commit must be gone after squash and gc");
+  assert.ok(!commitObjectPresent(root, branchEmitCommit), "the branch emit commit must be gone after squash and gc");
 
-  assert.deepEqual(checkContract({ root }), { ok: true, problems: [] });
+  expectCleanCheck(root);
   generateContract({ root });
   assert.equal(readFileSync(join(root, CONTRACT_FILE), "utf8"), afterBranchEmit);
 });
@@ -497,10 +508,9 @@ test("a squashed history passes: an absent recorded commit is provenance, not dr
   writeDefinitionFiles(root);
 
   const { source } = readCommitted();
-  const absent = spawnSync("git", ["cat-file", "-e", `${source.commit}^{commit}`], { cwd: root });
-  assert.notEqual(absent.status, 0, "the recorded commit object must be absent from this fresh repo");
+  assert.ok(!commitObjectPresent(root, source.commit), "the recorded commit object must be absent from this fresh repo");
 
-  assert.deepEqual(checkContract({ root }), { ok: true, problems: [] });
+  expectCleanCheck(root);
 });
 
 test("a recorded commit that exists but is not an ancestor of HEAD passes", () => {
@@ -523,7 +533,7 @@ test("a recorded commit that exists but is not an ancestor of HEAD passes", () =
   const artifact = readCommitted();
   artifact.source.commit = sha;
   writeInto(root, CONTRACT_FILE, serializeContract(artifact));
-  assert.deepEqual(checkContract({ root }), { ok: true, problems: [] });
+  expectCleanCheck(root);
 });
 
 test("a recorded commit that carries a different source file fails", () => {
@@ -693,7 +703,7 @@ test("a fork checkout passes the check", () => {
   writeDefinitionFiles(root);
   writeInto(root, CONTRACT_FILE, readFileSync(CONTRACT_PATH, "utf8"));
 
-  assert.deepEqual(checkContract({ root }), { ok: true, problems: [] });
+  expectCleanCheck(root);
   const origin = spawnSync("git", ["remote", "get-url", "origin"], { cwd: root, encoding: "utf8" });
   assert.equal(origin.stdout.trim(), "https://github.com/a-forker/skillbook.git");
 });

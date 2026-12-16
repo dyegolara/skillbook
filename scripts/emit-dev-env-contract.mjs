@@ -565,15 +565,17 @@ export function checkContract({ root = REPO_ROOT } = {}) {
       reportDrift(withoutSource(committed));
     }
   }
-  return { ok: problems.length === 0, problems };
+  const ok = problems.length === 0;
+  return ok && commitIsUsable
+    ? { ok: true, problems: [], sourceCommit: commit }
+    : { ok, problems };
 }
 
 export function generateContract({ root = REPO_ROOT } = {}) {
   const path = join(root, CONTRACT_FILE);
   const check = checkContract({ root });
   if (existsSync(path) && check.ok) {
-    const { source } = JSON.parse(readFileSync(path, "utf8"));
-    console.log(`[OK  ] ${CONTRACT_FILE} unchanged (source commit ${source.commit})`);
+    console.log(`[OK  ] ${CONTRACT_FILE} unchanged (source commit ${check.sourceCommit})`);
     return;
   }
 
