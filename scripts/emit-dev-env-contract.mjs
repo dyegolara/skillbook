@@ -25,7 +25,6 @@
  *   providerAgents   `PROVIDER_AGENTS`, the one Agent each Provider runs as
  *   providerSlots    `PROVIDER_SLOTS`, the provider order's three slots and
  *                    each slot's provider, model and effort variable names
- *   efforts          `EFFORTS`, the allowed Effort values
  *   agents           `AGENTS`, the allowed agents
  *   providerKeyVars  `PROVIDER_KEY_VARS`, each Provider's documented Provider
  *                    key variable (no deprecated aliases: the alias is an
@@ -71,7 +70,6 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { AGENTS, AGENT_COMMANDS } from "../skills/software-factory/scripts/agent-commands.mjs";
 import {
   DEFAULTS,
-  EFFORTS,
   LAUNCH_STAGES,
   PROVIDERS,
   PROVIDER_AGENTS,
@@ -199,7 +197,6 @@ export function buildContract(source) {
     providers: [...PROVIDERS],
     providerAgents: { ...PROVIDER_AGENTS },
     providerSlots: PROVIDER_SLOTS.map((slot) => ({ ...slot })),
-    efforts: [...EFFORTS],
     agents: [...AGENTS],
     providerKeyVars: { ...PROVIDER_KEY_VARS },
     // Every Agent that has a Kepler adapter. `hermes` has none, so a consumer

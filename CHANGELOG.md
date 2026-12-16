@@ -1,5 +1,24 @@
 # Changelog
 
+## 3.0.0
+
+- The stage launcher accepts any non-empty Effort that passes the same
+  shell-safe token rule `chain-wrapper.mjs` uses for flag values; unsafe tokens
+  still hard-fail with an injection-safety error (#318, #319).
+- Remove `EFFORTS` from `env-defaults.mjs` and the top-level `efforts` field
+  from the published `contracts/dev-env.contract.json` (#318, #320). Skillbook
+  no longer publishes an effort list; stages run with whatever effort they are
+  given. Stage `DEFAULTS` are unchanged.
+- Update the glossary, software-factory pack README, ADRs, grill helper help,
+  `.env.example`, verifier fixtures, and the rest of the tracked tree so no
+  line states or implies a closed Effort set; stage `DEFAULTS` pin rows stay as
+  defaults (#318, #321, #324, #325).
+- This is a **major** release because the published DEV_ENV contract drops
+  `efforts`. Merge only after the dashboard stops requiring
+  `definition.efforts` (see
+  [dashboard#155 comment](https://github.com/dyegolara/dashboard/issues/155#issuecomment-7784705745)
+  and [dashboard#159](https://github.com/dyegolara/dashboard/pull/159)).
+
 ## 2.2.1
 
 - Fix the CI `verify` gate when the GitHub API rate-limits the upstream drift

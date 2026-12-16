@@ -189,9 +189,8 @@ context is not independent.
   before a session exists is the only fallback, and it prints
   `error.message` plus the resume command so it is never lost; every
   failure after the session exists is a hard error carrying its id.
-- Each stage's `SKILL.md` pins its model, invoked at the model's highest
-  available effort/thinking (whatever the model exposes — max, xhigh or
-  high):
+- Each stage's `SKILL.md` pins its model and a default effort from
+  `DEFAULTS` (used when the slot omits that variable, not an allowed list):
   - grill-with-spec — `opencode-go/glm-5.3` (effort max)
   - dev-flow — `opencode-go/glm-5.3` (`--thinking max`)
   - implement-spec — `opencode-go/deepseek-v4.1-flash` (`--thinking max`)
@@ -209,6 +208,11 @@ context is not independent.
   `cursor` adapter, not `cursor-cli`, per the local `GET /agent/adapters`
   registry (verified 2026-10-16 and named in the `AGENT_COMMANDS` row
   comment); matching the spec text would break the registry contract.
+  Amended 2026-12-16, spec #318: Effort on
+  `DEV_ENV_EFFORT[_FALLBACK_N]_<STAGE>` is any shell-safe token; skillbook
+  defines no Effort list. `EFFORTS` and the contract's top-level `efforts`
+  field are removed. The pin rows above stay as stage defaults, not an allowed
+  list. Tokens outside the shell-safe set still hard-error naming the variable.
 - Every spawned `pi` command — the stage launch and each sub-agent —
   carries the pins of the slot that launches it: `--provider`, `--model`
   and `--thinking` when the slot supplies them, and the Agent row omits the
@@ -326,7 +330,7 @@ context is not independent.
   opt-in gate. Zero exposure:
   no API key value ever lands in `env-defaults.mjs`, `.env.example` or any
   git-tracked file; the defaults file carries non-secret values only
-  (provider, models, efforts, agents). Because the key lives in the
+  (provider, models, agents, and per-stage default pins). Because the key lives in the
   environment under the provider's own variable, it reaches the launched
   stage already paired with the provider — the built command stays
   byte-identical to the fixed-pins era (ticket #162's tracer bullet). The

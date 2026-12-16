@@ -322,11 +322,15 @@ test("an order that repeats a Provider across slots is accepted and runs the fil
   );
 });
 
-test("an off-list provider or effort is a hard error naming its variable", () => {
+test("an off-list provider or unsafe effort is a hard error naming its variable", () => {
   assert.throws(() => buildStageCommand("dev-flow", "pointers", { DEV_ENV_PROVIDER: "wat" }), /DEV_ENV_PROVIDER/);
   assert.throws(
-    () => buildStageCommand("dev-flow", "pointers", { ...slotEnv("dev-flow"), DEV_ENV_EFFORT_DEV_FLOW: "turbo" }),
-    /DEV_ENV_EFFORT_DEV_FLOW/
+    () =>
+      buildStageCommand("dev-flow", "pointers", {
+        ...slotEnv("dev-flow"),
+        DEV_ENV_EFFORT_DEV_FLOW: "high; rm -rf",
+      }),
+    /shell-safe token/i
   );
   assert.throws(
     () => buildStageCommand("dev-flow", "pointers", { DEV_ENV_PROVIDER_FALLBACK_1: "wat" }),
@@ -1924,7 +1928,7 @@ test("an unknown stage fails hard before any launch path is taken", async () => 
 
 test("invalid stage pins fail before any API request or spawn", async () => {
   for (const env of [
-    { ...LAUNCH_ENV, DEV_ENV_EFFORT_DEV_FLOW: "turbo" },
+    { ...LAUNCH_ENV, DEV_ENV_EFFORT_DEV_FLOW: "high; rm -rf" },
     { ...LAUNCH_ENV, DEV_ENV_PROVIDER: "wat" },
   ]) {
     let fetched = false;

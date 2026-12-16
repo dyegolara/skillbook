@@ -157,9 +157,7 @@ function adrPinRows() {
 const adr = [
   "# 0006 — Chain skills hand off across pinned agent/model sessions",
   "",
-  "- Each stage's `SKILL.md` pins its model, invoked at the model's highest",
-  "  available effort/thinking (whatever the model exposes — max, xhigh or",
-  "  high):",
+  "- Each stage's `SKILL.md` pins its model and default effort:",
   adrPinRows(),
   "",
   "- A stage that gives up actuates the wake: a new sibling helper,",

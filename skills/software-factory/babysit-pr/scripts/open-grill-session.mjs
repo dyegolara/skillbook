@@ -25,7 +25,7 @@
  * manual re-entry route: print the pause with the re-entry prompt and wait
  * for `/grill-with-spec`. An Agent with no Kepler adapter — hermes — takes
  * that same manual route before any fetch, naming the Agent; every other pin
- * failure (an empty order, an off-list effort, an unknown Provider) stays a
+ * failure (an empty order, an unsafe Effort token, an unknown Provider) stays a
  * hard error. Never degrade silently. Every non-connection
  * failure (HTTP error responses, malformed bodies) and every failure after
  * the session exists is a hard error; when a session was already created its

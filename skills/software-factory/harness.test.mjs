@@ -188,13 +188,17 @@ test("a filled fallback slot runs as its own Agent with that slot's assignment",
   assert.ok(!out.script.includes("DEV_ENV_PROVIDER='openrouter'"), "the empty Provider slot is never sent");
 });
 
-test("invalid value: a readable hard error names the variable and lists the allowed values", async () => {
-  for (const { name, variable, env, badValue, allowed } of INVALID_VALUE_CASES) {
+test("invalid value: a readable hard error names the variable and the rule it broke", async () => {
+  for (const { name, variable, env, badValue, allowed, shellSafe } of INVALID_VALUE_CASES) {
     const out = await runLaunchFixture({ stage: "dev-flow", env });
     assert.ok(out.error instanceof Error, name);
     assert.match(out.error.message, new RegExp(variable), name);
     assert.ok(out.error.message.includes(`"${badValue}"`), `${name}: ${out.error.message}`);
-    assert.ok(out.error.message.includes(allowed.join(", ")), `${name}: ${out.error.message}`);
+    if (shellSafe) {
+      assert.match(out.error.message, /shell-safe token/i, `${name}: ${out.error.message}`);
+    } else {
+      assert.ok(out.error.message.includes(allowed.join(", ")), `${name}: ${out.error.message}`);
+    }
     assert.equal(out.inputs.length, 0, `${name}: nothing is injected`);
     assert.deepEqual(out.spawnCalls, [], `${name}: the nohup fallback never runs`);
   }
