@@ -14,6 +14,7 @@ import {
   DEFAULTS,
   PROVIDER_SLOTS,
   allProviderKeyNames,
+  isShellSafeToken,
   resolveProviderSlots,
   slotVariableName,
   stageKey,
@@ -53,15 +54,11 @@ export function shellQuote(value) {
   return `'${String(value).replaceAll("'", "'\\''")}'`;
 }
 
-// The shell-safe token set: command names and flag values (model ids, effort
-// levels, `key=value` configs) stay unquoted in the injected command; anything
-// else — pointers above all — is single-quoted. The default pins all pass, so
-// their command is byte-identical to the old fixed-pin string.
-const SHELL_SAFE_TOKEN = /^[\w@%+=:,./-]+$/;
-
+// Shell-safe flag values stay unquoted in the injected command; pointers and
+// anything else are single-quoted. The rule lives in env-defaults.mjs.
 function shellToken(value) {
   const text = String(value);
-  return SHELL_SAFE_TOKEN.test(text) ? text : shellQuote(text);
+  return isShellSafeToken(text) ? text : shellQuote(text);
 }
 
 /**

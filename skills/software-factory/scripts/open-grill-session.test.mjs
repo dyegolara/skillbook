@@ -58,8 +58,8 @@ test("grillPin follows the Provider's Agent: an anthropic order opens claude-cod
   });
 });
 
-test("grillPin rejects an off-list effort, an empty order and an Agent with no adapter", () => {
-  assert.throws(() => grillPin({ ...GRILL_ENV, DEV_ENV_EFFORT_GRILL: "turbo" }), /DEV_ENV_EFFORT_GRILL/);
+test("grillPin rejects an unsafe effort, an empty order and an Agent with no adapter", () => {
+  assert.throws(() => grillPin({ ...GRILL_ENV, DEV_ENV_EFFORT_GRILL: "high; rm -rf" }), /shell-safe token/i);
   // The empty order throws the launch helper's one error, not a second copy.
   assert.throws(
     () => grillPin(NO_ENV),
@@ -305,7 +305,7 @@ test("an invalid grill pin fails before API discovery or the offline pause fallb
   let fetched = false;
   await assert.rejects(
     main(["55", RE_ENTRY_PROMPT], {
-      env: { DEV_ENV_PROVIDER: DEFAULT_PROVIDER, DEV_ENV_EFFORT_GRILL: "turbo" },
+      env: { DEV_ENV_PROVIDER: DEFAULT_PROVIDER, DEV_ENV_EFFORT_GRILL: "high; rm -rf" },
       apiBase: "http://127.0.0.1:1",
       fetchImpl: async () => {
         fetched = true;
@@ -313,7 +313,7 @@ test("an invalid grill pin fails before API discovery or the offline pause fallb
       },
       write: () => {},
     }),
-    /DEV_ENV_EFFORT_GRILL/
+    /shell-safe token/i
   );
   assert.equal(fetched, false);
 });

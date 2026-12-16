@@ -121,18 +121,36 @@ test("a value outside the allowed list is a hard error naming the variable and t
   assert.throws(
     () =>
       resolveValue({
-        name: "DEV_ENV_EFFORT_GRILL",
-        env: { DEV_ENV_EFFORT_GRILL: "turbo" },
-        fallback: "max",
-        allowed: EFFORTS,
+        name: "DEV_ENV_PROVIDER",
+        env: { DEV_ENV_PROVIDER: "wat" },
+        fallback: "opencode-go",
+        allowed: PROVIDERS,
       }),
     (error) => {
-      assert.match(error.message, /DEV_ENV_EFFORT_GRILL/);
-      assert.match(error.message, /turbo/);
-      for (const allowed of EFFORTS) assert.match(error.message, new RegExp(allowed));
+      assert.match(error.message, /DEV_ENV_PROVIDER/);
+      assert.match(error.message, /wat/);
+      for (const allowed of PROVIDERS) assert.match(error.message, new RegExp(allowed));
       return true;
     }
   );
+});
+
+test("an unsafe Effort token is a hard error naming the variable and the shell-safe rule", () => {
+  for (const [name, value] of [
+    ["DEV_ENV_EFFORT_DEV_FLOW", "high; rm -rf"],
+    ["DEV_ENV_EFFORT_GRILL", "a b"],
+    ["DEV_ENV_EFFORT_GRILL", "it's"],
+  ]) {
+    assert.throws(
+      () => resolveValue({ name, env: { [name]: value }, fallback: "max", shellSafe: true }),
+      (error) => {
+        assert.match(error.message, new RegExp(name));
+        assert.match(error.message, /shell-safe token/i);
+        return true;
+      },
+      value
+    );
+  }
 });
 
 test("an empty order is not filled with a default Provider; a set value is checked and off-list is a hard error", () => {
@@ -215,7 +233,7 @@ test("resolveProviderSlots: a crossed model id is a slot problem naming the mode
   assert.equal(slot.problem, 'model id "anthropic/claude-opus-5" does not belong to provider "openrouter"');
 });
 
-test("resolveProviderSlots: a repeated Provider is accepted in order; off-list slots and efforts error", () => {
+test("resolveProviderSlots: a repeated Provider is accepted in order; off-list slots and unsafe efforts error", () => {
   const repeated = resolveProviderSlots("DEV_FLOW", {
     DEV_ENV_PROVIDER: "openrouter",
     DEV_ENV_PROVIDER_FALLBACK_1: "openrouter",
@@ -226,9 +244,18 @@ test("resolveProviderSlots: a repeated Provider is accepted in order; off-list s
     /DEV_ENV_PROVIDER_FALLBACK_1/
   );
   assert.throws(
-    () => resolveProviderSlots("DEV_FLOW", { DEV_ENV_PROVIDER: "openrouter", DEV_ENV_EFFORT_DEV_FLOW: "turbo" }),
-    /DEV_ENV_EFFORT_DEV_FLOW/
+    () =>
+      resolveProviderSlots("DEV_FLOW", {
+        DEV_ENV_PROVIDER: "openrouter",
+        DEV_ENV_EFFORT_DEV_FLOW: "high; rm -rf",
+      }),
+    /shell-safe token/i
   );
+  const [turboSlot] = resolveProviderSlots("DEV_FLOW", {
+    DEV_ENV_PROVIDER: "openrouter",
+    DEV_ENV_EFFORT_DEV_FLOW: "turbo",
+  });
+  assert.equal(turboSlot.effort, "turbo");
 });
 
 test("resolveProviderSlots: a model id with the Provider's slash prefix belongs to it", () => {
@@ -258,12 +285,13 @@ test("resolveModel: a set value wins and is a free non-empty string (no provider
   assert.equal(resolveModel("DEV_FLOW", { DEV_ENV_MODEL_DEV_FLOW: "   " }), TODAYS_PINS.stages.DEV_FLOW.model);
 });
 
-test("resolveEffort: each stage defaults to today's pin, a set value wins, off-list is a hard error", () => {
+test("resolveEffort: each stage defaults to today's pin and any shell-safe token passes through", () => {
   for (const [stage, pin] of Object.entries(TODAYS_PINS.stages)) {
     const name = STAGE_ENV_NAMES[stage].effort;
     assert.equal(resolveEffort(stage, {}), pin.effort);
-    assert.equal(resolveEffort(stage, { [name]: "high" }), "high");
-    assert.throws(() => resolveEffort(stage, { [name]: "highest" }), new RegExp(name));
+    for (const effort of ["high", "medium", "low", "minimal", "ultra", "highest"]) {
+      assert.equal(resolveEffort(stage, { [name]: effort }), effort, `${stage} ${effort}`);
+    }
   }
 });
 

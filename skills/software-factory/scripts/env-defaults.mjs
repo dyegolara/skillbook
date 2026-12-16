@@ -87,6 +87,25 @@ export const PROVIDER_SLOTS = Object.freeze([
 export const EFFORTS = ["max", "xhigh", "high"];
 
 /**
+ * Shell-safe tokens for Effort values and injected flag values (spec #318):
+ * the same rule `chain-wrapper.mjs` uses when quoting argv. Unquoted tokens
+ * may contain only letters, digits, underscore, and `@%+=:,./-`.
+ */
+export const SHELL_SAFE_TOKEN = /^[\w@%+=:,./-]+$/;
+
+/** Whether a value may appear unquoted in the injected shell command. */
+export function isShellSafeToken(value) {
+  return SHELL_SAFE_TOKEN.test(String(value));
+}
+
+/** Hard error when a set Effort fails the shell-safe token rule. */
+function rejectUnsafeEffort(name, value) {
+  throw new Error(
+    `${name}="${value}" is not a shell-safe token — only letters, digits, underscore, and @%+=:,./- may appear without quoting`
+  );
+}
+
+/**
  * Each Stage's suggested model and effort — the dashboard's suggestion, kept
  * for the contract (ADR-0019). The launch reads a slot's own stage variables
  * and never substitutes these when the slot omits them. The grill still
@@ -174,11 +193,14 @@ export function allProviderKeyNames() {
  * allowed values. A missing `allowed` list means a free non-empty string —
  * the model's rule; v1 does not cross-validate it against the provider.
  */
-export function resolveValue({ name, env = process.env, fallback, allowed = null }) {
+export function resolveValue({ name, env = process.env, fallback, allowed = null, shellSafe = false }) {
   const value = readEnv(env, name);
   if (value === null) return fallback;
   if (allowed && !allowed.includes(value)) {
     throw new Error(`${name}="${value}" is not allowed — expected one of ${allowed.join(", ")}`);
+  }
+  if (shellSafe && !isShellSafeToken(value)) {
+    rejectUnsafeEffort(name, value);
   }
   return value;
 }
@@ -239,8 +261,8 @@ export function modelBelongsToProvider(model, provider) {
  * effort stays `null` — the launch passes no flag and substitutes no
  * per-stage default. A present model whose prefix is not the slot's Provider
  * records a `problem` on that slot, so the launch can step instead of
- * starting the program. An off-list provider or effort is a hard error naming
- * its variable.
+ * starting the program. An off-list provider or an unsafe Effort token is a
+ * hard error naming its variable.
  *
  * @returns {Array<{ key: string, providerVar: string, provider: string, agent: string, model: string|null, effort: string|null, modelVar: string, effortVar: string, problem: string|null }>}
  */
@@ -259,8 +281,8 @@ export function resolveProviderSlots(stage, env = process.env) {
     const effortVar = slotVariableName(slot.effortVar, stage);
     const model = readEnv(env, modelVar);
     const effort = readEnv(env, effortVar);
-    if (effort !== null && !EFFORTS.includes(effort)) {
-      throw new Error(`${effortVar}="${effort}" is not allowed — expected one of ${EFFORTS.join(", ")}`);
+    if (effort !== null && !isShellSafeToken(effort)) {
+      rejectUnsafeEffort(effortVar, effort);
     }
     slots.push({
       key: slot.key,
@@ -290,7 +312,7 @@ export function resolveProviderSlots(stage, env = process.env) {
  */
 const STAGE_FIELDS = {
   model: { suffix: "MODEL", allowed: null },
-  effort: { suffix: "EFFORT", allowed: EFFORTS },
+  effort: { suffix: "EFFORT", allowed: null, shellSafe: true },
 };
 
 /**
@@ -299,12 +321,13 @@ const STAGE_FIELDS = {
  * fallback. An unknown stage is a hard error before any variable is read.
  */
 function resolveStageField(field, stage, env = process.env) {
-  const { suffix, allowed } = STAGE_FIELDS[field];
+  const { suffix, allowed, shellSafe = false } = STAGE_FIELDS[field];
   return resolveValue({
     name: `DEV_ENV_${suffix}_${stage}`,
     env,
     fallback: stageDefaults(stage)[field],
     allowed,
+    shellSafe,
   });
 }
 
@@ -313,7 +336,7 @@ export function resolveModel(stage, env = process.env) {
   return resolveStageField("model", stage, env);
 }
 
-/** The stage's effort: `DEV_ENV_EFFORT_<STAGE>`, checked against `EFFORTS`. */
+/** The stage's effort: `DEV_ENV_EFFORT_<STAGE>`, checked for shell-safe tokens. */
 export function resolveEffort(stage, env = process.env) {
   return resolveStageField("effort", stage, env);
 }

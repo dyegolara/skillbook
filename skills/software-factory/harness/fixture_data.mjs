@@ -19,7 +19,6 @@
 import { AGENT_COMMANDS } from "../scripts/agent-commands.mjs";
 import {
   DEFAULTS,
-  EFFORTS,
   LAUNCH_STAGES,
   PROVIDERS,
   PROVIDER_KEY_VARS,
@@ -184,9 +183,9 @@ export const INVALID_VALUE_CASES = [
   {
     name: "effort",
     variable: "DEV_ENV_EFFORT_DEV_FLOW",
-    env: { ...slotEnv("dev-flow"), ...DEFAULT_KEY_ENV, DEV_ENV_EFFORT_DEV_FLOW: "turbo" },
-    badValue: "turbo",
-    allowed: EFFORTS,
+    env: { ...slotEnv("dev-flow"), ...DEFAULT_KEY_ENV, DEV_ENV_EFFORT_DEV_FLOW: "high; rm -rf" },
+    badValue: "high; rm -rf",
+    shellSafe: true,
   },
 ];
 
