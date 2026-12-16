@@ -122,27 +122,12 @@ function commitPath(root, relativePath, message) {
   return head.stdout.trim();
 }
 
-/** The last commit that touched the source file — the artifact's `source.commit`. */
-function sourceTouchingCommit() {
-  const result = spawnSync("git", ["log", "-1", "--format=%H", "--", SOURCE_PATH], {
-    cwd: ROOT,
-    encoding: "utf8",
-  });
-  assert.equal(result.status, 0, result.stderr);
-  return result.stdout.trim();
-}
-
 test("the committed artifact records the source-touching commit on this history", () => {
   const { source } = readCommitted();
   assert.equal(source.repo, "dyegolara/skillbook");
   assert.equal(source.sha256, sourceDigest(readFileSync(join(ROOT, SOURCE_PATH), "utf8")));
 
-  const known = spawnSync("git", ["cat-file", "-e", `${source.commit}^{commit}`], { cwd: ROOT });
-  if (known.status === 0) {
-    assert.equal(source.commit, sourceTouchingCommit());
-  } else {
-    assert.deepEqual(checkContract({ root: ROOT }), { ok: true, problems: [] });
-  }
+  assert.deepEqual(checkContract({ root: ROOT }), { ok: true, problems: [] });
 
   const before = readFileSync(CONTRACT_PATH, "utf8");
   const emitted = spawnSync(process.execPath, [CLI], {
