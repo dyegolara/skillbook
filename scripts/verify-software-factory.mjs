@@ -1329,6 +1329,11 @@ const STEP_CALLERS = [
     calls: ["handoff-step"],
     reads: ["babysit-pr/SKILL.md"],
   },
+  {
+    skill: "babysit-pr",
+    calls: ["handoff-step"],
+    reads: ["implement-spec/SKILL.md", "code-review-loop/SKILL.md", "dev-flow/SKILL.md"],
+  },
 ];
 
 const USER_INVOKED_SKILL_TOOL_CALLS = [

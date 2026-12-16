@@ -25,7 +25,9 @@
   links are set it calls `handoff-step` and launches `babysit-pr` through the
   pack helper with pointers to the ready PR, review report and spec. ADR-0022
   records the handoff, and the pack verifier checks the new stage's pins and
-  packaged helpers on every cross-checked surface (#291).
+  packaged helpers on every cross-checked surface (#291). The verifier also
+  holds `babysit-pr` to the Chain's `handoff-step` call and its three launch
+  prompt reads, as it does every other chain call site (#295).
 - The DEV_ENV contract is regenerated for the `BABYSIT_PR` Stage and its
   `babysit-pr` launch name; the glossary counts six chain positions, and the
   book's tables and documentation follow the five chain skills.

@@ -354,7 +354,15 @@ function defaultSkillBody(name, { includeGrillRoute = true } = {}) {
     return `${launches}\n## Handoff rules\n\nThe chain's rules apply:\n\n${RUNNING_CONVERSATION_OPENING}\n`;
   }
   if (!["code-review-loop", "babysit-pr"].includes(name) || !includeGrillRoute) return launches;
-  return `${launches}\n${GRILL_ROUTE}`;
+  const stepCall =
+    name === "babysit-pr"
+      ? [
+          "Call the Skill tool for `handoff-step` before launching a stage.",
+          "Read implement-spec/SKILL.md, code-review-loop/SKILL.md and dev-flow/SKILL.md.",
+          "",
+        ].join("\n")
+      : "";
+  return `${launches}\n${GRILL_ROUTE}${stepCall ? `${stepCall}\n` : ""}`;
 }
 
 function makeRepo({
@@ -1917,6 +1925,43 @@ test("rejects create-pr whose launch prompt does not read babysit-pr's SKILL.md"
       problem.includes("skills/software-factory/create-pr/SKILL.md: launch prompt does not read babysit-pr/SKILL.md")
     )
   );
+});
+
+test("rejects a babysit-pr missing the handoff-step call", () => {
+  const problems = verifyAgentSteps(
+    makeRepo({
+      skillOverrides: {
+        "babysit-pr": {
+          body: "Read implement-spec/SKILL.md, code-review-loop/SKILL.md and dev-flow/SKILL.md.\n",
+        },
+      },
+    })
+  );
+  assert.ok(
+    problems.some((problem) =>
+      problem.includes("skills/software-factory/babysit-pr/SKILL.md: does not call the Skill tool for handoff-step")
+    )
+  );
+});
+
+test("rejects a babysit-pr whose launch prompt drops a stage SKILL.md read", () => {
+  const reads = ["implement-spec/SKILL.md", "code-review-loop/SKILL.md", "dev-flow/SKILL.md"];
+  for (const missing of reads) {
+    const body = [
+      "Call the Skill tool for `handoff-step`.",
+      `Read ${reads.filter((read) => read !== missing).join(", ")}.`,
+      "",
+    ].join("\n");
+    const problems = verifyAgentSteps(makeRepo({ skillOverrides: { "babysit-pr": { body } } }));
+    assert.ok(
+      problems.some((problem) =>
+        problem.includes(
+          `skills/software-factory/babysit-pr/SKILL.md: launch prompt does not read ${missing}`
+        )
+      ),
+      `${missing} was not reported`
+    );
+  }
 });
 
 test("the CLI reports the real pack as OK", () => {
