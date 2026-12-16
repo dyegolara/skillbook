@@ -1,7 +1,7 @@
 # software-factory pack
 
-Four own chain skills that wrap the referenced Matt Pocock skill pack into one
-path from a rough idea to a ready PR. Every stage is a new conversation in
+Five own chain skills that wrap the referenced Matt Pocock skill pack into one
+path from a rough idea to a PR that stays mergeable until it merges. Every stage is a new conversation in
 whatever is hosting the chain, on the Agent its Provider slot pairs with and
 on that slot's model and effort. The
 definition pairs one Agent with each Provider (ADR-0019); the dashboard stores
@@ -22,7 +22,7 @@ grill-with-spec ──► dev-flow ──► implement-spec ──► code-revie
       ▲                                                    │
       │             decision-forcing findings              │ normal findings
       └────────────────────── (pause) ◄────────────────────┤
-                                                           └──► create-pr ──► ready PR
+                                                           └──► create-pr ──► ready PR ◄──► babysit-pr
 ```
 
 | Stage | Skill | Runtime | Model pin (default) | Effort (default) |
@@ -32,6 +32,7 @@ grill-with-spec ──► dev-flow ──► implement-spec ──► code-revie
 | Implement | `implement-spec` (referenced) | Provider's Agent (Kepler terminal) | `opencode-go/deepseek-v4.1-flash` | max |
 | Review | `code-review-loop` | Provider's Agent (Kepler terminal) | `opencode-go/mimo-v2.6-pro` | high |
 | PR | `create-pr` | Provider's Agent (Kepler terminal) | `opencode-go/muse-spark-1.3-contributor` | xhigh |
+| Babysit PR | `babysit-pr` | Provider's Agent (Kepler terminal) | `opencode-go/glm-5.3` | max |
 
 The definition pairs one Agent with each Provider: `openrouter` runs as `pi`,
 `opencode-go` as `opencode`, `openai` as `codex`, `xai` as `grok-build`,
@@ -149,7 +150,7 @@ watched in three places:
 
 ## Runtime availability
 
-The four chain skills and the four agent steps are registered in
+The five chain skills and the four agent steps are registered in
 [`.claude-plugin/plugin.json`](../../.claude-plugin/plugin.json), so a plugin
 install gets them. In local development they must also load through the Skill
 tool before that install path exists, so each skill folder is symlinked into
@@ -160,6 +161,7 @@ ln -s "$PWD/skills/software-factory/grill-with-spec"       ~/.agents/skills/gril
 ln -s "$PWD/skills/software-factory/dev-flow"              ~/.agents/skills/dev-flow
 ln -s "$PWD/skills/software-factory/code-review-loop"      ~/.agents/skills/code-review-loop
 ln -s "$PWD/skills/software-factory/create-pr"             ~/.agents/skills/create-pr
+ln -s "$PWD/skills/software-factory/babysit-pr"            ~/.agents/skills/babysit-pr
 ln -s "$PWD/skills/software-factory/handoff-step"          ~/.agents/skills/handoff-step
 ln -s "$PWD/skills/software-factory/to-tickets-step"       ~/.agents/skills/to-tickets-step
 ln -s "$PWD/skills/software-factory/to-spec-step"          ~/.agents/skills/to-spec-step
@@ -189,5 +191,5 @@ themselves, which stay user-invoked. `grilling`,
 `domain-modeling`, `code-review`, `pr`, `tdd`, and `codebase-design` allow
 the Skill tool, so the chain calls them directly.
 
-What is own: the four chain skills and the four agent steps in this folder.
+What is own: the five chain skills and the four agent steps in this folder.
 What is referenced: everything else the chain calls.

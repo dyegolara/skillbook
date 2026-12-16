@@ -21,7 +21,7 @@ resolved from the code, the task or the spec.
 session — rich input and output are the point.
 
 **Chain position**: `grill-with-spec → dev-flow → implement-spec →
-code-review-loop → (dev-flow | create-pr | this skill)`. The full map is in
+code-review-loop → (dev-flow | create-pr → babysit-pr | this skill)`. The full map is in
 [`../README.md`](../README.md).
 
 ## Status place

@@ -23,7 +23,7 @@
  * `DEV_ENV_PROVIDER_FALLBACK_1`, `DEV_ENV_PROVIDER_FALLBACK_2`) with each
  * slot's `DEV_ENV_MODEL[_FALLBACK_N]_<STAGE>` and
  * `DEV_ENV_EFFORT[_FALLBACK_N]_<STAGE>` for GRILL, DEV_FLOW, IMPLEMENT_SPEC,
- * CODE_REVIEW_LOOP and CREATE_PR. There is no per-stage agent variable: a set
+ * CODE_REVIEW_LOOP, CREATE_PR and BABYSIT_PR. There is no per-stage agent variable: a set
  * `DEV_ENV_AGENT_<STAGE>` is ignored (ADR-0019).
  */
 
@@ -99,6 +99,7 @@ export const DEFAULTS = {
     IMPLEMENT_SPEC: { model: "opencode-go/deepseek-v4.1-flash", effort: "max" },
     CODE_REVIEW_LOOP: { model: "opencode-go/mimo-v2.6-pro", effort: "high" },
     CREATE_PR: { model: "opencode-go/muse-spark-1.3-contributor", effort: "xhigh" },
+    BABYSIT_PR: { model: "opencode-go/glm-5.3", effort: "max" },
   },
 };
 
@@ -115,6 +116,7 @@ export const LAUNCH_STAGES = Object.freeze({
   "implement-spec": "IMPLEMENT_SPEC",
   "code-review-loop": "CODE_REVIEW_LOOP",
   "create-pr": "CREATE_PR",
+  "babysit-pr": "BABYSIT_PR",
 });
 
 /**

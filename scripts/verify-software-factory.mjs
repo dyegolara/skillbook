@@ -3,7 +3,7 @@
  * verify-software-factory.mjs — the software-factory pack contract.
  *
  * Checks over skills/software-factory as an artifact, fully offline:
- *   1. the four chain skills exist with spec-conformant frontmatter (name
+ *   1. the five chain skills exist with spec-conformant frontmatter (name
  *      matches folder, description present and <=1024 characters) and carry
  *      the model and effort defaults recorded in env-defaults.mjs
  *      (DEFAULTS.stages.<STAGE>) — the verifier follows the file, never pins;
@@ -23,7 +23,9 @@
  *      on any dev-flow launch in that fence (re-entry and mid-chain launches
  *      stay unpinned), code-review-loop's decision-forcing route goes through
  *      open-grill-session.mjs, and every launching skill packages the helpers
- *      in PACKAGED_HELPERS byte-identically to their shared sources;
+ *      in PACKAGED_HELPERS byte-identically to their shared sources, with
+ *      open-grill-session.mjs keyed to GRILL_ROUTE_SKILLS and pr-status.mjs
+ *      keyed to PR_STATUS_SKILLS;
  *   6. the launch, grill and wake helpers resolve through env-defaults.mjs and
  *      agent-commands.mjs: the pin helpers import the definition, the moved
  *      Agent names import the launch table directly, and neither helper
@@ -42,9 +44,10 @@
  *      explicit --provider/--model/--thinking flags, the grok-build row
  *      launches the unified grok binary with -p, and no row carries a
  *      trust or approval flag;
- *   9. the shared `## Handoff rules` block is byte-identical between the two
- *      block-carrying skills: dev-flow and code-review-loop close with the
- *      same block, and a drift between them is a pack-contract problem;
+ *   9. the shared `## Handoff rules` block is byte-identical between the
+ *      block-carrying skills: dev-flow, code-review-loop, babysit-pr and
+ *      create-pr close with the same block, and a drift between them is a
+ *      pack-contract problem;
  *   10. ADR-0006's documented pin rows cross-check against the DEFAULTS table:
  *      every expected stage (the LAUNCH_STAGES map plus the grill stage) must
  *      have a parsed ADR row, and the verifier reads each row's model and
@@ -58,7 +61,7 @@
  *      referenced skill's SKILL.md, and are what the chain calls.
  *      `verifyAgentSteps`
  *      runs from this file's entry point. It stays out of
- *      `verifySoftwareFactoryPack` so the fixture, which builds only the four
+ *      `verifySoftwareFactoryPack` so the fixture, which builds only the five
  *      chain skills, keeps passing;
  *  12. the running-conversation flow (ADR-0022, spec #281): stages that open
  *      a next stage state the flow, do not regress to listing conversations on
@@ -71,13 +74,14 @@ import { parseFrontmatter } from "./verify-pstack.mjs";
 
 const DESCRIPTION_LIMIT = 1024;
 
-// The four chain skills and the env-defaults stage key each one's frontmatter
+// The five chain skills and the env-defaults stage key each one's frontmatter
 // documents. The pin values themselves live only in env-defaults.mjs.
 const CHAIN_SKILLS = [
   { name: "grill-with-spec", stage: "GRILL" },
   { name: "dev-flow", stage: "DEV_FLOW" },
   { name: "code-review-loop", stage: "CODE_REVIEW_LOOP" },
   { name: "create-pr", stage: "CREATE_PR" },
+  { name: "babysit-pr", stage: "BABYSIT_PR" },
 ];
 
 const DEPENDENCY_CHANNELS = [
@@ -112,9 +116,13 @@ const PACK_README_FILE = "skills/software-factory/README.md";
 // expected pin-row set for both surfaces is this row plus the map.
 const GRILL_STAGE = { stage: "grill-with-spec", key: "GRILL" };
 // The skills that close with the shared `## Handoff rules` block.
-const HANDOFF_RULES_SKILLS = ["dev-flow", "code-review-loop"];
+const HANDOFF_RULES_SKILLS = ["dev-flow", "code-review-loop", "babysit-pr", "create-pr"];
 // Stages that hand off to the next stage carry the running-conversation flow.
-const OPENING_NEXT_STAGE_SKILLS = ["grill-with-spec", "dev-flow", "code-review-loop"];
+const OPENING_NEXT_STAGE_SKILLS = ["grill-with-spec", "dev-flow", "code-review-loop", "babysit-pr", "create-pr"];
+// The stages whose decision-forcing route actuates the grill helper.
+const GRILL_ROUTE_SKILLS = ["code-review-loop", "babysit-pr"];
+// The only Stage that runs the deterministic signal check.
+const PR_STATUS_SKILLS = ["babysit-pr"];
 
 const RUNNING_CONVERSATION_REQUIRED = [
   "Opening the next stage:",
@@ -164,7 +172,7 @@ export function verifySoftwareFactoryPack(packDir) {
     checkLaunchSnippets(problems, label, text, skill.name, launchStages);
     checkPackagedHelpers(problems, packDir, skill.name, text);
     if (
-      skill.name === "code-review-loop" &&
+      GRILL_ROUTE_SKILLS.includes(skill.name) &&
       !fencedCodeBlocks(text).some((block) => block.includes("open-grill-session.mjs"))
     ) {
       problems.push(`${label}: decision-forcing route does not reference ${GRILL_HELPER_FILE}`);
@@ -200,6 +208,7 @@ export function verifySoftwareFactoryPack(packDir) {
   checkWakeMechanism(problems, packDir);
   checkHandoffRules(problems, packDir);
   checkRunningConversationFlow(problems, packDir);
+  checkCreatePrHandoff(problems, packDir);
 
   if (!existsSync(join(packDir, "README.md"))) {
     problems.push(`${PACK_README_FILE}: missing`);
@@ -408,6 +417,21 @@ function codeSegments(text) {
   return segments;
 }
 
+/**
+ * The fenced snippets that carry a launch or re-entry prompt: stage-launch
+ * blocks (the launch helper, a node stage launch, or a pinned spawn naming a
+ * stage) plus the `open-grill-session.mjs` re-entry block. Prose and inline
+ * code spans are excluded.
+ */
+function launchPromptSnippets(text, launchStages) {
+  return fencedCodeBlocks(text).filter(
+    (block) =>
+      block.includes("launch-stage.mjs") ||
+      block.includes("open-grill-session.mjs") ||
+      isStageLaunch(block, piSpawnCommands(block), launchStages)
+  );
+}
+
 function piSpawnCommands(block) {
   const commands = [];
   for (const line of block.replace(/\\\n\s*/g, " ").split("\n")) {
@@ -484,8 +508,9 @@ function checkLaunchSnippets(problems, label, text, skill, launchStages) {
 }
 
 function checkPackagedHelpers(problems, packDir, skill, text) {
-  const helpers = skill === "create-pr" ? [] : [...PACKAGED_HELPERS];
-  if (skill === "code-review-loop") helpers.push("open-grill-session.mjs");
+  const helpers = [...PACKAGED_HELPERS];
+  if (GRILL_ROUTE_SKILLS.includes(skill)) helpers.push("open-grill-session.mjs");
+  if (PR_STATUS_SKILLS.includes(skill)) helpers.push("pr-status.mjs");
   for (const helper of helpers) {
     const label = `skills/software-factory/${skill}/scripts/${helper}`;
     const file = join(packDir, skill, "scripts", helper);
@@ -751,6 +776,38 @@ function checkRunningConversationFlow(problems, packDir) {
   }
 }
 
+const CREATE_PR_TERMINAL_PHRASES = [
+  "The chain ends here",
+  "no next stage",
+  "terminal stage",
+  "launches nothing",
+];
+
+/**
+ * create-pr is no longer the terminal stage: it runs handoff-step, reads
+ * babysit-pr's SKILL.md in the launch prompt and launches babysit-pr through
+ * its packaged copy of the launch helper. The old terminal-stage sentences
+ * must be gone.
+ */
+function checkCreatePrHandoff(problems, packDir) {
+  const label = "skills/software-factory/create-pr/SKILL.md";
+  const file = join(packDir, "create-pr", "SKILL.md");
+  if (!existsSync(file)) return; // the chain-skill check reports the missing file
+  const text = readFileSync(file, "utf8");
+  for (const phrase of CREATE_PR_TERMINAL_PHRASES) {
+    if (text.includes(phrase)) {
+      problems.push(`${label}: still carries the terminal-stage phrase "${phrase}"`);
+    }
+  }
+  if (
+    !fencedCodeBlocks(text).some(
+      (block) => block.includes("launch-stage.mjs") && block.includes("babysit-pr")
+    )
+  ) {
+    problems.push(`${label}: Handoff does not launch babysit-pr through ${HELPER_FILE}`);
+  }
+}
+
 function checkHandoffRules(problems, packDir) {
   const blocks = new Map();
   for (const skill of HANDOFF_RULES_SKILLS) {
@@ -765,9 +822,11 @@ function checkHandoffRules(problems, packDir) {
     }
   }
   if (blocks.size !== HANDOFF_RULES_SKILLS.length) return;
-  const [[firstLabel, firstBlock], [secondLabel, secondBlock]] = [...blocks.entries()];
-  if (firstBlock !== secondBlock) {
-    problems.push(`${firstLabel}: "## Handoff rules" block differs from ${secondLabel}`);
+  const [[firstLabel, firstBlock], ...rest] = [...blocks.entries()];
+  for (const [label, block] of rest) {
+    if (firstBlock !== block) {
+      problems.push(`${firstLabel}: "## Handoff rules" block differs from ${label}`);
+    }
   }
 }
 
@@ -777,6 +836,7 @@ const SIZED_MODULES = [
   "host-hc.mjs",
   "host-none.mjs",
   "open-status-place.mjs",
+  "pr-status.mjs",
 ];
 const LOGIC_LINE_LIMIT = 500;
 
@@ -1281,8 +1341,13 @@ const STEP_CALLERS = [
   },
   {
     skill: "create-pr",
-    calls: [],
-    reads: [],
+    calls: ["handoff-step"],
+    reads: ["babysit-pr/SKILL.md"],
+  },
+  {
+    skill: "babysit-pr",
+    calls: ["handoff-step"],
+    reads: ["implement-spec/SKILL.md", "code-review-loop/SKILL.md", "dev-flow/SKILL.md"],
   },
 ];
 
@@ -1299,6 +1364,7 @@ export function verifyAgentSteps(packDir) {
   const problems = [];
   const repoRoot = resolve(packDir, "../..");
   const registered = readRegisteredSkills(repoRoot, problems);
+  const launchStages = readLaunchStages(packDir, problems).map((entry) => entry.stage);
 
   for (const step of AGENT_STEPS) {
     const label = `skills/software-factory/${step.name}/SKILL.md`;
@@ -1344,13 +1410,16 @@ export function verifyAgentSteps(packDir) {
       continue;
     }
     const text = readFileSync(file, "utf8");
+    const snippets = launchPromptSnippets(text, launchStages);
     for (const step of caller.calls) {
       if (!text.includes(`Skill tool for \`${step}\``)) {
         problems.push(`${label}: does not call the Skill tool for ${step}`);
       }
     }
     for (const path of caller.reads) {
-      if (!text.includes(path)) problems.push(`${label}: launch prompt does not read ${path}`);
+      if (!snippets.some((snippet) => snippet.includes(path))) {
+        problems.push(`${label}: launch prompt does not read ${path}`);
+      }
     }
     for (const phrase of USER_INVOKED_SKILL_TOOL_CALLS) {
       if (text.includes(phrase)) problems.push(`${label}: still contains "${phrase}"`);

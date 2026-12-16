@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { spawnSync } from "node:child_process";
@@ -8,13 +8,14 @@ import assert from "node:assert/strict";
 import { PACKAGED_HELPERS, verifyAgentSteps, verifySoftwareFactoryPack } from "./verify-software-factory.mjs";
 import { DEFAULTS, LAUNCH_STAGES } from "../skills/software-factory/scripts/env-defaults.mjs";
 
-// The four chain skills and the env-defaults stage key each one documents. The
+// The five chain skills and the env-defaults stage key each one documents. The
 // fixture's pin values are read from the defaults module — no pin literals.
 const CHAIN_SKILLS = [
   { name: "grill-with-spec", stage: "GRILL" },
   { name: "dev-flow", stage: "DEV_FLOW" },
   { name: "code-review-loop", stage: "CODE_REVIEW_LOOP" },
   { name: "create-pr", stage: "CREATE_PR" },
+  { name: "babysit-pr", stage: "BABYSIT_PR" },
 ];
 
 /** The stage's default model/effort, read from the defaults module. */
@@ -89,7 +90,7 @@ const GRILL_ROUTE = [
   "Decision-forcing findings open the grilling session instead of waiting:",
   "",
   "```bash",
-  'node "<skill-dir>/scripts/open-grill-session.mjs" <spec> \'<re-entry prompt>\'',
+  'node "<skill-dir>/scripts/open-grill-session.mjs" <spec> \'Run the grill-with-spec skill: read grill-with-spec/SKILL.md and follow the Re-entry section.\'',
   "```",
   "",
 ].join("\n");
@@ -141,6 +142,7 @@ const ADR_PIN_NOTES = {
   "implement-spec": (effort) => `\`--thinking ${effort}\``,
   "code-review-loop": (effort) => `\`--thinking ${effort}\` — the model's cap: \`max\` clamps to it`,
   "create-pr": (effort) => `\`--thinking ${effort}\`, provider cap`,
+  "babysit-pr": (effort) => `\`--thinking ${effort}\``,
 };
 
 function adrPinRows() {
@@ -190,6 +192,7 @@ const CHAIN_MAP_ROWS = {
     harness: "pi (Kepler terminal)",
   },
   "create-pr": { label: "PR", skill: "`create-pr`", harness: "pi (Kepler terminal)" },
+  "babysit-pr": { label: "Babysit PR", skill: "`babysit-pr`", harness: "pi (Kepler terminal)" },
 };
 
 function chainMapRows() {
@@ -239,7 +242,8 @@ const SKILL_LAUNCHES = {
   "grill-with-spec": ["dev-flow"],
   "dev-flow": ["implement-spec"],
   "code-review-loop": ["dev-flow", "create-pr"],
-  "create-pr": [],
+  "create-pr": ["babysit-pr"],
+  "babysit-pr": ["implement-spec", "code-review-loop", "dev-flow"],
 };
 
 // The Fresh start's decided launch shape: the triple the status snippet echoed
@@ -253,7 +257,7 @@ const readme = [
   "",
   "| Skill | Source | Category | What it does |",
   "|---|---|---|---|",
-  "| `software-factory` pack | **in-repo** (`./skills/software-factory`) | software-factory | Four chain skills. |",
+  "| `software-factory` pack | **in-repo** (`./skills/software-factory`) | software-factory | Five chain skills. |",
   "| Matt Pocock pack | [mattpocock/skills](https://github.com/mattpocock/skills) (skills.sh) | software-factory | Spec-driven pack. |",
   "",
   "## Installation",
@@ -267,7 +271,7 @@ const agents = [
   "",
   "| Skill | Category | What it does |",
   "|---|---|---|",
-  "| `software-factory` pack | software-factory | Four chain skills. |",
+  "| `software-factory` pack | software-factory | Five chain skills. |",
   "",
   "### Referenced skills (published channels)",
   "",
@@ -322,7 +326,7 @@ function skillFrontmatter(name, overrides = {}) {
 function skillContent(name, overrides = {}) {
   const { body, omitHandoffRules, ...frontmatterOverrides } = overrides;
   const content = body ?? defaultSkillBody(name);
-  const carriesHandoff = ["dev-flow", "code-review-loop"].includes(name) && !omitHandoffRules;
+  const carriesHandoff = ["dev-flow", "code-review-loop", "babysit-pr", "create-pr"].includes(name) && !omitHandoffRules;
   const handoff = carriesHandoff ? `\n${HANDOFF_RULES}` : "";
   return `${skillFrontmatter(name, frontmatterOverrides)}\n${content}${handoff}`;
 }
@@ -340,7 +344,7 @@ function defaultSkillBody(name, { includeGrillRoute = true } = {}) {
               `Launch ${stage}:`,
               "",
               "```bash",
-              `node "<skill-dir>/scripts/launch-stage.mjs" ${stage} <spec> 'Run the ${stage} skill.'${flags}`,
+              `node "<skill-dir>/scripts/launch-stage.mjs" ${stage} <spec> 'Run the ${stage} skill: read ${stage}/SKILL.md and follow it.'${flags}`,
               "```",
               "",
             ].join("\n");
@@ -349,8 +353,12 @@ function defaultSkillBody(name, { includeGrillRoute = true } = {}) {
   if (name === "grill-with-spec") {
     return `${launches}\n## Handoff rules\n\nThe chain's rules apply:\n\n${RUNNING_CONVERSATION_OPENING}\n`;
   }
-  if (name !== "code-review-loop" || !includeGrillRoute) return launches;
-  return `${launches}\n${GRILL_ROUTE}`;
+  if (!["code-review-loop", "babysit-pr"].includes(name) || !includeGrillRoute) return launches;
+  const stepCall =
+    name === "babysit-pr"
+      ? "Call the Skill tool for `handoff-step` before launching a stage.\n"
+      : "";
+  return `${launches}\n${GRILL_ROUTE}${stepCall ? `${stepCall}\n` : ""}`;
 }
 
 function makeRepo({
@@ -394,14 +402,14 @@ function makeRepo({
         omitHandoffRules: omitHandoffRules === name || overrides?.omitHandoffRules === true,
       })
     );
-    if (name === "code-review-loop" && !omitGrillHelper) {
+    if (["code-review-loop", "babysit-pr"].includes(name) && !omitGrillHelper) {
       write(root, `skills/software-factory/${name}/scripts/open-grill-session.mjs`, grillHelperText);
     }
-    if (name !== "create-pr") {
-      writePackagedHelpers(root, `skills/software-factory/${name}/scripts`);
-    }
+    writePackagedHelpers(root, `skills/software-factory/${name}/scripts`, {
+      prStatus: name === "babysit-pr",
+    });
   }
-  writePackagedHelpers(root, "skills/software-factory/scripts");
+  writePackagedHelpers(root, "skills/software-factory/scripts", { prStatus: true });
   if (!omitGrillHelper) {
     write(root, "skills/software-factory/scripts/open-grill-session.mjs", grillHelperText);
   }
@@ -427,7 +435,7 @@ function makeRepo({
   write(root, "package.json", JSON.stringify({ scripts: { "skills:install": skillsInstall } }));
   return join(root, "skills", "software-factory");
 
-  function writePackagedHelpers(repoRoot, dir) {
+  function writePackagedHelpers(repoRoot, dir, { prStatus = false } = {}) {
     const bytes = {
       "launch-stage.mjs": omitHelper ? null : helperText,
       "open-wake-session.mjs": omitWakeHelper ? null : wakeHelperText,
@@ -442,6 +450,7 @@ function makeRepo({
         write(repoRoot, `${dir}/${name}`, "export {};\n");
       }
     }
+    if (prStatus) write(repoRoot, `${dir}/pr-status.mjs`, "export {};\n");
   }
 }
 
@@ -489,9 +498,17 @@ test("accepts an identical non-canonical Handoff rules pair", () => {
         body: bodyWithHandoff("code-review-loop", CUSTOM_HANDOFF_RULES),
         omitHandoffRules: true,
       },
+      "babysit-pr": {
+        body: bodyWithHandoff("babysit-pr", CUSTOM_HANDOFF_RULES),
+        omitHandoffRules: true,
+      },
+      "create-pr": {
+        body: bodyWithHandoff("create-pr", CUSTOM_HANDOFF_RULES),
+        omitHandoffRules: true,
+      },
     },
   });
-  for (const name of ["dev-flow", "code-review-loop"]) {
+  for (const name of ["dev-flow", "code-review-loop", "babysit-pr", "create-pr"]) {
     assert.ok(
       readFileSync(join(pack, name, "SKILL.md"), "utf8").endsWith(CUSTOM_HANDOFF_RULES),
       `${name} closes with the custom block`
@@ -507,6 +524,14 @@ test("rejects a one-byte drift between the custom Handoff rules blocks", () => {
         "dev-flow": { body: bodyWithHandoff("dev-flow", CUSTOM_HANDOFF_RULES), omitHandoffRules: true },
         "code-review-loop": {
           body: bodyWithHandoff("code-review-loop", DRIFTED_CUSTOM_HANDOFF_RULES),
+          omitHandoffRules: true,
+        },
+        "babysit-pr": {
+          body: bodyWithHandoff("babysit-pr", CUSTOM_HANDOFF_RULES),
+          omitHandoffRules: true,
+        },
+        "create-pr": {
+          body: bodyWithHandoff("create-pr", CUSTOM_HANDOFF_RULES),
           omitHandoffRules: true,
         },
       },
@@ -1714,6 +1739,241 @@ test("rejects naming the new place as a session in the opening flow", () => {
       )
     )
   );
+});
+
+
+test("rejects a missing babysit-pr chain skill", () => {
+  const problems = verify(makeRepo({ omitSkill: "babysit-pr" }));
+  assert.ok(
+    problems.some((problem) =>
+      problem.includes("skills/software-factory/babysit-pr/SKILL.md: missing")
+    )
+  );
+});
+
+test("rejects a babysit-pr frontmatter pin that diverges from env-defaults", () => {
+  const wrong = "opencode-go/gpt-9";
+  const expected = defaultPin("BABYSIT_PR").model;
+  const problems = verify(makeRepo({ skillOverrides: { "babysit-pr": { model: wrong } } }));
+  assert.ok(
+    problems.some((problem) =>
+      problem.includes(
+        `skills/software-factory/babysit-pr/SKILL.md: model pin "${wrong}" does not match skills/software-factory/scripts/env-defaults.mjs DEFAULTS.stages.BABYSIT_PR.model "${expected}"`
+      )
+    )
+  );
+});
+
+test("rejects an ADR-0006 that drops the babysit-pr pin row", () => {
+  const rows = adrPinRows().split("\n");
+  const withoutBabysit = rows.filter((row) => !row.includes(" - babysit-pr ")).join("\n");
+  assert.notEqual(withoutBabysit, adrPinRows(), "the fixture must remove the babysit-pr row");
+  const problems = verify(makeRepo({ adrText: adr.replace(adrPinRows(), withoutBabysit) }));
+  assert.ok(
+    problems.some((problem) =>
+      problem.includes(
+        "docs/adr/0006-chain-skills-cross-model-handoffs.md: missing the documented babysit-pr pin row for skills/software-factory/scripts/env-defaults.mjs DEFAULTS.stages.BABYSIT_PR"
+      )
+    )
+  );
+});
+
+test("packages pr-status.mjs only with babysit-pr", () => {
+  const pack = makeRepo();
+  assert.equal(existsSync(join(pack, "babysit-pr/scripts/pr-status.mjs")), true);
+  for (const name of ["grill-with-spec", "dev-flow", "code-review-loop", "create-pr"]) {
+    assert.equal(existsSync(join(pack, name, "scripts/pr-status.mjs")), false);
+  }
+  assert.deepEqual(verify(pack), []);
+});
+
+test("rejects a babysit-pr missing its packaged pr-status helper", () => {
+  const pack = makeRepo();
+  rmSync(join(pack, "babysit-pr/scripts/pr-status.mjs"));
+  assert.ok(
+    verify(pack).some((problem) =>
+      problem.includes("babysit-pr/scripts/pr-status.mjs: missing packaged helper")
+    )
+  );
+});
+
+test("rejects a babysit-pr packaged pr-status helper that drifts", () => {
+  const pack = makeRepo();
+  writeFileSync(join(pack, "babysit-pr/scripts/pr-status.mjs"), "export const helper = true;\n");
+  assert.ok(
+    verify(pack).some((problem) =>
+      problem.includes("babysit-pr/scripts/pr-status.mjs: differs from the shared helper source")
+    )
+  );
+});
+
+test("rejects a babysit-pr whose decision-forcing route does not reference the grill-session helper", () => {
+  const problems = verify(
+    makeRepo({
+      skillOverrides: {
+        "babysit-pr": {
+          body: "The decision-forcing route prints a pause and waits.\n",
+        },
+      },
+    })
+  );
+  assert.ok(
+    problems.some((problem) =>
+      problem.includes(
+        "skills/software-factory/babysit-pr/SKILL.md: decision-forcing route does not reference skills/software-factory/scripts/open-grill-session.mjs"
+      )
+    )
+  );
+});
+
+test("rejects a babysit-pr missing its closing Handoff rules block", () => {
+  const problems = verify(makeRepo({ omitHandoffRules: "babysit-pr" }));
+  assert.ok(
+    problems.some((problem) =>
+      problem.includes(
+        'skills/software-factory/babysit-pr/SKILL.md: missing the closing "## Handoff rules" block'
+      )
+    )
+  );
+});
+
+
+test("rejects create-pr still carrying a terminal-stage phrase", () => {
+  const problems = verify(
+    makeRepo({
+      skillOverrides: {
+        "create-pr": {
+          body: `${defaultSkillBody("create-pr")}\nThe chain ends here.\n`,
+        },
+      },
+    })
+  );
+  assert.ok(
+    problems.some((problem) =>
+      problem.includes(
+        'skills/software-factory/create-pr/SKILL.md: still carries the terminal-stage phrase "The chain ends here"'
+      )
+    )
+  );
+});
+
+test("rejects create-pr whose Handoff does not launch babysit-pr through the helper", () => {
+  const problems = verify(
+    makeRepo({
+      skillOverrides: {
+        "create-pr": { body: "Ship the PR and stop.\n" },
+      },
+    })
+  );
+  assert.ok(
+    problems.some((problem) =>
+      problem.includes(
+        "skills/software-factory/create-pr/SKILL.md: Handoff does not launch babysit-pr through skills/software-factory/scripts/launch-stage.mjs"
+      )
+    )
+  );
+});
+
+test("rejects create-pr missing its packaged launch helper", () => {
+  const pack = makeRepo();
+  rmSync(join(pack, "create-pr/scripts/launch-stage.mjs"));
+  assert.ok(
+    verify(pack).some((problem) =>
+      problem.includes("create-pr/scripts/launch-stage.mjs: missing packaged helper")
+    )
+  );
+});
+
+test("rejects create-pr missing the handoff-step call", () => {
+  const problems = verifyAgentSteps(
+    makeRepo({
+      skillOverrides: {
+        "create-pr": {
+          body: [
+            "```bash",
+            `node "<skill-dir>/scripts/launch-stage.mjs" babysit-pr <spec> 'Run the babysit-pr skill: read babysit-pr/SKILL.md and follow it.'`,
+            "```",
+            "",
+          ].join("\n"),
+        },
+      },
+    })
+  );
+  assert.ok(
+    problems.some((problem) =>
+      problem.includes("skills/software-factory/create-pr/SKILL.md: does not call the Skill tool for handoff-step")
+    )
+  );
+});
+
+test("rejects create-pr whose launch prompt does not read babysit-pr's SKILL.md", () => {
+  const problems = verifyAgentSteps(
+    makeRepo({
+      skillOverrides: {
+        "create-pr": {
+          body: [
+            "Call the Skill tool for `handoff-step`.",
+            "",
+            "```bash",
+            'node "<skill-dir>/scripts/launch-stage.mjs" babysit-pr <spec> \'Run it.\'',
+            "```",
+            "",
+          ].join("\n"),
+        },
+      },
+    })
+  );
+  assert.ok(
+    problems.some((problem) =>
+      problem.includes("skills/software-factory/create-pr/SKILL.md: launch prompt does not read babysit-pr/SKILL.md")
+    )
+  );
+});
+
+test("rejects a babysit-pr missing the handoff-step call", () => {
+  const body = defaultSkillBody("babysit-pr").replace(
+    "Call the Skill tool for `handoff-step` before launching a stage.\n",
+    ""
+  );
+  const problems = verifyAgentSteps(makeRepo({ skillOverrides: { "babysit-pr": { body } } }));
+  assert.ok(
+    problems.some((problem) =>
+      problem.includes("skills/software-factory/babysit-pr/SKILL.md: does not call the Skill tool for handoff-step")
+    )
+  );
+});
+
+test("rejects a babysit-pr whose launch prompt drops a stage SKILL.md read even when prose survives", () => {
+  const reads = ["implement-spec/SKILL.md", "code-review-loop/SKILL.md", "dev-flow/SKILL.md"];
+  const stages = ["implement-spec", "code-review-loop", "dev-flow"];
+  for (const missing of reads) {
+    const fences = stages.map((stage) => {
+      const read = `${stage}/SKILL.md`;
+      const prompt =
+        read === missing
+          ? `Run the ${stage} skill.`
+          : `Run the ${stage} skill: read ${read} and follow it.`;
+      return [
+        "```bash",
+        `node "<skill-dir>/scripts/launch-stage.mjs" ${stage} <spec> '${prompt}'`,
+        "```",
+        "",
+      ].join("\n");
+    });
+    const body = [
+      "Call the Skill tool for `handoff-step`.",
+      `Prose still mentions ${reads.join(", ")}.`,
+      "",
+      ...fences,
+    ].join("\n");
+    const problems = verifyAgentSteps(makeRepo({ skillOverrides: { "babysit-pr": { body } } }));
+    const readProblems = problems.filter((problem) => problem.includes("launch prompt does not read"));
+    assert.deepEqual(
+      readProblems,
+      [`skills/software-factory/babysit-pr/SKILL.md: launch prompt does not read ${missing}`],
+      `${missing} was not reported alone`
+    );
+  }
 });
 
 test("the CLI reports the real pack as OK", () => {
