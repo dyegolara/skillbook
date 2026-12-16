@@ -22,7 +22,7 @@ highest available effort (`max` clamps to it). It runs headless as a
 session on the Agent of the Provider slot it launches with — the first filled
 slot — launched by the pack helper into a visible Kepler terminal from the
 shared worktree; if an early failure steps to a later filled slot, it runs as
-that slot's Agent. Started at the end of the implement-spec session or
+that slot's Agent. Started at the end of the implement-spec conversation or
 standalone with `/code-review-loop`.
 
 **Standalone entry**: `/code-review-loop` without a task or a spec asks the
@@ -80,8 +80,8 @@ Classify the findings, then take exactly one route:
   ships the verified branch.
 - **Decision-forcing findings** — the fix is not obvious, or the needed
   decision cannot be derived from the code, the task or the spec. Route to
-  `grill-with-spec`, which opens the grilling session on the task and pauses
-  the chain on the maintainer. Classify conservatively: if the resolution
+  `grill-with-spec`, which opens the grilling conversation on the task and
+  pauses the chain on the maintainer. Classify conservatively: if the resolution
   would overturn a decision the user already made, it is decision-forcing.
   A finding is decision-forcing also when the fix would change one of the
   project's commitments — what the project *is* or *promises* — instead of

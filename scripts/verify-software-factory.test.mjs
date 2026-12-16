@@ -1685,6 +1685,33 @@ test("accepts the real pack's running-conversation flow in stage instructions", 
   assert.deepEqual(problems, []);
 });
 
+test("names the next conversation a conversation in the stage instructions", () => {
+  const packDir = resolve(dirname(fileURLToPath(import.meta.url)), "../skills/software-factory");
+  const read = (name) => readFileSync(join(packDir, name, "SKILL.md"), "utf8");
+  const devFlow = read("dev-flow");
+  const description = /^description:\s*"([^"]*)"/m.exec(devFlow)?.[1] ?? "";
+  assert.match(description, /hand off to a fresh implement-spec (conversation|place)\b/);
+  assert.doesNotMatch(description, /implement-spec session\b/);
+  assert.match(devFlow, /The implement-spec\s+(conversation|place)\s+owns the rest/);
+  assert.doesNotMatch(devFlow, /The implement-spec session\b/);
+
+  const reviewLoop = read("code-review-loop");
+  assert.match(reviewLoop, /end of the implement-spec\s+(conversation|place)\b/);
+  assert.doesNotMatch(reviewLoop, /implement-spec session\b/);
+  assert.match(reviewLoop, /opens the grilling\s+(conversation|place)\s+on the task/);
+  assert.doesNotMatch(reviewLoop, /opens the grilling session\b/);
+
+  const createPr = read("create-pr");
+  assert.match(createPr, /The babysit-pr\s+(conversation|place)\s+owns the PR/);
+  assert.doesNotMatch(createPr, /The babysit-pr session\b/);
+
+  // The wake mechanic and the stages' own-run sentences keep the session word.
+  assert.match(reviewLoop, /fresh grilling session lands `unread` on the maintainer's/);
+  assert.match(devFlow, /runs headless as a\s+session on the Agent of the\s+Provider slot/);
+  assert.match(reviewLoop, /runs headless as a\s+session on the Agent of the\s+Provider slot/);
+  assert.match(createPr, /runs headless as a\s+session on the Agent of the\s+Provider slot/);
+});
+
 test("attributes handoff commit sentences to ADR-0023 and the opening flow to ADR-0022", () => {
   const packDir = resolve(dirname(fileURLToPath(import.meta.url)), "../skills/software-factory");
   for (const name of ["grill-with-spec", "dev-flow", "code-review-loop", "create-pr", "babysit-pr"]) {

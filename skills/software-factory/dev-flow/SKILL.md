@@ -1,6 +1,6 @@
 ---
 name: dev-flow
-description: "Software-factory chain stage: break a published spec into tracer-bullet tickets with blocking edges, publish them as ready-for-agent sub-issues of the spec, then hand off to a fresh implement-spec session. No granularity quiz. Use for /dev-flow, spec-to-tickets work, or when code-review-loop routes findings back as new fix tickets."
+description: "Software-factory chain stage: break a published spec into tracer-bullet tickets with blocking edges, publish them as ready-for-agent sub-issues of the spec, then hand off to a fresh implement-spec conversation. No granularity quiz. Use for /dev-flow, spec-to-tickets work, or when code-review-loop routes findings back as new fix tickets."
 disable-model-invocation: true
 license: MIT
 metadata:
@@ -65,12 +65,11 @@ opened and stop after the handoff — the published tickets stay.
    ```
 
 6. Report the ticket numbers and the launch line the helper printed, then stop.
-   The implement-spec session owns the rest: it runs its complete process in
-   this same worktree, including its own inline review and the draft PR after
-   the first merge. It commits on the integration branch this conversation is
-   already on and does not stop to ask permission to commit. At the end it
-   launches `code-review-loop` as a new
-   conversation with pointers only.
+   The implement-spec conversation owns the rest: it runs its complete process
+   in this same worktree, including its own inline review and the draft PR
+   after the first merge. It commits on the integration branch this conversation
+   is already on and does not stop to ask permission to commit. At the end it
+   launches `code-review-loop` as a new conversation with pointers only.
 
 ## Handoff rules
 

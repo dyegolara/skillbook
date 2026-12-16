@@ -95,8 +95,8 @@ pointers only. Launch through the pack helper from the shared worktree:
 node "<skill-dir>/scripts/launch-stage.mjs" babysit-pr <spec> 'Run the babysit-pr skill for spec #<n>: read ~/.claude/skills/babysit-pr/SKILL.md or ~/.agents/skills/babysit-pr/SKILL.md and follow it. Do not call the Skill tool for babysit-pr. Read the handoff doc at <path>, the ready PR at <url> and the review report at <path>; keep PR #<pr> mergeable until it merges or closes.'
 ```
 
-Report the launch line the helper printed, then stop. The babysit-pr session
-owns the PR from there until it is merged or closed.
+Report the launch line the helper printed, then stop. The babysit-pr
+conversation owns the PR from there until it is merged or closed.
 
 ## Handoff rules
 
