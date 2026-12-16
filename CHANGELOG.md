@@ -1,5 +1,15 @@
 # Changelog
 
+## 2.2.1
+
+- Fix the CI `verify` gate when the GitHub API rate-limits the upstream drift
+  check: the workflow now passes its GitHub token to the check so its API reads
+  run authenticated, and `--report-only` never fails the gate, including when
+  the upstream cannot be read (it prints a `[WARN ]` and skips the drift check).
+  The docs now describe that report-only behavior. This is a CI-only fix:
+  nothing changes for participants of Agora or users of the skills (#304, #305,
+  #306, #307, #308).
+
 ## 2.2.0
 
 - Add the `babysit-pr` software-factory Stage: it starts when `create-pr`
