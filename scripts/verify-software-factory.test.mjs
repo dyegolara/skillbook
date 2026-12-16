@@ -1790,6 +1790,136 @@ test("rejects a worktree agent-session listing for standalone id resolution", ()
   );
 });
 
+test("rejects a fresh-spelling worktree conversation listing", () => {
+  for (const sentence of [
+    "Enumerate the conversations in this worktree through the host CLI before launching the next stage.",
+    "In this worktree, list the conversations before launching the next stage.",
+    "The worktree conversations are listed by the host before the next stage starts.",
+  ]) {
+    const problems = verify(
+      makeRepo({
+        skillOverrides: {
+          "dev-flow": {
+            body: [defaultSkillBody("dev-flow"), sentence].join("\n"),
+          },
+        },
+      })
+    );
+    assert.ok(
+      problems.some((problem) =>
+        problem.includes("dev-flow/SKILL.md: running-conversation flow lists Kepler agent sessions filtered by the worktree")
+      ),
+      `${sentence}\n${problems.join("\n")}`
+    );
+  }
+});
+
+test("rejects the old jq shape that takes the first worktree session", () => {
+  const problems = verify(
+    makeRepo({
+      skillOverrides: {
+        "dev-flow": {
+          body: [
+            defaultSkillBody("dev-flow"),
+            "```bash",
+            "ids=$(curl -s \"$API/agent/sessions\" | jq -r --arg wt \"$WORKTREE\" '.[] | select(.worktreePath == $wt) | .id' | head -n1)",
+            "```",
+          ].join("\n"),
+        },
+      },
+    })
+  );
+  assert.ok(
+    problems.some((problem) =>
+      problem.includes("dev-flow/SKILL.md: running-conversation flow takes the first agent session on the worktree")
+    ),
+    problems.join("\n")
+  );
+});
+
+test("rejects taking the first listed conversation in a fresh spelling", () => {
+  for (const sentence of [
+    "Take the first listed conversation on the worktree as the next stage.",
+    "Of the conversations in the folder, pick the earliest one as the next stage.",
+  ]) {
+    const problems = verify(
+      makeRepo({
+        skillOverrides: {
+          "dev-flow": {
+            body: [defaultSkillBody("dev-flow"), sentence].join("\n"),
+          },
+        },
+      })
+    );
+    assert.ok(
+      problems.some((problem) =>
+        problem.includes("dev-flow/SKILL.md: running-conversation flow takes the first agent session on the worktree")
+      ),
+      `${sentence}\n${problems.join("\n")}`
+    );
+  }
+});
+
+test("rejects stopping because a neighbor has nothing attached", () => {
+  for (const sentence of [
+    "If a neighbor has nothing attached, stop instead of starting the next stage.",
+    "If a neighboring conversation has no new piece of work attached, say so and stop.",
+    "Stop when no neighbor has a piece of work attached.",
+  ]) {
+    const problems = verify(
+      makeRepo({
+        skillOverrides: {
+          "dev-flow": {
+            body: [defaultSkillBody("dev-flow"), sentence].join("\n"),
+          },
+        },
+      })
+    );
+    assert.ok(
+      problems.some((problem) =>
+        problem.includes("dev-flow/SKILL.md: running-conversation flow stops because a neighbor has nothing attached")
+      ),
+      `${sentence}\n${problems.join("\n")}`
+    );
+  }
+});
+
+test("rejects stopping instead of guessing after a worktree session lookup", () => {
+  const problems = verify(
+    makeRepo({
+      skillOverrides: {
+        "dev-flow": {
+          body: [
+            defaultSkillBody("dev-flow"),
+            "A run that resolves no worktree session ids stops instead of guessing.",
+          ].join("\n"),
+        },
+      },
+    })
+  );
+  assert.ok(
+    problems.some((problem) =>
+      problem.includes("dev-flow/SKILL.md: running-conversation flow stops instead of guessing after a worktree session listing")
+    ),
+    problems.join("\n")
+  );
+});
+
+test("accepts prescriptive negation of the forbidden running-conversation behaviors", () => {
+  const prescriptive =
+    "Do not enumerate the conversations on the worktree, pick the first session, or stop because a neighbor has no new piece of work attached.";
+  const problems = verify(
+    makeRepo({
+      skillOverrides: {
+        "dev-flow": {
+          body: [defaultSkillBody("dev-flow"), prescriptive].join("\n"),
+        },
+      },
+    })
+  );
+  assert.deepEqual(problems, []);
+});
+
 test("rejects a stage that omits committing on the branch it is already on", () => {
   const drifted = HANDOFF_RULES.replace(
     "  conversation is already on, and the stage does not stop to ask permission to\n  commit.",

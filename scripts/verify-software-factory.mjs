@@ -64,8 +64,11 @@
  *      `verifySoftwareFactoryPack` so the fixture, which builds only the five
  *      chain skills, keeps passing;
  *  12. the running-conversation flow (ADR-0022, spec #281): stages that open
- *      a next stage state the flow, do not regress to listing conversations on
- *      the worktree or naming the new place as a session, terminal, or tab.
+ *      a next stage state the flow, and do not regress to listing conversations
+ *      on the worktree, taking the first of them, or stopping because a
+ *      neighbor has nothing attached — in any spelling, while the stages' own
+ *      prescriptive negations stay allowed — or naming the new place as a
+ *      session, terminal, or tab.
  */
 import { existsSync, readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
@@ -138,17 +141,78 @@ const RUNNING_CONVERSATION_REQUIRED = [
   "does not stop to ask permission to commit",
 ];
 
+const RUNNING_CONVERSATION_NOUN = "(?:conversations?|sessions?|neighbou?rs?|places?|terminals?|tabs?)";
+const RUNNING_CONVERSATION_LOCATION = "(?:worktree|work[\\s-]?tree|folder|workspace|directory)";
+const RUNNING_CONVERSATION_LISTING_ACTION =
+  "(?:list(?:s|ed|ing)?|enumerat(?:e|es|ed|ing)|fetch(?:es|ed|ing)?|quer(?:y|ies|ied|ying)|read(?:s|ing)?|scan(?:s|ned|ning)?|inspect(?:s|ed|ing)?|discover(?:s|ed|ing)?|dump(?:s|ed|ing)?|collect(?:s|ed|ing)?|show(?:s|n|ing)?|get(?:s|ting)?|see(?:s|ing)?|check(?:s|ed|ing)?|ask(?:s|ed|ing)?|find(?:s|ing)?|search(?:es|ed|ing)?|curl(?:s|ed|ing)?|request(?:s|ed|ing)?|catalog(?:s|ed|ing)?|survey(?:s|ed|ing)?|pull(?:s|ed|ing)?|download(?:s|ed|ing)?|gather(?:s|ed|ing)?|retrieve(?:s|d|ing)?|look(?:s|ed|ing)?\\s+up|lookup)";
+const RUNNING_CONVERSATION_LISTED_PASSIVE =
+  "(?:listed|enumerated|fetched|queried|shown|returned|read|scanned|inspected|discovered|dumped|collected|catalogued|surveyed|pulled|downloaded|gathered|retrieved|looked\\s+up)";
+const RUNNING_CONVERSATION_FIRST = "(?:first|1st|earliest|oldest|topmost)";
+const RUNNING_CONVERSATION_FIRST_ACTION =
+  "(?:take|takes|taking|pick|picks|picking|choose|chooses|choosing|select|selects|selecting|use|uses|using|grab|grabs|grabbing|return|returns|returning)";
+const RUNNING_CONVERSATION_ABSENCE = "(?:nothing|no|without|not|none|zero|empty|missing)";
+const RUNNING_CONVERSATION_ATTACHMENT = "(?:attached|work|task|piece|bound|linked|assigned|claimed)";
+
+// The forbidden behaviors are matched on sentences so a prescriptive negation
+// ("Do not list conversations ..., take the first of them, or stop because a
+// neighbor has nothing attached") covers each behavior it forbids, whatever
+// wording a regression uses.
 const RUNNING_CONVERSATION_FORBIDDEN = [
   {
-    pattern: /GET \/agent\/sessions[\s\S]*?filtered by the worktree/i,
-    reason: "lists Kepler agent sessions filtered by the worktree",
+    pattern: new RegExp(
+      [
+        `\\b${RUNNING_CONVERSATION_LISTING_ACTION}\\b[\\s\\S]{0,80}\\b${RUNNING_CONVERSATION_NOUN}\\b[\\s\\S]{0,100}\\b${RUNNING_CONVERSATION_LOCATION}\\b`,
+        `\\b${RUNNING_CONVERSATION_LISTING_ACTION}\\b[\\s\\S]{0,60}\\b${RUNNING_CONVERSATION_LOCATION}\\b[\\s\\S]{0,60}\\b${RUNNING_CONVERSATION_NOUN}\\b`,
+        `\\b${RUNNING_CONVERSATION_LOCATION}\\b[\\s\\S]{0,60}\\b${RUNNING_CONVERSATION_LISTING_ACTION}\\b[\\s\\S]{0,80}\\b${RUNNING_CONVERSATION_NOUN}\\b`,
+        `\\b${RUNNING_CONVERSATION_NOUN}\\b[\\s\\S]{0,60}\\b${RUNNING_CONVERSATION_LOCATION}\\b[\\s\\S]{0,60}\\b${RUNNING_CONVERSATION_LISTED_PASSIVE}\\b`,
+        `\\b${RUNNING_CONVERSATION_LOCATION}\\b[\\s\\S]{0,60}\\b${RUNNING_CONVERSATION_NOUN}\\b[\\s\\S]{0,60}\\b${RUNNING_CONVERSATION_LISTED_PASSIVE}\\b`,
+        `\\b${RUNNING_CONVERSATION_NOUN}\\b[\\s\\S]{0,60}\\b${RUNNING_CONVERSATION_LISTED_PASSIVE}\\b[\\s\\S]{0,60}\\b${RUNNING_CONVERSATION_LOCATION}\\b`,
+        `\\b${RUNNING_CONVERSATION_NOUN}[\\s-]+(?:list|listing|index)\\b[\\s\\S]{0,60}\\b${RUNNING_CONVERSATION_LOCATION}\\b`,
+        `\\b${RUNNING_CONVERSATION_LOCATION}\\b[\\s\\S]{0,60}\\b${RUNNING_CONVERSATION_NOUN}[\\s-]+(?:list|listing|index)\\b`,
+      ].join("|"),
+      "i"
+    ),
+    reason:
+      "lists Kepler agent sessions filtered by the worktree or otherwise lists conversations on the worktree",
   },
-  { pattern: /stops instead of guessing/i, reason: "stops instead of guessing after a worktree session listing" },
   {
-    pattern: /\/agent\/sessions[\s\S]{0,400}select\(\.worktreePath == \$wt\)[\s\S]{0,120}head -n1/,
+    pattern: /\bstops?\s+(?:instead\s+of|rather\s+than)\s+guessing\b/i,
+    reason: "stops instead of guessing after a worktree session listing",
+  },
+  {
+    pattern: new RegExp(
+      [
+        `\\b${RUNNING_CONVERSATION_FIRST}\\b[\\s\\S]{0,50}\\b${RUNNING_CONVERSATION_NOUN}\\b`,
+        `\\b${RUNNING_CONVERSATION_FIRST_ACTION}\\b[\\s\\S]{0,30}\\b(?:the\\s+)?(?:${RUNNING_CONVERSATION_FIRST}|head\\s+-n?\\s*1)\\b`,
+        `\\b${RUNNING_CONVERSATION_NOUN}\\b[\\s\\S]{0,80}\\[\\s*0\\s*\\]`,
+        `\\[\\s*0\\s*\\][\\s\\S]{0,80}\\b${RUNNING_CONVERSATION_NOUN}\\b`,
+        `\\bhead\\s+-n?\\s*1\\b`,
+      ].join("|"),
+      "i"
+    ),
     reason: "takes the first agent session on the worktree",
   },
+  {
+    pattern: new RegExp(
+      [
+        `\\b(?:neighbou?r(?:ing|s|'s)?|adjacent)\\b[\\s\\S]{0,120}\\b${RUNNING_CONVERSATION_ABSENCE}\\b[\\s\\S]{0,80}\\b${RUNNING_CONVERSATION_ATTACHMENT}\\b`,
+        `\\b${RUNNING_CONVERSATION_ABSENCE}\\b[\\s\\S]{0,80}\\b(?:neighbou?r\\w*|adjacent)\\b[\\s\\S]{0,80}\\b${RUNNING_CONVERSATION_ATTACHMENT}\\b`,
+        `\\b${RUNNING_CONVERSATION_ABSENCE}\\b[\\s\\S]{0,80}\\b${RUNNING_CONVERSATION_ATTACHMENT}\\b[\\s\\S]{0,120}\\b(?:neighbou?r\\w*|adjacent)\\b`,
+      ].join("|"),
+      "i"
+    ),
+    reason: "stops because a neighbor has nothing attached",
+  },
 ];
+
+// A sentence that tells the stage not to do one of the forbidden behaviors is
+// the stages' own rule, not a regression. The negation has to precede the
+// matched behavior; a prohibition that follows the whole sentence ("X is
+// forbidden") is also prescriptive.
+const RUNNING_CONVERSATION_NEGATION =
+  /\b(?:do not|don't|does not|doesn't|did not|didn't|must not|mustn't|should not|shouldn't|cannot|can't|never|not to|avoid(?:s|ing)?|forbid(?:s|den|ding)?|prohibit(?:s|ed|ing)?|disallow(?:s|ed|ing)?)\b/i;
+const RUNNING_CONVERSATION_POSTFIX_PROHIBITION =
+  /\b(?:is|are|be)\s+(?:forbidden|prohibited|not\s+allowed|disallowed)\b|\b(?:forbidden|prohibited)\s+to\b/i;
 
 export function verifySoftwareFactoryPack(packDir) {
   const problems = [];
@@ -750,6 +814,64 @@ function openingNextStageSection(text) {
   return match ? match[0] : "";
 }
 
+/** Sentences and wrapped list items — whitespace normalized, code fences kept whole per line block. */
+function runningConversationSentences(text) {
+  const blocks = [];
+  let block = [];
+  let inFence = false;
+  const flush = () => {
+    if (block.length === 0) return;
+    blocks.push(block.join(" ").replace(/\s+/g, " ").trim());
+    block = [];
+  };
+  for (const rawLine of text.split("\n")) {
+    const line = rawLine.trim();
+    if (/^```/.test(line)) {
+      flush();
+      inFence = !inFence;
+      continue;
+    }
+    if (line === "") {
+      flush();
+      continue;
+    }
+    if (!inFence && /^(?:[-*+]\s|#{1,6}\s|\d+\.\s)/.test(line)) {
+      flush();
+      block.push(line);
+      continue;
+    }
+    block.push(line);
+  }
+  flush();
+  const sentences = [];
+  for (const item of blocks) {
+    for (const piece of item.split(/(?<=[.!?])\s+/)) {
+      const sentence = piece.trim();
+      if (sentence !== "") sentences.push(sentence);
+    }
+  }
+  return sentences;
+}
+
+function isPrescriptivelyNegated(sentence, matchIndex) {
+  const prefix = sentence.slice(0, matchIndex);
+  return (
+    RUNNING_CONVERSATION_NEGATION.test(prefix) ||
+    RUNNING_CONVERSATION_POSTFIX_PROHIBITION.test(sentence)
+  );
+}
+
+function matchesForbiddenBehavior(sentence, pattern) {
+  const flags = pattern.flags.includes("g") ? pattern.flags : `${pattern.flags}g`;
+  const global = new RegExp(pattern.source, flags);
+  let match;
+  while ((match = global.exec(sentence)) !== null) {
+    if (!isPrescriptivelyNegated(sentence, match.index)) return true;
+    if (match.index === global.lastIndex) global.lastIndex += 1;
+  }
+  return false;
+}
+
 function checkRunningConversationFlow(problems, packDir) {
   for (const skill of OPENING_NEXT_STAGE_SKILLS) {
     const label = `skills/software-factory/${skill}/SKILL.md`;
@@ -762,8 +884,9 @@ function checkRunningConversationFlow(problems, packDir) {
         problems.push(`${label}: running-conversation flow omits "${phrase}"`);
       }
     }
+    const sentences = runningConversationSentences(text);
     for (const { pattern, reason } of RUNNING_CONVERSATION_FORBIDDEN) {
-      if (pattern.test(text)) {
+      if (sentences.some((sentence) => matchesForbiddenBehavior(sentence, pattern))) {
         problems.push(`${label}: running-conversation flow ${reason}`);
       }
     }
