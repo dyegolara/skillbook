@@ -169,8 +169,9 @@ export const LAUNCH_SCENARIOS = {
 
 /**
  * The scenarios that must stop with a hard error instead of injecting a
- * command. `allowed` is the env-defaults list the message must name, so a
- * readable error lists exactly what the module permits.
+ * command. Provider cases set `allowed` so the message lists permitted
+ * values; Effort cases set `shellSafe` so the message names the shell-safe
+ * token rule (skillbook defines no Effort list).
  */
 export const INVALID_VALUE_CASES = [
   {

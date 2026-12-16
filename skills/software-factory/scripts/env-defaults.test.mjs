@@ -231,7 +231,7 @@ test("resolveProviderSlots: a crossed model id is a slot problem naming the mode
   assert.equal(slot.problem, 'model id "anthropic/claude-opus-5" does not belong to provider "openrouter"');
 });
 
-test("resolveProviderSlots: a repeated Provider is accepted in order; off-list slots and unsafe efforts error", () => {
+test("resolveProviderSlots: a repeated Provider is accepted in order; off-list provider slots and unsafe Effort tokens error", () => {
   const repeated = resolveProviderSlots("DEV_FLOW", {
     DEV_ENV_PROVIDER: "openrouter",
     DEV_ENV_PROVIDER_FALLBACK_1: "openrouter",

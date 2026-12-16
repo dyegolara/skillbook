@@ -189,6 +189,8 @@ export function allProviderKeyNames() {
  * outside `allowed` is a hard error naming the variable and listing the
  * allowed values. A missing `allowed` list means a free non-empty string —
  * the model's rule; v1 does not cross-validate it against the provider.
+ * When `shellSafe` is true (Effort), an unsafe token is a hard error naming
+ * the shell-safe rule; skillbook defines no Effort list.
  */
 export function resolveValue({ name, env = process.env, fallback, allowed = null, shellSafe = false }) {
   const value = readEnv(env, name);
@@ -302,8 +304,9 @@ export function resolveProviderSlots(stage, env = process.env) {
 /**
  * The two per-stage pin fields in one table: each row is keyed by the field it
  * resolves in `DEFAULTS.stages[<STAGE>]` and carries that field's
- * `DEV_ENV_<SUFFIX>_<STAGE>` variable suffix and the `allowed` list. A null
- * list means a free non-empty string — the model's rule. There is no
+ * `DEV_ENV_<SUFFIX>_<STAGE>` variable suffix and its resolution flags. Model
+ * is a free non-empty string (`allowed: null`). Effort is any shell-safe
+ * token (`shellSafe: true`); skillbook defines no Effort list. There is no
  * per-stage agent: the Provider's Agent is the only program authority
  * (ADR-0019).
  */
