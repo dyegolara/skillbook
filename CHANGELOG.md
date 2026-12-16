@@ -1,5 +1,14 @@
 # Changelog
 
+## 3.0.4
+
+- `copilot-review-smart`: compare real paths in the tick entry guard so invocations
+  through a symlinked skill directory or a path containing spaces reach the normal
+  missing-scope failure instead of exiting silently (#337, #338).
+- Scrub concrete dev-server identifiers from the public watchdog research note,
+  replacing them with placeholders while keeping conclusions and command shapes
+  (#337, #339).
+
 ## 3.0.1
 
 - CI and contract-provenance fix: the `DEV_ENV` contract gate stays green after
