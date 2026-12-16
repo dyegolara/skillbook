@@ -81,8 +81,10 @@ removes the known provider API-key and credential-like variables from the
 child environment. The repo root's [`.env.example`](../../.env.example) lists
 pin variables only and remains commented and source-safe.
 
-An off-list provider or effort is a hard error naming the variable and listing
-the allowed values. A model id whose prefix is not the slot's Provider fails
+An off-list provider is a hard error naming the variable and listing the
+allowed values. An unsafe Effort token is a hard error naming the variable
+and the shell-safe token rule. Skillbook defines no Effort list. A model id
+whose prefix is not the slot's Provider fails
 that slot and names the model and the Provider.
 
 ## How context travels between stages

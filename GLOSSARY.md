@@ -48,7 +48,9 @@ or, for a row with no effort flag (`opencode`), the emitted model id,
 surface — neither a flag nor a model id that carries the `#variant` suffix —
 drops a sent effort, and then the Agent runs at its own default (ADR-0019;
 `hermes` is that Agent today). When the slot omits it, the launch passes no
-effort. A sent value is `max`, `xhigh`, or `high`.
+effort. A set value must be a shell-safe token — letters, digits, underscore,
+and `@%+=:,./-` only — or the launcher hard-errors naming the variable.
+Skillbook defines no Effort list and enforces no minimum Effort.
 _Avoid_: thinking level, effort level.
 
 **Model pin**:
