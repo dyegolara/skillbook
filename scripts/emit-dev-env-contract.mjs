@@ -51,7 +51,9 @@
  *
  * The commit is the pins file's recorded provenance, verified only when its
  * object is available. If it exists locally, `git show <commit>:<path>` must
- * byte-match today's `env-defaults.mjs`, so a stale recorded commit fails.
+ * byte-match today's `env-defaults.mjs`, so a present commit whose pins bytes
+ * differ from this tree fails; a present commit whose bytes match passes even
+ * when it is not `git log -1` on the pins file.
  * After a squash merge, a shallow clone, or a rebased history, the object may
  * be gone. The check then skips that verification rather than failing. The
  * field-by-field regeneration of the committed body and the per-file digests
@@ -61,10 +63,12 @@
  * Regenerating on any tree of the same history produces no diff by itself,
  * because `source.commit` follows the source file rather than HEAD. After a
  * squash merge the committed artifact may still name a branch commit that is
- * not on this checkout; when every digest matches today's Definition bytes and
- * the check is clean, emit leaves that provenance pointer in place instead of
- * restamping to `git log -1` on the pins file. A hand edit fails with a
- * concrete diff. The check never writes.
+ * neither `git log -1` on the pins file nor on this checkout's history. When
+ * every digest matches today's Definition bytes and the check is clean — with
+ * the object present and the pins bytes matching, or with the object absent —
+ * emit leaves that provenance pointer in place instead of restamping to
+ * `git log -1` on the pins file. A hand edit fails with a concrete diff. The
+ * check never writes.
  */
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
