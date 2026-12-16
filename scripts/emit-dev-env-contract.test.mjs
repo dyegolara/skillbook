@@ -136,6 +136,39 @@ function commitPath(root, relativePath, message) {
   return head.stdout.trim();
 }
 
+/** Squash-merge fixture: branch emit on feature, squash onto main; returns post-squash state. */
+function squashMergeFixture() {
+  const root = gitRoot();
+  writeDefinitionFiles(root);
+  commitPath(root, SOURCE_PATH, "main pins");
+  commitPath(root, AGENT_COMMANDS_PATH, "main agent commands");
+  const branch = spawnSync("git", ["checkout", "-b", "feature"], { cwd: root, encoding: "utf8" });
+  assert.equal(branch.status, 0, branch.stderr);
+
+  const pins = readFileSync(join(ROOT, SOURCE_PATH), "utf8");
+  const pinsWithTrailingNewline = `${pins}\n`;
+  writeInto(root, SOURCE_PATH, pinsWithTrailingNewline);
+  const branchEmitCommit = commitPath(root, SOURCE_PATH, "feature pins");
+
+  generateContract({ root });
+  commitPath(root, CONTRACT_FILE, "feature contract");
+  const afterBranchEmit = readFileSync(join(root, CONTRACT_FILE), "utf8");
+  const branchArtifact = JSON.parse(afterBranchEmit);
+  assert.equal(branchArtifact.source.commit, branchEmitCommit);
+
+  const back = spawnSync("git", ["checkout", "main"], { cwd: root, encoding: "utf8" });
+  assert.equal(back.status, 0, back.stderr);
+  const squash = spawnSync("git", ["merge", "--squash", "feature"], { cwd: root, encoding: "utf8" });
+  assert.equal(squash.status, 0, squash.stderr);
+  const squashCommit = spawnSync("git", [...identity, "commit", "-m", "squash feature"], {
+    cwd: root,
+    encoding: "utf8",
+  });
+  assert.equal(squashCommit.status, 0, squashCommit.stderr);
+
+  return { root, branchEmitCommit, afterBranchEmit };
+}
+
 test("the committed artifact records the source-touching commit on this history", () => {
   const { source } = readCommitted();
   assert.equal(source.repo, "dyegolara/skillbook");
@@ -417,33 +450,7 @@ test("a hand edit fails: a faked definition-file digest is drift the comparison 
 });
 
 test("squash merge end to end: a present branch commit stays green when the branch ref remains", () => {
-  const root = gitRoot();
-  writeDefinitionFiles(root);
-  commitPath(root, SOURCE_PATH, "main pins");
-  commitPath(root, AGENT_COMMANDS_PATH, "main agent commands");
-  const branch = spawnSync("git", ["checkout", "-b", "feature"], { cwd: root, encoding: "utf8" });
-  assert.equal(branch.status, 0, branch.stderr);
-
-  const pins = readFileSync(join(ROOT, SOURCE_PATH), "utf8");
-  const pinsWithTrailingNewline = `${pins}\n`;
-  writeInto(root, SOURCE_PATH, pinsWithTrailingNewline);
-  const branchEmitCommit = commitPath(root, SOURCE_PATH, "feature pins");
-
-  generateContract({ root });
-  commitPath(root, CONTRACT_FILE, "feature contract");
-  const afterBranchEmit = readFileSync(join(root, CONTRACT_FILE), "utf8");
-  const branchArtifact = JSON.parse(afterBranchEmit);
-  assert.equal(branchArtifact.source.commit, branchEmitCommit);
-
-  const back = spawnSync("git", ["checkout", "main"], { cwd: root, encoding: "utf8" });
-  assert.equal(back.status, 0, back.stderr);
-  const squash = spawnSync("git", ["merge", "--squash", "feature"], { cwd: root, encoding: "utf8" });
-  assert.equal(squash.status, 0, squash.stderr);
-  const squashCommit = spawnSync("git", [...identity, "commit", "-m", "squash feature"], {
-    cwd: root,
-    encoding: "utf8",
-  });
-  assert.equal(squashCommit.status, 0, squashCommit.stderr);
+  const { root, branchEmitCommit, afterBranchEmit } = squashMergeFixture();
 
   assert.ok(commitObjectPresent(root, branchEmitCommit));
   const ancestor = spawnSync("git", ["merge-base", "--is-ancestor", branchEmitCommit, "HEAD"], { cwd: root });
@@ -461,33 +468,7 @@ test("squash merge end to end: a present branch commit stays green when the bran
 });
 
 test("squash merge end to end: an absent branch commit stays green and emit is a no-op", () => {
-  const root = gitRoot();
-  writeDefinitionFiles(root);
-  commitPath(root, SOURCE_PATH, "main pins");
-  commitPath(root, AGENT_COMMANDS_PATH, "main agent commands");
-  const branch = spawnSync("git", ["checkout", "-b", "feature"], { cwd: root, encoding: "utf8" });
-  assert.equal(branch.status, 0, branch.stderr);
-
-  const pins = readFileSync(join(ROOT, SOURCE_PATH), "utf8");
-  const pinsWithTrailingNewline = `${pins}\n`;
-  writeInto(root, SOURCE_PATH, pinsWithTrailingNewline);
-  const branchEmitCommit = commitPath(root, SOURCE_PATH, "feature pins");
-
-  generateContract({ root });
-  commitPath(root, CONTRACT_FILE, "feature contract");
-  const afterBranchEmit = readFileSync(join(root, CONTRACT_FILE), "utf8");
-  const branchArtifact = JSON.parse(afterBranchEmit);
-  assert.equal(branchArtifact.source.commit, branchEmitCommit);
-
-  const back = spawnSync("git", ["checkout", "main"], { cwd: root, encoding: "utf8" });
-  assert.equal(back.status, 0, back.stderr);
-  const squash = spawnSync("git", ["merge", "--squash", "feature"], { cwd: root, encoding: "utf8" });
-  assert.equal(squash.status, 0, squash.stderr);
-  const squashCommit = spawnSync("git", [...identity, "commit", "-m", "squash feature"], {
-    cwd: root,
-    encoding: "utf8",
-  });
-  assert.equal(squashCommit.status, 0, squashCommit.stderr);
+  const { root, branchEmitCommit, afterBranchEmit } = squashMergeFixture();
 
   const drop = spawnSync("git", ["branch", "-D", "feature"], { cwd: root, encoding: "utf8" });
   assert.equal(drop.status, 0, drop.stderr);
