@@ -1,5 +1,13 @@
 # Changelog
 
+## 3.0.1
+
+- CI and contract-provenance fix: the `DEV_ENV` contract gate stays green after
+  squash merges that regenerate the artifact on a PR branch (#326, #327, #328).
+  Nothing changes for skill users or dev-server sessions — the contract body is
+  unchanged; only `source.commit` moves or is kept as provenance when the
+  Definition bytes still match.
+
 ## 3.0.0
 
 - The stage launcher accepts any non-empty Effort that passes the same
