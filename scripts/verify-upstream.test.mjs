@@ -1,6 +1,10 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
 import { diffManifest, driftExitCode, readFailureExitCode } from "../skills/pstack/_upstream/verify-upstream.mjs";
+
+const scriptPath = fileURLToPath(new URL("../skills/pstack/_upstream/verify-upstream.mjs", import.meta.url));
 
 const manifest = {
   commit: "a".repeat(40),
@@ -109,4 +113,28 @@ test("read failure fails when run as a check", () => {
 
 test("report-only mode exits zero on a read failure", () => {
   assert.equal(readFailureExitCode({ reportOnly: true }), 0);
+});
+
+test("CLI prints the read-failure line and exit code in both modes", () => {
+  const cause = "stubbed upstream read failure";
+  const fetchStub = `data:text/javascript;base64,${Buffer.from(
+    `globalThis.fetch = async () => { throw new Error(${JSON.stringify(cause)}); };`
+  ).toString("base64")}`;
+  const run = (args) =>
+    spawnSync(process.execPath, ["--import", fetchStub, scriptPath, ...args], {
+      encoding: "utf8",
+      env: { ...process.env, GITHUB_TOKEN: "", GH_TOKEN: "" },
+    });
+
+  const reportOnly = run(["--report-only"]);
+  assert.equal(reportOnly.error, undefined);
+  assert.equal(reportOnly.status, 0);
+  assert.equal(reportOnly.stdout, `[WARN ] could not read upstream: ${cause}; drift check skipped\n`);
+  assert.equal(reportOnly.stderr, "");
+
+  const strict = run([]);
+  assert.equal(strict.error, undefined);
+  assert.equal(strict.status, 1);
+  assert.equal(strict.stdout, `[FAIL ] could not read upstream: ${cause}\n`);
+  assert.equal(strict.stderr, "");
 });
