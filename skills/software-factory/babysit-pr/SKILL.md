@@ -102,7 +102,7 @@ Always react through the chain, on the project's dev-server:
   with the grill helper:
 
   ```bash
-  node "<skill-dir>/scripts/open-grill-session.mjs" <spec> '<re-entry prompt>'
+  node "<skill-dir>/scripts/open-grill-session.mjs" <spec> 'Run the grill-with-spec skill for spec #<n>: read ~/.claude/skills/grill-with-spec/SKILL.md or ~/.agents/skills/grill-with-spec/SKILL.md and follow the Re-entry section. Do not call the Skill tool for grill-with-spec. Read the handoff doc at <path>, the review report at <path>, the spec issue #<n> and the decision-forcing finding.'
   ```
 
   Every comment gets a reply that names the comment it answers — that

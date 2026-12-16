@@ -15,8 +15,11 @@
   carries `<!-- babysit-pr -->`, and each reply names the comment it answers
   by URL alongside the commit that addresses it; and guards no merge, no
   deploy, draft before force-push, a 3-attempt retry cap and a 2-minute
-  base-push debounce. Its Model pin is `opencode-go/glm-5.3` at max Effort
-  (#290, #292, #297, #298, #299).
+  base-push debounce. Its decision-forcing grill re-entry prompt reads the
+  grill-with-spec `SKILL.md` paths, follows its Re-entry section, and carries
+  the handoff doc, the review report, the spec issue and the decision-forcing
+  finding. Its Model pin is `opencode-go/glm-5.3` at max Effort
+  (#290, #292, #297, #298, #299, #303).
 - Add the deterministic `pr-status.mjs` signal check any host can poll for
   one PR: it emits JSON with one entry per watched signal (conflict with
   `UNKNOWN` mergeability retried with bounded backoff, version collision even
