@@ -3,12 +3,12 @@
   "source": {
     "repo": "dyegolara/skillbook",
     "path": "skills/software-factory/scripts/env-defaults.mjs",
-    "commit": "a510abe762957b2cda83f9bd87a38ffdd7f8e31e",
-    "sha256": "0bee731fa0d6010d60af53bed7771360e6ea827c129c04257426eb2473afda55",
+    "commit": "6d1fdc800ac9d7506dcb27019eb72bd1135c64f5",
+    "sha256": "67fd6188d81311affbc73d67d743d272e990f08a1ba7815cd43e748bfda94d4f",
     "files": [
       {
         "path": "skills/software-factory/scripts/env-defaults.mjs",
-        "sha256": "0bee731fa0d6010d60af53bed7771360e6ea827c129c04257426eb2473afda55"
+        "sha256": "67fd6188d81311affbc73d67d743d272e990f08a1ba7815cd43e748bfda94d4f"
       },
       {
         "path": "skills/software-factory/scripts/agent-commands.mjs",
@@ -53,11 +53,6 @@
       "modelVar": "DEV_ENV_MODEL_FALLBACK_2_<STAGE>",
       "effortVar": "DEV_ENV_EFFORT_FALLBACK_2_<STAGE>"
     }
-  ],
-  "efforts": [
-    "max",
-    "xhigh",
-    "high"
   ],
   "agents": [
     "pi",
