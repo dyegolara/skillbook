@@ -183,7 +183,7 @@ Runtime requirements:
   tooling). Offline except the tooling smoke, which may install tooling
   dependencies on first run; pass `--skip-smoke` for a fully offline run.
 - `npm run verify:upstream` — network drift check against the pin. It fails on
-  drift; `npm run verify` runs it with `--report-only` so upstream movement is
-  reported without breaking the book's health check.
+  drift or an unreadable upstream; `npm run verify` runs it with `--report-only`,
+  which never fails the gate, including on an unreadable upstream.
 - `npm run test:pstack` — the upstream tooling test suite.
 - `npm run verify` — all checks, including the publishing references.

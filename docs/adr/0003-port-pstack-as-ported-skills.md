@@ -22,5 +22,7 @@ with their own published channel.
 ## Consequences
 
 - Upstream changes do not flow automatically; `verify:upstream` reports drift
-  against the recorded pin for manual review.
+  against the recorded pin for manual review. It fails on drift or an unreadable
+  upstream; the gate runs it with `--report-only`, which never fails the gate,
+  including on an unreadable upstream.
 - Fixes and adaptations to ported skills land here, not upstream.
