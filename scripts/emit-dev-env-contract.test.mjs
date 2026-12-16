@@ -403,6 +403,51 @@ test("a hand edit fails: a faked definition-file digest is drift the comparison 
   );
 });
 
+test("squash merge end to end: a present branch commit stays green when the branch ref remains", () => {
+  const root = gitRoot();
+  writeDefinitionFiles(root);
+  commitPath(root, SOURCE_PATH, "main pins");
+  commitPath(root, AGENT_COMMANDS_PATH, "main agent commands");
+  const branch = spawnSync("git", ["checkout", "-b", "feature"], { cwd: root, encoding: "utf8" });
+  assert.equal(branch.status, 0, branch.stderr);
+
+  const pins = readFileSync(join(ROOT, SOURCE_PATH), "utf8");
+  const pinsWithTrailingNewline = `${pins}\n`;
+  writeInto(root, SOURCE_PATH, pinsWithTrailingNewline);
+  const branchEmitCommit = commitPath(root, SOURCE_PATH, "feature pins");
+
+  generateContract({ root });
+  commitPath(root, CONTRACT_FILE, "feature contract");
+  const afterBranchEmit = readFileSync(join(root, CONTRACT_FILE), "utf8");
+  const branchArtifact = JSON.parse(afterBranchEmit);
+  assert.equal(branchArtifact.source.commit, branchEmitCommit);
+
+  const back = spawnSync("git", ["checkout", "main"], { cwd: root, encoding: "utf8" });
+  assert.equal(back.status, 0, back.stderr);
+  const squash = spawnSync("git", ["merge", "--squash", "feature"], { cwd: root, encoding: "utf8" });
+  assert.equal(squash.status, 0, squash.stderr);
+  const squashCommit = spawnSync("git", [...identity, "commit", "-m", "squash feature"], {
+    cwd: root,
+    encoding: "utf8",
+  });
+  assert.equal(squashCommit.status, 0, squashCommit.stderr);
+
+  const present = spawnSync("git", ["cat-file", "-e", `${branchEmitCommit}^{commit}`], { cwd: root });
+  assert.equal(present.status, 0, present.stderr);
+  const ancestor = spawnSync("git", ["merge-base", "--is-ancestor", branchEmitCommit, "HEAD"], { cwd: root });
+  assert.notEqual(ancestor.status, 0, "the branch emit commit must not be on main's history after squash");
+  const logOnPins = spawnSync("git", ["log", "-1", "--format=%H", "--", SOURCE_PATH], {
+    cwd: root,
+    encoding: "utf8",
+  });
+  assert.equal(logOnPins.status, 0, logOnPins.stderr);
+  assert.notEqual(branchEmitCommit, logOnPins.stdout.trim());
+
+  assert.deepEqual(checkContract({ root }), { ok: true, problems: [] });
+  generateContract({ root });
+  assert.equal(readFileSync(join(root, CONTRACT_FILE), "utf8"), afterBranchEmit);
+});
+
 test("squash merge end to end: an absent branch commit stays green and emit is a no-op", () => {
   const root = gitRoot();
   writeDefinitionFiles(root);
@@ -412,8 +457,8 @@ test("squash merge end to end: an absent branch commit stays green and emit is a
   assert.equal(branch.status, 0, branch.stderr);
 
   const pins = readFileSync(join(ROOT, SOURCE_PATH), "utf8");
-  const bumped = `${pins}\n`;
-  writeInto(root, SOURCE_PATH, bumped);
+  const pinsWithTrailingNewline = `${pins}\n`;
+  writeInto(root, SOURCE_PATH, pinsWithTrailingNewline);
   const branchEmitCommit = commitPath(root, SOURCE_PATH, "feature pins");
 
   generateContract({ root });
