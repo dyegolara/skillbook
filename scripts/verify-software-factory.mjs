@@ -145,11 +145,11 @@ const RUNNING_CONVERSATION_NOUN = "(?:conversations?|sessions?|neighbou?rs?|plac
 const RUNNING_CONVERSATION_LOCATION = "(?:worktree|work[\\s-]?tree|folder|workspace|directory)";
 const RUNNING_CONVERSATION_CONTEXT = `(?:${RUNNING_CONVERSATION_NOUN}|agents?|${RUNNING_CONVERSATION_LOCATION})`;
 const RUNNING_CONVERSATION_LISTABLE_NOUN = "(?:conversations?|sessions?|agents?)";
-const RUNNING_CONVERSATION_ENUMERATE_ACTION =
+const RUNNING_CONVERSATION_ACTION_VERBS =
   "(?:list(?:s|ed|ing)?|enumerat(?:e|es|ed|ing)|fetch(?:es|ed|ing)?|quer(?:y|ies|ied|ying)|scan(?:s|ned|ning)?|inspect(?:s|ed|ing)?|discover(?:s|ed|ing)?|catalog(?:s|ed|ing)?|survey(?:s|ed|ing)?|pull(?:s|ed|ing)?|gather(?:s|ed|ing)?|retrieve(?:s|d|ing)?)";
 const RUNNING_CONVERSATION_STAGE_NAMES = `(?:${[...OPENING_NEXT_STAGE_SKILLS, "implement-spec"].join("|")})`;
-const RUNNING_CONVERSATION_LISTING_ACTION =
-  "(?:list(?:s|ed|ing)?|enumerat(?:e|es|ed|ing)|fetch(?:es|ed|ing)?|quer(?:y|ies|ied|ying)|read(?:s|ing)?|scan(?:s|ned|ning)?|inspect(?:s|ed|ing)?|discover(?:s|ed|ing)?|dump(?:s|ed|ing)?|collect(?:s|ed|ing)?|show(?:s|n|ing)?|get(?:s|ting)?|see(?:s|ing)?|check(?:s|ed|ing)?|ask(?:s|ed|ing)?|find(?:s|ing)?|search(?:es|ed|ing)?|curl(?:s|ed|ing)?|request(?:s|ed|ing)?|catalog(?:s|ed|ing)?|survey(?:s|ed|ing)?|pull(?:s|ed|ing)?|download(?:s|ed|ing)?|gather(?:s|ed|ing)?|retrieve(?:s|d|ing)?|look(?:s|ed|ing)?\\s+up|lookup)";
+const STAGE_ENUMERATE_ACTION = RUNNING_CONVERSATION_ACTION_VERBS;
+const WORKTREE_LISTING_ACTION = `(?:${RUNNING_CONVERSATION_ACTION_VERBS.slice(3, -1)}|read(?:s|ing)?|dump(?:s|ed|ing)?|collect(?:s|ed|ing)?|show(?:s|n|ing)?|get(?:s|ting)?|see(?:s|ing)?|check(?:s|ed|ing)?|ask(?:s|ed|ing)?|find(?:s|ing)?|search(?:es|ed|ing)?|curl(?:s|ed|ing)?|request(?:s|ed|ing)?|download(?:s|ed|ing)?|look(?:s|ed|ing)?\\s+up|lookup)`;
 const RUNNING_CONVERSATION_LISTED_PASSIVE =
   "(?:listed|enumerated|fetched|queried|shown|returned|read|scanned|inspected|discovered|dumped|collected|catalogued|surveyed|pulled|downloaded|gathered|retrieved|looked\\s+up)";
 const RUNNING_CONVERSATION_FIRST = "(?:first|1st|earliest|oldest|topmost)";
@@ -190,7 +190,7 @@ const RUNNING_CONVERSATION_FORBIDDEN = [
       orderedAlternation([
         [
           [
-            bound(RUNNING_CONVERSATION_LISTING_ACTION),
+            bound(WORKTREE_LISTING_ACTION),
             bound(RUNNING_CONVERSATION_NOUN),
             bound(RUNNING_CONVERSATION_LOCATION),
           ],
@@ -198,7 +198,7 @@ const RUNNING_CONVERSATION_FORBIDDEN = [
         ],
         [
           [
-            bound(RUNNING_CONVERSATION_LISTING_ACTION),
+            bound(WORKTREE_LISTING_ACTION),
             bound(RUNNING_CONVERSATION_LOCATION),
             bound(RUNNING_CONVERSATION_NOUN),
           ],
@@ -207,7 +207,7 @@ const RUNNING_CONVERSATION_FORBIDDEN = [
         [
           [
             bound(RUNNING_CONVERSATION_LOCATION),
-            bound(RUNNING_CONVERSATION_LISTING_ACTION),
+            bound(WORKTREE_LISTING_ACTION),
             bound(RUNNING_CONVERSATION_NOUN),
           ],
           [60, 80],
@@ -246,7 +246,7 @@ const RUNNING_CONVERSATION_FORBIDDEN = [
         ],
         [
           [
-            bound(RUNNING_CONVERSATION_ENUMERATE_ACTION),
+            bound(STAGE_ENUMERATE_ACTION),
             bound(RUNNING_CONVERSATION_LISTABLE_NOUN),
           ],
           [80],
