@@ -8,13 +8,14 @@ import assert from "node:assert/strict";
 import { PACKAGED_HELPERS, verifyAgentSteps, verifySoftwareFactoryPack } from "./verify-software-factory.mjs";
 import { DEFAULTS, LAUNCH_STAGES } from "../skills/software-factory/scripts/env-defaults.mjs";
 
-// The four chain skills and the env-defaults stage key each one documents. The
+// The five chain skills and the env-defaults stage key each one documents. The
 // fixture's pin values are read from the defaults module — no pin literals.
 const CHAIN_SKILLS = [
   { name: "grill-with-spec", stage: "GRILL" },
   { name: "dev-flow", stage: "DEV_FLOW" },
   { name: "code-review-loop", stage: "CODE_REVIEW_LOOP" },
   { name: "create-pr", stage: "CREATE_PR" },
+  { name: "babysit-pr", stage: "BABYSIT_PR" },
 ];
 
 /** The stage's default model/effort, read from the defaults module. */
@@ -141,6 +142,7 @@ const ADR_PIN_NOTES = {
   "implement-spec": (effort) => `\`--thinking ${effort}\``,
   "code-review-loop": (effort) => `\`--thinking ${effort}\` — the model's cap: \`max\` clamps to it`,
   "create-pr": (effort) => `\`--thinking ${effort}\`, provider cap`,
+  "babysit-pr": (effort) => `\`--thinking ${effort}\``,
 };
 
 function adrPinRows() {
@@ -190,6 +192,7 @@ const CHAIN_MAP_ROWS = {
     harness: "pi (Kepler terminal)",
   },
   "create-pr": { label: "PR", skill: "`create-pr`", harness: "pi (Kepler terminal)" },
+  "babysit-pr": { label: "Babysit PR", skill: "`babysit-pr`", harness: "pi (Kepler terminal)" },
 };
 
 function chainMapRows() {
@@ -240,6 +243,7 @@ const SKILL_LAUNCHES = {
   "dev-flow": ["implement-spec"],
   "code-review-loop": ["dev-flow", "create-pr"],
   "create-pr": [],
+  "babysit-pr": ["dev-flow", "implement-spec"],
 };
 
 // The Fresh start's decided launch shape: the triple the status snippet echoed
@@ -253,7 +257,7 @@ const readme = [
   "",
   "| Skill | Source | Category | What it does |",
   "|---|---|---|---|",
-  "| `software-factory` pack | **in-repo** (`./skills/software-factory`) | software-factory | Four chain skills. |",
+  "| `software-factory` pack | **in-repo** (`./skills/software-factory`) | software-factory | Five chain skills. |",
   "| Matt Pocock pack | [mattpocock/skills](https://github.com/mattpocock/skills) (skills.sh) | software-factory | Spec-driven pack. |",
   "",
   "## Installation",
@@ -267,7 +271,7 @@ const agents = [
   "",
   "| Skill | Category | What it does |",
   "|---|---|---|",
-  "| `software-factory` pack | software-factory | Four chain skills. |",
+  "| `software-factory` pack | software-factory | Five chain skills. |",
   "",
   "### Referenced skills (published channels)",
   "",
@@ -322,7 +326,7 @@ function skillFrontmatter(name, overrides = {}) {
 function skillContent(name, overrides = {}) {
   const { body, omitHandoffRules, ...frontmatterOverrides } = overrides;
   const content = body ?? defaultSkillBody(name);
-  const carriesHandoff = ["dev-flow", "code-review-loop"].includes(name) && !omitHandoffRules;
+  const carriesHandoff = ["dev-flow", "code-review-loop", "babysit-pr"].includes(name) && !omitHandoffRules;
   const handoff = carriesHandoff ? `\n${HANDOFF_RULES}` : "";
   return `${skillFrontmatter(name, frontmatterOverrides)}\n${content}${handoff}`;
 }
@@ -349,7 +353,7 @@ function defaultSkillBody(name, { includeGrillRoute = true } = {}) {
   if (name === "grill-with-spec") {
     return `${launches}\n## Handoff rules\n\nThe chain's rules apply:\n\n${RUNNING_CONVERSATION_OPENING}\n`;
   }
-  if (name !== "code-review-loop" || !includeGrillRoute) return launches;
+  if (!["code-review-loop", "babysit-pr"].includes(name) || !includeGrillRoute) return launches;
   return `${launches}\n${GRILL_ROUTE}`;
 }
 
@@ -394,7 +398,7 @@ function makeRepo({
         omitHandoffRules: omitHandoffRules === name || overrides?.omitHandoffRules === true,
       })
     );
-    if (name === "code-review-loop" && !omitGrillHelper) {
+    if (["code-review-loop", "babysit-pr"].includes(name) && !omitGrillHelper) {
       write(root, `skills/software-factory/${name}/scripts/open-grill-session.mjs`, grillHelperText);
     }
     if (name !== "create-pr") {
@@ -489,9 +493,13 @@ test("accepts an identical non-canonical Handoff rules pair", () => {
         body: bodyWithHandoff("code-review-loop", CUSTOM_HANDOFF_RULES),
         omitHandoffRules: true,
       },
+      "babysit-pr": {
+        body: bodyWithHandoff("babysit-pr", CUSTOM_HANDOFF_RULES),
+        omitHandoffRules: true,
+      },
     },
   });
-  for (const name of ["dev-flow", "code-review-loop"]) {
+  for (const name of ["dev-flow", "code-review-loop", "babysit-pr"]) {
     assert.ok(
       readFileSync(join(pack, name, "SKILL.md"), "utf8").endsWith(CUSTOM_HANDOFF_RULES),
       `${name} closes with the custom block`
@@ -507,6 +515,10 @@ test("rejects a one-byte drift between the custom Handoff rules blocks", () => {
         "dev-flow": { body: bodyWithHandoff("dev-flow", CUSTOM_HANDOFF_RULES), omitHandoffRules: true },
         "code-review-loop": {
           body: bodyWithHandoff("code-review-loop", DRIFTED_CUSTOM_HANDOFF_RULES),
+          omitHandoffRules: true,
+        },
+        "babysit-pr": {
+          body: bodyWithHandoff("babysit-pr", CUSTOM_HANDOFF_RULES),
           omitHandoffRules: true,
         },
       },
@@ -1711,6 +1723,93 @@ test("rejects naming the new place as a session in the opening flow", () => {
     problems.some((problem) =>
       problem.includes(
         "dev-flow/SKILL.md: running-conversation flow names the new place as a session, a terminal, or a tab"
+      )
+    )
+  );
+});
+
+
+test("rejects a missing babysit-pr chain skill", () => {
+  const problems = verify(makeRepo({ omitSkill: "babysit-pr" }));
+  assert.ok(
+    problems.some((problem) =>
+      problem.includes("skills/software-factory/babysit-pr/SKILL.md: missing")
+    )
+  );
+});
+
+test("rejects a babysit-pr frontmatter pin that diverges from env-defaults", () => {
+  const wrong = "opencode-go/gpt-9";
+  const expected = defaultPin("BABYSIT_PR").model;
+  const problems = verify(makeRepo({ skillOverrides: { "babysit-pr": { model: wrong } } }));
+  assert.ok(
+    problems.some((problem) =>
+      problem.includes(
+        `skills/software-factory/babysit-pr/SKILL.md: model pin "${wrong}" does not match skills/software-factory/scripts/env-defaults.mjs DEFAULTS.stages.BABYSIT_PR.model "${expected}"`
+      )
+    )
+  );
+});
+
+test("rejects an ADR-0006 that drops the babysit-pr pin row", () => {
+  const rows = adrPinRows().split("\n");
+  const withoutBabysit = rows.filter((row) => !row.includes(" - babysit-pr ")).join("\n");
+  assert.notEqual(withoutBabysit, adrPinRows(), "the fixture must remove the babysit-pr row");
+  const problems = verify(makeRepo({ adrText: adr.replace(adrPinRows(), withoutBabysit) }));
+  assert.ok(
+    problems.some((problem) =>
+      problem.includes(
+        "docs/adr/0006-chain-skills-cross-model-handoffs.md: missing the documented babysit-pr pin row for skills/software-factory/scripts/env-defaults.mjs DEFAULTS.stages.BABYSIT_PR"
+      )
+    )
+  );
+});
+
+test("rejects a babysit-pr missing its packaged pr-status helper", () => {
+  const pack = makeRepo();
+  rmSync(join(pack, "babysit-pr/scripts/pr-status.mjs"));
+  assert.ok(
+    verify(pack).some((problem) =>
+      problem.includes("babysit-pr/scripts/pr-status.mjs: missing packaged helper")
+    )
+  );
+});
+
+test("rejects a babysit-pr packaged pr-status helper that drifts", () => {
+  const pack = makeRepo();
+  writeFileSync(join(pack, "babysit-pr/scripts/pr-status.mjs"), "export const helper = true;\n");
+  assert.ok(
+    verify(pack).some((problem) =>
+      problem.includes("babysit-pr/scripts/pr-status.mjs: differs from the shared helper source")
+    )
+  );
+});
+
+test("rejects a babysit-pr whose decision-forcing route does not reference the grill-session helper", () => {
+  const problems = verify(
+    makeRepo({
+      skillOverrides: {
+        "babysit-pr": {
+          body: "The decision-forcing route prints a pause and waits.\n",
+        },
+      },
+    })
+  );
+  assert.ok(
+    problems.some((problem) =>
+      problem.includes(
+        "skills/software-factory/babysit-pr/SKILL.md: decision-forcing route does not reference skills/software-factory/scripts/open-grill-session.mjs"
+      )
+    )
+  );
+});
+
+test("rejects a babysit-pr missing its closing Handoff rules block", () => {
+  const problems = verify(makeRepo({ omitHandoffRules: "babysit-pr" }));
+  assert.ok(
+    problems.some((problem) =>
+      problem.includes(
+        'skills/software-factory/babysit-pr/SKILL.md: missing the closing "## Handoff rules" block'
       )
     )
   );

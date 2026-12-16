@@ -26,6 +26,7 @@ const TODAYS_PINS = {
     IMPLEMENT_SPEC: { model: "opencode-go/deepseek-v4.1-flash", effort: "max" },
     CODE_REVIEW_LOOP: { model: "opencode-go/mimo-v2.6-pro", effort: "high" },
     CREATE_PR: { model: "opencode-go/muse-spark-1.3-contributor", effort: "xhigh" },
+    BABYSIT_PR: { model: "opencode-go/glm-5.3", effort: "max" },
   },
 };
 
@@ -113,6 +114,7 @@ const STAGE_ENV_NAMES = {
   IMPLEMENT_SPEC: { model: "DEV_ENV_MODEL_IMPLEMENT_SPEC", effort: "DEV_ENV_EFFORT_IMPLEMENT_SPEC" },
   CODE_REVIEW_LOOP: { model: "DEV_ENV_MODEL_CODE_REVIEW_LOOP", effort: "DEV_ENV_EFFORT_CODE_REVIEW_LOOP" },
   CREATE_PR: { model: "DEV_ENV_MODEL_CREATE_PR", effort: "DEV_ENV_EFFORT_CREATE_PR" },
+  BABYSIT_PR: { model: "DEV_ENV_MODEL_BABYSIT_PR", effort: "DEV_ENV_EFFORT_BABYSIT_PR" },
 };
 
 test("a value outside the allowed list is a hard error naming the variable and the allowed values", () => {

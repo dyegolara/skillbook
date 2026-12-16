@@ -86,8 +86,8 @@ same program.
 _Avoid_: adapter, harness, model, agent step, per-stage agent
 
 **Stage**:
-One of the five chain positions — `GRILL`, `DEV_FLOW`, `IMPLEMENT_SPEC`,
-`CODE_REVIEW_LOOP`, `CREATE_PR`. Each filled slot has a model id and an
+One of the six chain positions — `GRILL`, `DEV_FLOW`, `IMPLEMENT_SPEC`,
+`CODE_REVIEW_LOOP`, `CREATE_PR`, `BABYSIT_PR`. Each filled slot has a model id and an
 effort for that stage. The agent is the Provider's.
 _Avoid_: pipeline stage, phase.
 
@@ -114,7 +114,7 @@ _Avoid_: defaults, env file.
 
 **Provider-environment pattern**:
 The chain's key rule for its launched stages — dev-flow, implement-spec,
-code-review-loop and create-pr: each docker sets `DEV_ENV_PROVIDER` plus
+code-review-loop, create-pr and babysit-pr: each docker sets `DEV_ENV_PROVIDER` plus
 that provider's own key variable, carrying its own account. The variable
 names live in `PROVIDER_KEY_VARS` in
 `skills/software-factory/scripts/env-defaults.mjs`. A deprecated alias of the

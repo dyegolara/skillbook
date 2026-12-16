@@ -3,7 +3,7 @@
  * verify-software-factory.mjs — the software-factory pack contract.
  *
  * Checks over skills/software-factory as an artifact, fully offline:
- *   1. the four chain skills exist with spec-conformant frontmatter (name
+ *   1. the five chain skills exist with spec-conformant frontmatter (name
  *      matches folder, description present and <=1024 characters) and carry
  *      the model and effort defaults recorded in env-defaults.mjs
  *      (DEFAULTS.stages.<STAGE>) — the verifier follows the file, never pins;
@@ -71,13 +71,14 @@ import { parseFrontmatter } from "./verify-pstack.mjs";
 
 const DESCRIPTION_LIMIT = 1024;
 
-// The four chain skills and the env-defaults stage key each one's frontmatter
+// The five chain skills and the env-defaults stage key each one's frontmatter
 // documents. The pin values themselves live only in env-defaults.mjs.
 const CHAIN_SKILLS = [
   { name: "grill-with-spec", stage: "GRILL" },
   { name: "dev-flow", stage: "DEV_FLOW" },
   { name: "code-review-loop", stage: "CODE_REVIEW_LOOP" },
   { name: "create-pr", stage: "CREATE_PR" },
+  { name: "babysit-pr", stage: "BABYSIT_PR" },
 ];
 
 const DEPENDENCY_CHANNELS = [
@@ -104,6 +105,7 @@ export const PACKAGED_HELPERS = [
   "open-wake-session.mjs",
   "env-defaults.mjs",
   "agent-commands.mjs",
+  "pr-status.mjs",
 ];
 const ADR_FILE = "docs/adr/0006-chain-skills-cross-model-handoffs.md";
 const PACK_README_FILE = "skills/software-factory/README.md";
@@ -112,9 +114,11 @@ const PACK_README_FILE = "skills/software-factory/README.md";
 // expected pin-row set for both surfaces is this row plus the map.
 const GRILL_STAGE = { stage: "grill-with-spec", key: "GRILL" };
 // The skills that close with the shared `## Handoff rules` block.
-const HANDOFF_RULES_SKILLS = ["dev-flow", "code-review-loop"];
+const HANDOFF_RULES_SKILLS = ["dev-flow", "code-review-loop", "babysit-pr"];
 // Stages that hand off to the next stage carry the running-conversation flow.
-const OPENING_NEXT_STAGE_SKILLS = ["grill-with-spec", "dev-flow", "code-review-loop"];
+const OPENING_NEXT_STAGE_SKILLS = ["grill-with-spec", "dev-flow", "code-review-loop", "babysit-pr"];
+// The stages whose decision-forcing route actuates the grill helper.
+const GRILL_ROUTE_SKILLS = ["code-review-loop", "babysit-pr"];
 
 const RUNNING_CONVERSATION_REQUIRED = [
   "Opening the next stage:",
@@ -164,7 +168,7 @@ export function verifySoftwareFactoryPack(packDir) {
     checkLaunchSnippets(problems, label, text, skill.name, launchStages);
     checkPackagedHelpers(problems, packDir, skill.name, text);
     if (
-      skill.name === "code-review-loop" &&
+      GRILL_ROUTE_SKILLS.includes(skill.name) &&
       !fencedCodeBlocks(text).some((block) => block.includes("open-grill-session.mjs"))
     ) {
       problems.push(`${label}: decision-forcing route does not reference ${GRILL_HELPER_FILE}`);
@@ -485,7 +489,7 @@ function checkLaunchSnippets(problems, label, text, skill, launchStages) {
 
 function checkPackagedHelpers(problems, packDir, skill, text) {
   const helpers = skill === "create-pr" ? [] : [...PACKAGED_HELPERS];
-  if (skill === "code-review-loop") helpers.push("open-grill-session.mjs");
+  if (GRILL_ROUTE_SKILLS.includes(skill)) helpers.push("open-grill-session.mjs");
   for (const helper of helpers) {
     const label = `skills/software-factory/${skill}/scripts/${helper}`;
     const file = join(packDir, skill, "scripts", helper);
@@ -765,9 +769,11 @@ function checkHandoffRules(problems, packDir) {
     }
   }
   if (blocks.size !== HANDOFF_RULES_SKILLS.length) return;
-  const [[firstLabel, firstBlock], [secondLabel, secondBlock]] = [...blocks.entries()];
-  if (firstBlock !== secondBlock) {
-    problems.push(`${firstLabel}: "## Handoff rules" block differs from ${secondLabel}`);
+  const [[firstLabel, firstBlock], ...rest] = [...blocks.entries()];
+  for (const [label, block] of rest) {
+    if (firstBlock !== block) {
+      problems.push(`${firstLabel}: "## Handoff rules" block differs from ${label}`);
+    }
   }
 }
 
@@ -777,6 +783,7 @@ const SIZED_MODULES = [
   "host-hc.mjs",
   "host-none.mjs",
   "open-status-place.mjs",
+  "pr-status.mjs",
 ];
 const LOGIC_LINE_LIMIT = 500;
 

@@ -197,6 +197,7 @@ context is not independent.
   - implement-spec — `opencode-go/deepseek-v4.1-flash` (`--thinking max`)
   - code-review-loop — `opencode-go/mimo-v2.6-pro` (`--thinking high` — the model's cap: `max` clamps to it)
   - create-pr — `opencode-go/muse-spark-1.3-contributor` (`--thinking xhigh`, provider cap)
+  - babysit-pr — `opencode-go/glm-5.3` (`--thinking max`)
   Amended 2026-10-16, spec #160: this list is the default table now recorded
   in `skills/software-factory/scripts/env-defaults.mjs` (each `SKILL.md`
   frontmatter documents the same default, and the verifier compares them);

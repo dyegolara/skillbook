@@ -73,6 +73,7 @@ const STAGE_KEY_BY_NAME = {
   "implement-spec": "IMPLEMENT_SPEC",
   "code-review-loop": "CODE_REVIEW_LOOP",
   "create-pr": "CREATE_PR",
+  "babysit-pr": "BABYSIT_PR",
 };
 const LAUNCH_STAGES = Object.keys(STAGE_KEY_BY_NAME);
 
@@ -180,10 +181,10 @@ test("the launch helper does not re-export the stage guard", async () => {
 test("the launch guard rejects the grill stage while the grill helper's grillPin still resolves it", () => {
   // The regression: #162's guard validated against all of DEFAULTS.stages, so
   // `grill` built a launch command instead of erroring. The launch helper's
-  // stage set is the four launch stages; GRILL belongs to grillPin.
+  // stage set is the launch stages; GRILL belongs to grillPin.
   assert.throws(
     () => stageKey("grill"),
-    /unknown stage "grill" — expected one of dev-flow, implement-spec, code-review-loop, create-pr/
+    /unknown stage "grill" — expected one of dev-flow, implement-spec, code-review-loop, create-pr, babysit-pr/
   );
   assert.throws(() => stageKey("GRILL"), /unknown stage/i);
   assert.throws(() => firstUsableSlot("grill", NO_ENV), /unknown stage/i);
@@ -1960,7 +1961,7 @@ test("the grill stage is not a launch stage and fails hard before any launch pat
       spawnImpl,
       write: () => {},
     }),
-    /unknown stage "grill" — expected one of dev-flow, implement-spec, code-review-loop, create-pr/
+    /unknown stage "grill" — expected one of dev-flow, implement-spec, code-review-loop, create-pr, babysit-pr/
   );
   assert.equal(fetched, false);
   assert.equal(spawnCalls.length, 0);

@@ -21,6 +21,7 @@ const TODAYS_PINS = {
     IMPLEMENT_SPEC: { model: "opencode-go/deepseek-v4.1-flash", effort: "max" },
     CODE_REVIEW_LOOP: { model: "opencode-go/mimo-v2.6-pro", effort: "high" },
     CREATE_PR: { model: "opencode-go/muse-spark-1.3-contributor", effort: "xhigh" },
+    BABYSIT_PR: { model: "opencode-go/glm-5.3", effort: "max" },
   },
 };
 
