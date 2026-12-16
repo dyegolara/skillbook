@@ -33,4 +33,6 @@ Ported from **pstack** in [`cursor/plugins`](https://github.com/cursor/plugins) 
 - The tooling package scope is renamed and runs on Node >= 22.18.0 via native
   type stripping; Bun is a dev-only dependency for the upstream test suite.
 - Every adapted file maps to its upstream blob in `upstream-manifest.json`;
-  `verify-upstream.mjs` reports drift against the pin.
+  `verify-upstream.mjs` reports drift against the pin. It fails on drift or an
+  unreadable upstream; `--report-only` (used by the gate) never fails the gate,
+  including on an unreadable upstream.
