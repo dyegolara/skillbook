@@ -92,10 +92,11 @@ async function main() {
   try {
     upstream = await fetchUpstream();
   } catch (error) {
+    const message = `could not read upstream: ${error.message}`;
     if (reportOnly) {
-      console.log(`[WARN ] could not read upstream: ${error.message}; drift check skipped`);
+      console.log(`[WARN ] ${message}; drift check skipped`);
     } else {
-      console.log(`[FAIL ] could not read upstream: ${error.message}`);
+      console.log(`[FAIL ] ${message}`);
     }
     process.exitCode = readFailureExitCode({ reportOnly });
     return;
