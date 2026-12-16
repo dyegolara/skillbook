@@ -54,7 +54,9 @@ even when the files do not conflict), `ciFailure` (any failed check run or
 status on the PR head sha), `reviewFeedback` (`CHANGES_REQUESTED` reviews and
 review or top-level comments from the owner or a house agent with no reply or
 commit addressing them), and `stalledChain` (draft PR with no pushes, comments
-or review activity for 2 hours). Act only on the entries that are active.
+or review activity for 2 hours). Act only on the entries that are active. An
+entry with `resolved: false` is not clean: re-run `pr-status.mjs` before
+standing down rather than treating that pass as clean.
 
 ## Reactions
 
