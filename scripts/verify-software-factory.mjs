@@ -1038,29 +1038,24 @@ function runningConversationBlocks(text) {
   return blocks;
 }
 
-function runningConversationSentences(text) {
+function runningConversationProseSentences(prose) {
   const sentences = [];
-  for (const { text: item } of runningConversationBlocks(text)) {
-    for (const piece of item.split(/(?<=[.!?])\s+/)) {
-      const sentence = piece.trim();
-      if (sentence !== "") sentences.push(sentence);
-    }
+  for (const piece of prose.split(/(?<=[.!?])\s+/)) {
+    const sentence = piece.trim();
+    if (sentence !== "") sentences.push(sentence);
   }
   return sentences;
 }
 
 /** Prose splits on sentences; fenced blocks stay whole so path dots are not clause breaks. */
-function runningConversationCheckUnits(text) {
+export function runningConversationCheckUnits(text) {
   const units = [];
   for (const { inFence, text: item } of runningConversationBlocks(text)) {
     if (inFence) {
       if (item !== "") units.push(item);
       continue;
     }
-    for (const piece of item.split(/(?<=[.!?])\s+/)) {
-      const sentence = piece.trim();
-      if (sentence !== "") units.push(sentence);
-    }
+    units.push(...runningConversationProseSentences(item));
   }
   return units;
 }

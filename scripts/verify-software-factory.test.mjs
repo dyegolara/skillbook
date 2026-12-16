@@ -5,7 +5,12 @@ import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { after, test } from "node:test";
 import assert from "node:assert/strict";
-import { PACKAGED_HELPERS, verifyAgentSteps, verifySoftwareFactoryPack } from "./verify-software-factory.mjs";
+import {
+  PACKAGED_HELPERS,
+  runningConversationCheckUnits,
+  verifyAgentSteps,
+  verifySoftwareFactoryPack,
+} from "./verify-software-factory.mjs";
 import { DEFAULTS, LAUNCH_STAGES } from "../skills/software-factory/scripts/env-defaults.mjs";
 
 // The five chain skills and the env-defaults stage key each one documents. The
@@ -1677,6 +1682,22 @@ test("rejects a resolver pointed at another helper while the ADR name survives i
   );
   assert.deepEqual(problems, [
     "skills/software-factory/scripts/launch-stage.mjs: give-up path resolves a different wake helper than open-wake-session.mjs",
+  ]);
+});
+
+test("runningConversationCheckUnits splits prose and keeps fenced blocks whole", () => {
+  const text = [
+    "First sentence. Second sentence!",
+    "```",
+    "path/to/foo.bar is not a sentence break.",
+    "```",
+    "Third question?",
+  ].join("\n");
+  assert.deepEqual(runningConversationCheckUnits(text), [
+    "First sentence.",
+    "Second sentence!",
+    "path/to/foo.bar is not a sentence break.",
+    "Third question?",
   ]);
 });
 
