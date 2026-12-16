@@ -1,5 +1,33 @@
 # Changelog
 
+## 2.2.0
+
+- Add the `babysit-pr` software-factory Stage: it starts when `create-pr`
+  finishes with the PR open and ready and stays attached to that one PR — one
+  babysitter per PR, locked by `owner/repo#number` — until it is merged or
+  closed. It watches conflicts, version collisions, CI failures, review
+  feedback and stalled chains; reacts through the Chain (draft + one owner
+  message + rebase/version re-bump/tests, fix tickets through `dev-flow` or
+  `implement-spec` → `code-review-loop`, decision-forcing comments through
+  `grill-with-spec` re-entry, or resume from the last handoff doc or review
+  report); and guards no merge, no deploy, draft before force-push, a
+  3-attempt retry cap and a 2-minute base-push debounce. Its Model pin is
+  `opencode-go/glm-5.3` at max Effort (#290, #292).
+- Add the deterministic `pr-status.mjs` signal check any host can poll for
+  one PR: it emits JSON with one entry per watched signal (conflict with
+  `UNKNOWN` mergeability retried with bounded backoff, version collision even
+  without file conflicts, CI failure on the head sha, unaddressed owner or
+  house-agent review feedback, and a draft PR idle for 2 hours), with a
+  mocked-GitHub test suite in the `test:scripts` gate (#289).
+- `create-pr` no longer ends the Chain at the ready PR: after the closing
+  links are set it calls `handoff-step` and launches `babysit-pr` through the
+  pack helper with pointers to the ready PR, review report and spec. ADR-0022
+  records the handoff, and the pack verifier checks the new stage's pins and
+  packaged helpers on every cross-checked surface (#291).
+- The DEV_ENV contract is regenerated for the `BABYSIT_PR` Stage and its
+  `babysit-pr` launch name; the glossary counts six chain positions, and the
+  book's tables and documentation follow the five chain skills.
+
 ## 2.1.0
 
 - The pack helper opens the next place through the multiplexer hosting this
