@@ -320,7 +320,6 @@ function readReviewFeedbackSignal({ pr, reviewComments, repo }) {
     if (carriesBabysitPrMarker(other.body)) {
       return candidate.url !== null && String(other.body).includes(candidate.url);
     }
-    if (candidate.kind === "review-comment") return false;
     if (other.kind !== "comment") return false;
     const otherAuthor = String(other.author).toLowerCase();
     const candidateAuthor = String(candidate.author).toLowerCase();
@@ -330,6 +329,7 @@ function readReviewFeedbackSignal({ pr, reviewComments, repo }) {
       candidate.id !== null &&
       (String(other.body).includes(`#${candidate.id}`) ||
         (candidate.url !== null && String(other.body).includes(candidate.url)));
+    if (candidate.kind === "review-comment") return references;
     return repliesToAuthor || references;
   };
 

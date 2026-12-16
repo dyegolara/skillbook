@@ -29,7 +29,8 @@
   before standing down (#296). A comment carrying `<!-- babysit-pr -->` is
   never new review feedback and clears only the comments whose URL it names;
   an earlier PR-author comment never suppresses later owner or house-agent
-  feedback (#298, #299).
+  feedback; a later top-level comment naming an inline review comment by its
+  URL or `#<id>` is its reply and addresses it (#298, #299, #301).
 - `create-pr` no longer ends the Chain at the ready PR: after the closing
   links are set it calls `handoff-step` and launches `babysit-pr` through the
   pack helper with pointers to the ready PR, review report and spec. ADR-0022

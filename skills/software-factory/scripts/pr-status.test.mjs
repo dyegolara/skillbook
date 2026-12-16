@@ -561,6 +561,104 @@ test("review feedback clears an inline review comment when a reply or later comm
   assert.equal(committed.status.signals.reviewFeedback.active, false);
 });
 
+test("a top-level comment naming an inline review comment by URL or #<id> clears and silences both", async () => {
+  const reviewComment = {
+    id: 101,
+    user: { login: "dyegolara" },
+    author_association: "OWNER",
+    body: "This line needs a guard",
+    created_at: "2026-12-16T10:00:00Z",
+    path: "skills/software-factory/README.md",
+    html_url: "https://github.com/dyegolara/example/pull/42#discussion_r101",
+  };
+  for (const body of [
+    "Fixed in abc123: https://github.com/dyegolara/example/pull/42#discussion_r101",
+    "Fixed in abc123: #101",
+  ]) {
+    const addressed = await collect({
+      pr: basePr({
+        author: { login: "dev-master" },
+        comments: [
+          {
+            id: 51,
+            author: { login: "dev-master" },
+            authorAssociation: "MEMBER",
+            body,
+            createdAt: "2026-12-16T10:20:00Z",
+            url: "https://example.test/comment/51",
+          },
+        ],
+      }),
+      reviewComments: [reviewComment],
+    });
+    assert.equal(addressed.status.signals.reviewFeedback.active, false, body);
+    assert.deepEqual(addressed.status.signals.reviewFeedback.unaddressedComments, [], body);
+  }
+
+  const lone = await collect({ reviewComments: [reviewComment] });
+  assert.equal(lone.status.signals.reviewFeedback.active, true);
+  assert.deepEqual(
+    lone.status.signals.reviewFeedback.unaddressedComments.map((comment) => comment.id),
+    [101]
+  );
+});
+
+test("naming is the only new route for inline review comments", async () => {
+  const reviewComment = {
+    id: 101,
+    user: { login: "dyegolara" },
+    author_association: "OWNER",
+    body: "This line needs a guard",
+    created_at: "2026-12-16T10:00:00Z",
+    path: "skills/software-factory/README.md",
+    html_url: "https://github.com/dyegolara/example/pull/42#discussion_r101",
+  };
+  const prAuthorNamingNothing = await collect({
+    pr: basePr({
+      author: { login: "dev-master" },
+      comments: [
+        {
+          id: 52,
+          author: { login: "dev-master" },
+          authorAssociation: "MEMBER",
+          body: "Addressed in the next commit",
+          createdAt: "2026-12-16T10:20:00Z",
+        },
+      ],
+    }),
+    reviewComments: [reviewComment],
+  });
+  assert.equal(prAuthorNamingNothing.status.signals.reviewFeedback.active, true);
+  assert.deepEqual(
+    prAuthorNamingNothing.status.signals.reviewFeedback.unaddressedComments.map(
+      (comment) => comment.id
+    ),
+    [52, 101]
+  );
+
+  const unthreadedReviewReply = await collect({
+    reviewComments: [
+      reviewComment,
+      {
+        id: 103,
+        user: { login: "marcus-agent" },
+        author_association: "MEMBER",
+        body: "Fixed in https://github.com/dyegolara/example/pull/42#discussion_r101 and #101",
+        created_at: "2026-12-16T10:30:00Z",
+        path: "skills/software-factory/README.md",
+        html_url: "https://github.com/dyegolara/example/pull/42#discussion_r103",
+      },
+    ],
+  });
+  assert.equal(unthreadedReviewReply.status.signals.reviewFeedback.active, true);
+  assert.deepEqual(
+    unthreadedReviewReply.status.signals.reviewFeedback.unaddressedComments.map(
+      (comment) => comment.id
+    ),
+    [101, 103]
+  );
+});
+
 test("stalled chain fires only for a draft PR idle for 2 hours, from its own activity", async () => {
   const oldDraft = await collect({
     pr: basePr({
