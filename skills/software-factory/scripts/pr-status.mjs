@@ -221,6 +221,12 @@ function carriesBabysitPrMarker(body) {
   return String(body ?? "").includes(BABYSIT_PR_MARKER);
 }
 
+/** A `#<id>` or comment URL counts only when no digit follows it. */
+function namesToken(body, token) {
+  const escaped = String(token).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  return new RegExp(`${escaped}(?![0-9])`).test(String(body ?? ""));
+}
+
 function isOwnerOrHouseAgent(item, repoOwner, prAuthor) {
   const login = String(itemLogin(item)).toLowerCase();
   if (!login) return false;
@@ -318,7 +324,7 @@ function readReviewFeedbackSignal({ pr, reviewComments, repo }) {
       if (root === candidate.id || other.inReplyTo === candidate.id) return true;
     }
     if (carriesBabysitPrMarker(other.body)) {
-      return candidate.url !== null && String(other.body).includes(candidate.url);
+      return candidate.url !== null && namesToken(other.body, candidate.url);
     }
     if (other.kind !== "comment") return false;
     const otherAuthor = String(other.author).toLowerCase();
@@ -327,8 +333,8 @@ function readReviewFeedbackSignal({ pr, reviewComments, repo }) {
     const repliesToAuthor = otherAuthor === prAuthor;
     const references =
       candidate.id !== null &&
-      (String(other.body).includes(`#${candidate.id}`) ||
-        (candidate.url !== null && String(other.body).includes(candidate.url)));
+      (namesToken(other.body, `#${candidate.id}`) ||
+        (candidate.url !== null && namesToken(other.body, candidate.url)));
     if (candidate.kind === "review-comment") return references;
     return repliesToAuthor || references;
   };

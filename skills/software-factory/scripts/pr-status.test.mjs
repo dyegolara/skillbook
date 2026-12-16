@@ -659,6 +659,257 @@ test("naming is the only new route for inline review comments", async () => {
   );
 });
 
+test("the #<id> naming clause matches on a digit boundary for top-level and inline review-comment candidates", async () => {
+  const ownerTop = (id, createdAt) => ({
+    id,
+    author: { login: "dyegolara" },
+    authorAssociation: "OWNER",
+    body: "Please fix this",
+    createdAt,
+    url: `https://example.test/comment/${id}`,
+  });
+  const reply = (id, body, createdAt) => ({
+    id,
+    author: { login: "marcus-agent" },
+    authorAssociation: "MEMBER",
+    body,
+    createdAt,
+    url: `https://example.test/comment/${id}`,
+  });
+  const inlineComment = (id, createdAt) => ({
+    id,
+    user: { login: "dyegolara" },
+    author_association: "OWNER",
+    body: "This line needs a guard",
+    created_at: createdAt,
+    path: "skills/software-factory/README.md",
+    html_url: `https://example.test/review-comment/${id}`,
+  });
+
+  for (const [remaining, body] of [
+    [10, "Handled in #101"],
+    [101, "Handled in #10"],
+  ]) {
+    const topLevel = await collect({
+      pr: basePr({
+        author: { login: "dev-master" },
+        comments: [
+          ownerTop(10, "2026-12-16T10:00:00Z"),
+          ownerTop(101, "2026-12-16T10:05:00Z"),
+          reply(200, body, "2026-12-16T10:20:00Z"),
+        ],
+      }),
+    });
+    assert.equal(topLevel.status.signals.reviewFeedback.active, true, body);
+    assert.deepEqual(
+      topLevel.status.signals.reviewFeedback.unaddressedComments.map((comment) => comment.id),
+      [remaining],
+      body
+    );
+
+    const inline = await collect({
+      pr: basePr({
+        author: { login: "dev-master" },
+        comments: [reply(201, body, "2026-12-16T10:20:00Z")],
+      }),
+      reviewComments: [
+        inlineComment(10, "2026-12-16T10:00:00Z"),
+        inlineComment(101, "2026-12-16T10:05:00Z"),
+      ],
+    });
+    assert.equal(inline.status.signals.reviewFeedback.active, true, body);
+    assert.deepEqual(
+      inline.status.signals.reviewFeedback.unaddressedComments.map((comment) => comment.id),
+      [remaining],
+      body
+    );
+  }
+});
+
+test("comment URLs match on a digit boundary in the naming clause and the marked clear", async () => {
+  const ownerTop = (id, createdAt) => ({
+    id,
+    author: { login: "dyegolara" },
+    authorAssociation: "OWNER",
+    body: "Please fix this",
+    createdAt,
+    url: `https://example.test/comment/${id}`,
+  });
+  const topReply = (body, createdAt) => ({
+    id: 300,
+    author: { login: "marcus-agent" },
+    authorAssociation: "MEMBER",
+    body,
+    createdAt,
+    url: "https://example.test/comment/300",
+  });
+  const inlineComment = (id, createdAt) => ({
+    id,
+    user: { login: "dyegolara" },
+    author_association: "OWNER",
+    body: "This line needs a guard",
+    created_at: createdAt,
+    path: "skills/software-factory/README.md",
+    html_url: `https://github.com/dyegolara/example/pull/42#discussion_r${id}`,
+  });
+
+  const topLevelLongerUrl = await collect({
+    pr: basePr({
+      author: { login: "dev-master" },
+      comments: [
+        ownerTop(10, "2026-12-16T10:00:00Z"),
+        ownerTop(1010, "2026-12-16T10:05:00Z"),
+        topReply("Handled in https://example.test/comment/1010", "2026-12-16T10:20:00Z"),
+      ],
+    }),
+  });
+  assert.equal(topLevelLongerUrl.status.signals.reviewFeedback.active, true);
+  assert.deepEqual(
+    topLevelLongerUrl.status.signals.reviewFeedback.unaddressedComments.map(
+      (comment) => comment.id
+    ),
+    [10]
+  );
+
+  const topLevelExactUrl = await collect({
+    pr: basePr({
+      author: { login: "dev-master" },
+      comments: [
+        ownerTop(10, "2026-12-16T10:00:00Z"),
+        ownerTop(1010, "2026-12-16T10:05:00Z"),
+        topReply("Handled in https://example.test/comment/10", "2026-12-16T10:20:00Z"),
+      ],
+    }),
+  });
+  assert.equal(topLevelExactUrl.status.signals.reviewFeedback.active, true);
+  assert.deepEqual(
+    topLevelExactUrl.status.signals.reviewFeedback.unaddressedComments.map(
+      (comment) => comment.id
+    ),
+    [1010]
+  );
+
+  const inlineLongerUrl = await collect({
+    pr: basePr({
+      author: { login: "dev-master" },
+      comments: [
+        topReply(
+          "Handled in https://github.com/dyegolara/example/pull/42#discussion_r1010",
+          "2026-12-16T10:20:00Z"
+        ),
+      ],
+    }),
+    reviewComments: [
+      inlineComment(10, "2026-12-16T10:00:00Z"),
+      inlineComment(1010, "2026-12-16T10:05:00Z"),
+    ],
+  });
+  assert.equal(inlineLongerUrl.status.signals.reviewFeedback.active, true);
+  assert.deepEqual(
+    inlineLongerUrl.status.signals.reviewFeedback.unaddressedComments.map(
+      (comment) => comment.id
+    ),
+    [10]
+  );
+
+  const inlineExactUrl = await collect({
+    pr: basePr({
+      author: { login: "dev-master" },
+      comments: [
+        topReply(
+          "Handled in https://github.com/dyegolara/example/pull/42#discussion_r10",
+          "2026-12-16T10:20:00Z"
+        ),
+      ],
+    }),
+    reviewComments: [
+      inlineComment(10, "2026-12-16T10:00:00Z"),
+      inlineComment(1010, "2026-12-16T10:05:00Z"),
+    ],
+  });
+  assert.equal(inlineExactUrl.status.signals.reviewFeedback.active, true);
+  assert.deepEqual(
+    inlineExactUrl.status.signals.reviewFeedback.unaddressedComments.map(
+      (comment) => comment.id
+    ),
+    [1010]
+  );
+
+  const markedTopLevelLongerUrl = await collect({
+    pr: basePr({
+      author: { login: "dev-master" },
+      comments: [
+        ownerTop(10, "2026-12-16T10:00:00Z"),
+        ownerTop(1010, "2026-12-16T10:05:00Z"),
+        {
+          id: 301,
+          author: { login: "dev-master" },
+          authorAssociation: "MEMBER",
+          body: `Fixed in abc123: https://example.test/comment/1010 ${BABYSIT_PR_MARKER}`,
+          createdAt: "2026-12-16T10:20:00Z",
+          url: "https://example.test/comment/301",
+        },
+      ],
+    }),
+  });
+  assert.equal(markedTopLevelLongerUrl.status.signals.reviewFeedback.active, true);
+  assert.deepEqual(
+    markedTopLevelLongerUrl.status.signals.reviewFeedback.unaddressedComments.map(
+      (comment) => comment.id
+    ),
+    [10]
+  );
+
+  const markedInlineLongerUrl = await collect({
+    pr: basePr({
+      author: { login: "dev-master" },
+      comments: [
+        {
+          id: 302,
+          author: { login: "dev-master" },
+          authorAssociation: "MEMBER",
+          body: `Fixed in abc123: https://github.com/dyegolara/example/pull/42#discussion_r1010 ${BABYSIT_PR_MARKER}`,
+          createdAt: "2026-12-16T10:20:00Z",
+          url: "https://example.test/comment/302",
+        },
+      ],
+    }),
+    reviewComments: [
+      inlineComment(10, "2026-12-16T10:00:00Z"),
+      inlineComment(1010, "2026-12-16T10:05:00Z"),
+    ],
+  });
+  assert.equal(markedInlineLongerUrl.status.signals.reviewFeedback.active, true);
+  assert.deepEqual(
+    markedInlineLongerUrl.status.signals.reviewFeedback.unaddressedComments.map(
+      (comment) => comment.id
+    ),
+    [10]
+  );
+
+  const markedIdOnly = await collect({
+    pr: basePr({
+      author: { login: "dev-master" },
+      comments: [
+        ownerTop(10, "2026-12-16T10:00:00Z"),
+        {
+          id: 303,
+          author: { login: "dev-master" },
+          authorAssociation: "MEMBER",
+          body: `Fixed in abc123: #10 ${BABYSIT_PR_MARKER}`,
+          createdAt: "2026-12-16T10:20:00Z",
+          url: "https://example.test/comment/303",
+        },
+      ],
+    }),
+  });
+  assert.equal(markedIdOnly.status.signals.reviewFeedback.active, true);
+  assert.deepEqual(
+    markedIdOnly.status.signals.reviewFeedback.unaddressedComments.map((comment) => comment.id),
+    [10]
+  );
+});
+
 test("stalled chain fires only for a draft PR idle for 2 hours, from its own activity", async () => {
   const oldDraft = await collect({
     pr: basePr({
