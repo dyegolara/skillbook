@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { diffManifest, driftExitCode } from "../skills/pstack/_upstream/verify-upstream.mjs";
+import { diffManifest, driftExitCode, readFailureExitCode } from "../skills/pstack/_upstream/verify-upstream.mjs";
 
 const manifest = {
   commit: "a".repeat(40),
@@ -97,4 +97,16 @@ test("fails on drift when run as a check", () => {
 
 test("report-only mode exits zero even on drift", () => {
   assert.equal(driftExitCode({ drift: true, reportOnly: true }), 0);
+});
+
+test("no drift exits zero", () => {
+  assert.equal(driftExitCode({ drift: false, reportOnly: false }), 0);
+});
+
+test("read failure fails when run as a check", () => {
+  assert.equal(readFailureExitCode({ reportOnly: false }), 1);
+});
+
+test("report-only mode exits zero on a read failure", () => {
+  assert.equal(readFailureExitCode({ reportOnly: true }), 0);
 });
