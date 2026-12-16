@@ -83,9 +83,6 @@ export const PROVIDER_SLOTS = Object.freeze([
   },
 ]);
 
-/** Allowed effort values for `DEV_ENV_EFFORT_<STAGE>`, in one list. */
-export const EFFORTS = ["max", "xhigh", "high"];
-
 /**
  * Shell-safe tokens for Effort values and injected flag values (spec #318):
  * the same rule `chain-wrapper.mjs` uses when quoting argv. Unquoted tokens

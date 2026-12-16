@@ -2,7 +2,6 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
   DEFAULTS,
-  EFFORTS,
   PROVIDERS,
   PROVIDER_AGENTS,
   PROVIDER_KEY_VARS,
@@ -34,7 +33,7 @@ test("DEFAULTS carries today's pins exactly", () => {
   assert.deepEqual(DEFAULTS, { stages: TODAYS_PINS.stages });
 });
 
-test("the allowed lists are exactly the ticket's", () => {
+test("the allowed provider list is exactly the ticket's", () => {
   assert.deepEqual(PROVIDERS, [
     "openrouter",
     "opencode-go",
@@ -44,7 +43,6 @@ test("the allowed lists are exactly the ticket's", () => {
     "copilot",
     "nousresearch/portal",
   ]);
-  assert.deepEqual(EFFORTS, ["max", "xhigh", "high"]);
 });
 
 test("PROVIDER_AGENTS pairs one Agent with each Provider (ADR-0019)", () => {
