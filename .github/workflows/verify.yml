@@ -25,4 +25,6 @@ jobs:
           node-version: "22.x"
       - run: npm ci
       - name: Run the documented gate
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
         run: npm run verify && npm test
