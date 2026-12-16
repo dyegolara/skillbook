@@ -72,9 +72,12 @@ Always react through the chain, on the project's dev-server:
   `CHANGELOG.md` and the other version locations (decision 3); a pure rebase
   plus version re-bump reruns the tests only.
 - **CI failure** — mark the PR draft, send the owner the cause-and-started
-  message, and turn the failure into a fix ticket under the spec; the route
-  runs `implement-spec` → `code-review-loop` → ready. Call the Skill tool for
-  `handoff-step`, then launch implement-spec from the shared worktree:
+  message, and publish the fix ticket yourself before the launch below: a
+  `ready-for-agent` sub-issue of the spec issue through the repo's issue
+  tracker (GitHub Issues via `gh`, per
+  [docs/agents/issue-tracker.md](../../../docs/agents/issue-tracker.md)). The
+  route runs `implement-spec` → `code-review-loop` → ready. Call the Skill tool
+  for `handoff-step`, then launch implement-spec from the shared worktree:
 
   ```bash
   node "<skill-dir>/scripts/launch-stage.mjs" implement-spec <spec> 'Run the implement-spec skill in this worktree for spec #<n>: read ~/.claude/skills/implement-spec/SKILL.md or ~/.agents/skills/implement-spec/SKILL.md and follow it. Do not call the Skill tool for implement-spec. Read the handoff doc at <path> and the fix ticket #<ticket> for the CI failure on PR <url>.'

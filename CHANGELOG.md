@@ -7,12 +7,13 @@
   babysitter per PR, locked by `owner/repo#number` — until it is merged or
   closed. It watches conflicts, version collisions, CI failures, review
   feedback and stalled chains; reacts through the Chain (draft + one owner
-  message + rebase/version re-bump/tests, fix tickets through `dev-flow` or
-  `implement-spec` → `code-review-loop`, decision-forcing comments through
-  `grill-with-spec` re-entry, or resume from the last handoff doc or review
-  report); and guards no merge, no deploy, draft before force-push, a
-  3-attempt retry cap and a 2-minute base-push debounce. Its Model pin is
-  `opencode-go/glm-5.3` at max Effort (#290, #292).
+  message + rebase/version re-bump/tests, CI failures published as
+  `ready-for-agent` sub-issue fix tickets before an `implement-spec` →
+  `code-review-loop` run, review feedback through `dev-flow` re-entry,
+  decision-forcing comments through `grill-with-spec` re-entry, or resume from
+  the last handoff doc or review report); and guards no merge, no deploy, draft
+  before force-push, a 3-attempt retry cap and a 2-minute base-push debounce.
+  Its Model pin is `opencode-go/glm-5.3` at max Effort (#290, #292, #297).
 - Add the deterministic `pr-status.mjs` signal check any host can poll for
   one PR: it emits JSON with one entry per watched signal (conflict with
   `UNKNOWN` mergeability retried with bounded backoff, version collision even
