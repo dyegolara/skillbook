@@ -1084,19 +1084,13 @@ function matchesForbiddenBehavior(sentence, pattern) {
   return false;
 }
 
-function continuationOfLeadingDoNotProhibition(sentence, clauseStart) {
-  if (!/^\s*(?:do\s+not|don't)\b/i.test(sentence)) return false;
-  const before = sentence.slice(0, clauseStart);
-  return !/(?:;|—|--)\s*|\b(?:but|yet|however|whereas)\b/i.test(before);
-}
-
 /** Match forbidden behaviors per clause so ordered patterns cannot span a negation. */
 function sentenceForbidsBehavior(sentence, pattern) {
   const clauses = runningConversationClauses(sentence);
   const entries = clauses.length > 0 ? clauses : [{ start: 0, text: sentence }];
   for (const [index, clause] of entries.entries()) {
     if (!matchesForbiddenBehavior(clause.text, pattern)) continue;
-    if (index > 0 && continuationOfLeadingDoNotProhibition(sentence, clause.start)) continue;
+    if (index > 0 && leadingDoNotCompoundCovers(sentence, clause.start)) continue;
     return true;
   }
   if (!matchesForbiddenBehavior(sentence, pattern)) return false;
