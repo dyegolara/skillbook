@@ -1712,6 +1712,15 @@ test("names the next conversation a conversation in the stage instructions", () 
   assert.match(createPr, /runs headless as a\s+session on the Agent of the\s+Provider slot/);
 });
 
+test("dev-flow's implement-spec launch prompt points at the spec's fix tickets", () => {
+  const packDir = resolve(dirname(fileURLToPath(import.meta.url)), "../skills/software-factory");
+  const devFlow = readFileSync(join(packDir, "dev-flow", "SKILL.md"), "utf8");
+  const prompt = /launch-stage\.mjs" implement-spec <spec> '([^']*)'/.exec(devFlow)?.[1];
+  assert.ok(prompt, "dev-flow has an implement-spec launch prompt");
+  assert.match(prompt, /fix tickets published as sub-issues of the spec issue/);
+  assert.match(prompt, /handoff doc/);
+});
+
 test("attributes handoff commit sentences to ADR-0023 and the opening flow to ADR-0022", () => {
   const packDir = resolve(dirname(fileURLToPath(import.meta.url)), "../skills/software-factory");
   for (const name of ["grill-with-spec", "dev-flow", "code-review-loop", "create-pr", "babysit-pr"]) {
