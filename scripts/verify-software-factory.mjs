@@ -23,7 +23,9 @@
  *      on any dev-flow launch in that fence (re-entry and mid-chain launches
  *      stay unpinned), code-review-loop's decision-forcing route goes through
  *      open-grill-session.mjs, and every launching skill packages the helpers
- *      in PACKAGED_HELPERS byte-identically to their shared sources;
+ *      in PACKAGED_HELPERS byte-identically to their shared sources, with
+ *      open-grill-session.mjs keyed to GRILL_ROUTE_SKILLS and pr-status.mjs
+ *      keyed to PR_STATUS_SKILLS;
  *   6. the launch, grill and wake helpers resolve through env-defaults.mjs and
  *      agent-commands.mjs: the pin helpers import the definition, the moved
  *      Agent names import the launch table directly, and neither helper
@@ -106,7 +108,6 @@ export const PACKAGED_HELPERS = [
   "open-wake-session.mjs",
   "env-defaults.mjs",
   "agent-commands.mjs",
-  "pr-status.mjs",
 ];
 const ADR_FILE = "docs/adr/0006-chain-skills-cross-model-handoffs.md";
 const PACK_README_FILE = "skills/software-factory/README.md";
@@ -120,6 +121,8 @@ const HANDOFF_RULES_SKILLS = ["dev-flow", "code-review-loop", "babysit-pr", "cre
 const OPENING_NEXT_STAGE_SKILLS = ["grill-with-spec", "dev-flow", "code-review-loop", "babysit-pr", "create-pr"];
 // The stages whose decision-forcing route actuates the grill helper.
 const GRILL_ROUTE_SKILLS = ["code-review-loop", "babysit-pr"];
+// The only Stage that runs the deterministic signal check.
+const PR_STATUS_SKILLS = ["babysit-pr"];
 
 const RUNNING_CONVERSATION_REQUIRED = [
   "Opening the next stage:",
@@ -492,6 +495,7 @@ function checkLaunchSnippets(problems, label, text, skill, launchStages) {
 function checkPackagedHelpers(problems, packDir, skill, text) {
   const helpers = [...PACKAGED_HELPERS];
   if (GRILL_ROUTE_SKILLS.includes(skill)) helpers.push("open-grill-session.mjs");
+  if (PR_STATUS_SKILLS.includes(skill)) helpers.push("pr-status.mjs");
   for (const helper of helpers) {
     const label = `skills/software-factory/${skill}/scripts/${helper}`;
     const file = join(packDir, skill, "scripts", helper);

@@ -19,6 +19,8 @@
   without file conflicts, CI failure on the head sha, unaddressed owner or
   house-agent review feedback, and a draft PR idle for 2 hours), with a
   mocked-GitHub test suite in the `test:scripts` gate (#289).
+  The helper ships only with `babysit-pr`, the one Stage that runs it; the pack
+  verifier keys it the way it keys `open-grill-session.mjs` (#294).
 - `create-pr` no longer ends the Chain at the ready PR: after the closing
   links are set it calls `handoff-step` and launches `babysit-pr` through the
   pack helper with pointers to the ready PR, review report and spec. ADR-0022

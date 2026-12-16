@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { spawnSync } from "node:child_process";
@@ -401,9 +401,11 @@ function makeRepo({
     if (["code-review-loop", "babysit-pr"].includes(name) && !omitGrillHelper) {
       write(root, `skills/software-factory/${name}/scripts/open-grill-session.mjs`, grillHelperText);
     }
-    writePackagedHelpers(root, `skills/software-factory/${name}/scripts`);
+    writePackagedHelpers(root, `skills/software-factory/${name}/scripts`, {
+      prStatus: name === "babysit-pr",
+    });
   }
-  writePackagedHelpers(root, "skills/software-factory/scripts");
+  writePackagedHelpers(root, "skills/software-factory/scripts", { prStatus: true });
   if (!omitGrillHelper) {
     write(root, "skills/software-factory/scripts/open-grill-session.mjs", grillHelperText);
   }
@@ -429,7 +431,7 @@ function makeRepo({
   write(root, "package.json", JSON.stringify({ scripts: { "skills:install": skillsInstall } }));
   return join(root, "skills", "software-factory");
 
-  function writePackagedHelpers(repoRoot, dir) {
+  function writePackagedHelpers(repoRoot, dir, { prStatus = false } = {}) {
     const bytes = {
       "launch-stage.mjs": omitHelper ? null : helperText,
       "open-wake-session.mjs": omitWakeHelper ? null : wakeHelperText,
@@ -444,6 +446,7 @@ function makeRepo({
         write(repoRoot, `${dir}/${name}`, "export {};\n");
       }
     }
+    if (prStatus) write(repoRoot, `${dir}/pr-status.mjs`, "export {};\n");
   }
 }
 
@@ -1769,6 +1772,15 @@ test("rejects an ADR-0006 that drops the babysit-pr pin row", () => {
       )
     )
   );
+});
+
+test("packages pr-status.mjs only with babysit-pr", () => {
+  const pack = makeRepo();
+  assert.equal(existsSync(join(pack, "babysit-pr/scripts/pr-status.mjs")), true);
+  for (const name of ["grill-with-spec", "dev-flow", "code-review-loop", "create-pr"]) {
+    assert.equal(existsSync(join(pack, name, "scripts/pr-status.mjs")), false);
+  }
+  assert.deepEqual(verify(pack), []);
 });
 
 test("rejects a babysit-pr missing its packaged pr-status helper", () => {
