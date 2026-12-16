@@ -313,17 +313,19 @@ function readReviewFeedbackSignal({ pr, reviewComments, repo }) {
     const otherMs = other.ms ?? 0;
     const candidateMs = candidate.ms ?? 0;
     if (otherMs <= candidateMs) return false;
-    if (carriesBabysitPrMarker(other.body)) return true;
-    if (candidate.kind === "review-comment") {
-      if (other.kind !== "review-comment") return false;
+    if (candidate.kind === "review-comment" && other.kind === "review-comment") {
       const root = reviewCommentRoot(other.raw, byId);
-      return root === candidate.id || other.inReplyTo === candidate.id;
+      if (root === candidate.id || other.inReplyTo === candidate.id) return true;
     }
+    if (carriesBabysitPrMarker(other.body)) {
+      return candidate.url !== null && String(other.body).includes(candidate.url);
+    }
+    if (candidate.kind === "review-comment") return false;
     if (other.kind !== "comment") return false;
     const otherAuthor = String(other.author).toLowerCase();
     const candidateAuthor = String(candidate.author).toLowerCase();
     if (otherAuthor === candidateAuthor) return false;
-    const repliesToAuthor = candidateAuthor === prAuthor || otherAuthor === prAuthor;
+    const repliesToAuthor = otherAuthor === prAuthor;
     const references =
       candidate.id !== null &&
       (String(other.body).includes(`#${candidate.id}`) ||

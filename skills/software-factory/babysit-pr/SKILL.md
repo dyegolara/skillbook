@@ -105,10 +105,12 @@ Always react through the chain, on the project's dev-server:
   node "<skill-dir>/scripts/open-grill-session.mjs" <spec> '<re-entry prompt>'
   ```
 
-  Every comment gets a reply linking the commit that addresses it. Every PR
+  Every comment gets a reply that names the comment it answers — that
+  comment's URL (`html_url`) — plus the commit that addresses it. Every PR
   comment or reply the Stage writes — each per-comment reply and any other PR
   comment it posts — carries `<!-- babysit-pr -->` in its body, so the house
-  receiver lists it without waking Dev Master.
+  receiver lists it without waking Dev Master and `pr-status.mjs` clears
+  exactly the named comment.
 - **Stalled chain** — resume from the last artifact: the handoff doc or the
   latest review report. Call the Skill tool for `handoff-step`, then launch
   the next stage through the pack helper with the three positionals

@@ -12,9 +12,11 @@
   `code-review-loop` run, review feedback through `dev-flow` re-entry,
   decision-forcing comments through `grill-with-spec` re-entry, or resume from
   the last handoff doc or review report); every PR comment or reply it writes
-  carries `<!-- babysit-pr -->`; and guards no merge, no deploy, draft
-  before force-push, a 3-attempt retry cap and a 2-minute base-push debounce.
-  Its Model pin is `opencode-go/glm-5.3` at max Effort (#290, #292, #297, #298).
+  carries `<!-- babysit-pr -->`, and each reply names the comment it answers
+  by URL alongside the commit that addresses it; and guards no merge, no
+  deploy, draft before force-push, a 3-attempt retry cap and a 2-minute
+  base-push debounce. Its Model pin is `opencode-go/glm-5.3` at max Effort
+  (#290, #292, #297, #298, #299).
 - Add the deterministic `pr-status.mjs` signal check any host can poll for
   one PR: it emits JSON with one entry per watched signal (conflict with
   `UNKNOWN` mergeability retried with bounded backoff, version collision even
@@ -24,8 +26,10 @@
   The helper ships only with `babysit-pr`, the one Stage that runs it; the pack
   verifier keys it the way it keys `open-grill-session.mjs` (#294). An entry
   with `resolved: false` is not clean: `babysit-pr` re-runs `pr-status.mjs`
-  before standing down (#296). `pr-status.mjs` reads a comment carrying
-  `<!-- babysit-pr -->` as a reply, never as new review feedback (#298).
+  before standing down (#296). A comment carrying `<!-- babysit-pr -->` is
+  never new review feedback and clears only the comments whose URL it names;
+  an earlier PR-author comment never suppresses later owner or house-agent
+  feedback (#298, #299).
 - `create-pr` no longer ends the Chain at the ready PR: after the closing
   links are set it calls `handoff-step` and launches `babysit-pr` through the
   pack helper with pointers to the ready PR, review report and spec. ADR-0022

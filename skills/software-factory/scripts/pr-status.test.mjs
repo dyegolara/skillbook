@@ -308,7 +308,7 @@ test("review feedback fires for an unaddressed owner or house-agent comment and 
   assert.equal(referenced.status.signals.reviewFeedback.active, false);
 });
 
-test("review feedback treats a comment carrying the babysit-pr marker as a reply", async () => {
+test("review feedback never fires on marked comments and clears only the comment a marked reply names", async () => {
   const ownerComment = {
     id: 30,
     author: { login: "dyegolara" },
@@ -355,7 +355,7 @@ test("review feedback treats a comment carrying the babysit-pr marker as a reply
           id: 32,
           author: { login: "dyegolara" },
           authorAssociation: "OWNER",
-          body: `Fixed in commit abc123. ${BABYSIT_PR_MARKER}`,
+          body: `Fixed in commit abc123: ${ownerComment.url} ${BABYSIT_PR_MARKER}`,
           createdAt: "2026-12-16T10:20:00Z",
         },
       ],
@@ -363,6 +363,145 @@ test("review feedback treats a comment carrying the babysit-pr marker as a reply
   });
   assert.equal(replied.status.signals.reviewFeedback.active, false);
   assert.deepEqual(replied.status.signals.reviewFeedback.unaddressedComments, []);
+});
+
+test("review feedback fires on later owner or house-agent comments after an earlier PR-author comment", async () => {
+  const ownerComment = (id, createdAt) => ({
+    id,
+    author: { login: "dyegolara" },
+    authorAssociation: "OWNER",
+    body: "Please fix this",
+    createdAt,
+    url: `https://example.test/comment/${id}`,
+  });
+  const devComment = (id, body, createdAt) => ({
+    id,
+    author: { login: "dev-master" },
+    authorAssociation: "MEMBER",
+    body,
+    createdAt,
+    url: `https://example.test/comment/${id}`,
+  });
+
+  const afterUnmarkedAuthor = await collect({
+    pr: basePr({
+      author: { login: "dev-master" },
+      comments: [
+        devComment(20, "working on it", "2026-12-16T09:00:00Z"),
+        ownerComment(21, "2026-12-16T10:00:00Z"),
+      ],
+    }),
+  });
+  assert.equal(afterUnmarkedAuthor.status.signals.reviewFeedback.active, true);
+  assert.deepEqual(
+    afterUnmarkedAuthor.status.signals.reviewFeedback.unaddressedComments.map((comment) => comment.id),
+    [20, 21]
+  );
+
+  const afterMarkedAuthor = await collect({
+    pr: basePr({
+      author: { login: "dev-master" },
+      comments: [
+        devComment(22, `working on it ${BABYSIT_PR_MARKER}`, "2026-12-16T09:00:00Z"),
+        ownerComment(23, "2026-12-16T10:00:00Z"),
+      ],
+    }),
+  });
+  assert.equal(afterMarkedAuthor.status.signals.reviewFeedback.active, true);
+  assert.deepEqual(
+    afterMarkedAuthor.status.signals.reviewFeedback.unaddressedComments.map((comment) => comment.id),
+    [23]
+  );
+
+  const loneOwner = await collect({
+    pr: basePr({
+      author: { login: "dev-master" },
+      comments: [ownerComment(24, "2026-12-16T10:00:00Z")],
+    }),
+  });
+  assert.equal(loneOwner.status.signals.reviewFeedback.active, true);
+  assert.deepEqual(
+    loneOwner.status.signals.reviewFeedback.unaddressedComments.map((comment) => comment.id),
+    [24]
+  );
+
+  const afterAuthorHouseAgent = await collect({
+    pr: basePr({
+      author: { login: "dev-master" },
+      comments: [
+        devComment(25, "working on it", "2026-12-16T09:00:00Z"),
+        {
+          id: 26,
+          author: { login: "marcus-agent" },
+          authorAssociation: "MEMBER",
+          body: "Requesting a change",
+          createdAt: "2026-12-16T10:05:00Z",
+          url: "https://example.test/comment/26",
+        },
+      ],
+    }),
+  });
+  assert.equal(afterAuthorHouseAgent.status.signals.reviewFeedback.active, true);
+  assert.deepEqual(
+    afterAuthorHouseAgent.status.signals.reviewFeedback.unaddressedComments.map((comment) => comment.id),
+    [25, 26]
+  );
+
+  const afterMarkedStatus = await collect({
+    pr: basePr({
+      author: { login: "dev-master" },
+      comments: [
+        ownerComment(27, "2026-12-16T10:00:00Z"),
+        devComment(28, `rebasing now ${BABYSIT_PR_MARKER}`, "2026-12-16T10:05:00Z"),
+      ],
+    }),
+  });
+  assert.equal(afterMarkedStatus.status.signals.reviewFeedback.active, true);
+  assert.deepEqual(
+    afterMarkedStatus.status.signals.reviewFeedback.unaddressedComments.map((comment) => comment.id),
+    [27]
+  );
+});
+
+test("a marked reply clears exactly the comment whose URL it names", async () => {
+  const first = {
+    id: 40,
+    author: { login: "dyegolara" },
+    authorAssociation: "OWNER",
+    body: "Please fix this",
+    createdAt: "2026-12-16T10:00:00Z",
+    url: "https://example.test/comment/40",
+  };
+  const second = {
+    id: 41,
+    author: { login: "marcus-agent" },
+    authorAssociation: "MEMBER",
+    body: "Requesting a change",
+    createdAt: "2026-12-16T10:05:00Z",
+    url: "https://example.test/comment/41",
+  };
+  const named = await collect({
+    pr: basePr({
+      author: { login: "dev-master" },
+      comments: [
+        first,
+        second,
+        {
+          id: 42,
+          author: { login: "dev-master" },
+          authorAssociation: "MEMBER",
+          body: `Fixed in commit abc123: ${first.url} ${BABYSIT_PR_MARKER}`,
+          createdAt: "2026-12-16T10:20:00Z",
+          url: "https://example.test/comment/42",
+        },
+      ],
+    }),
+  });
+  assert.equal(named.status.signals.reviewFeedback.active, true);
+  assert.deepEqual(
+    named.status.signals.reviewFeedback.unaddressedComments.map((comment) => comment.id),
+    [41]
+  );
 });
 
 test("review feedback clears an inline review comment when a reply or later commit addresses it", async () => {
@@ -394,6 +533,21 @@ test("review feedback clears an inline review comment when a reply or later comm
     ],
   });
   assert.equal(replied.status.signals.reviewFeedback.active, false);
+
+  const markedThreadedReply = await collect({
+    reviewComments: [
+      reviewComment,
+      {
+        id: 103,
+        user: { login: "marcus-agent" },
+        author_association: "MEMBER",
+        body: `Fixed ${BABYSIT_PR_MARKER}`,
+        created_at: "2026-12-16T10:30:00Z",
+        in_reply_to_id: 101,
+      },
+    ],
+  });
+  assert.equal(markedThreadedReply.status.signals.reviewFeedback.active, false);
 
   const committed = await collect({
     pr: basePr({
