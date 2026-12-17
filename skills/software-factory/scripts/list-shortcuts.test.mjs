@@ -1,5 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import { dirname, join } from "node:path";
 import {
   collectShortcutsFromDiff,
   formatShortcutsMarkdown,
@@ -77,4 +79,10 @@ test("readBranchShortcuts uses injected git diff", () => {
     },
   });
   assert.equal(shortcuts.length, 2);
+});
+
+test("create-pr packaged list-shortcuts imports shortcut-debt from the same folder", async () => {
+  const createPrDir = join(dirname(fileURLToPath(import.meta.url)), "../create-pr/scripts");
+  const mod = await import(pathToFileURL(join(createPrDir, "list-shortcuts.mjs")));
+  assert.equal(typeof mod.readBranchShortcuts, "function");
 });

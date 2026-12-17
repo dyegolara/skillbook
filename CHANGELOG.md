@@ -18,6 +18,9 @@
   round. Routes to `dev-flow`, `create-pr`, and `grill-with-spec` still open a
   new conversation. When the reviewer conversation is gone, the next round
   starts a fresh coordinator that reads earlier review reports.
+- **create-pr shortcut lister** (#352, #346): `shortcut-debt.mjs` ships beside
+  `list-shortcuts.mjs` in create-pr's script folder; the pack verifier fails when
+  that sibling is missing.
 
 ## 3.0.5
 

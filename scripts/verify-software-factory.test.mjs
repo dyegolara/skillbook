@@ -550,7 +550,10 @@ function makeRepo({
       }
     }
     if (prStatus) write(repoRoot, `${dir}/pr-status.mjs`, "export {};\n");
-    if (listShortcuts) write(repoRoot, `${dir}/list-shortcuts.mjs`, "export {};\n");
+    if (listShortcuts) {
+      write(repoRoot, `${dir}/list-shortcuts.mjs`, "export {};\n");
+      write(repoRoot, `${dir}/shortcut-debt.mjs`, "export {};\n");
+    }
   }
 }
 
@@ -2578,6 +2581,16 @@ test("rejects create-pr missing its packaged launch helper", () => {
   assert.ok(
     verify(pack).some((problem) =>
       problem.includes("create-pr/scripts/launch-stage.mjs: missing packaged helper")
+    )
+  );
+});
+
+test("rejects create-pr missing its packaged shortcut-debt helper", () => {
+  const pack = makeRepo();
+  rmSync(join(pack, "create-pr/scripts/shortcut-debt.mjs"));
+  assert.ok(
+    verify(pack).some((problem) =>
+      problem.includes("create-pr/scripts/shortcut-debt.mjs: missing packaged helper")
     )
   );
 });

@@ -143,6 +143,7 @@ const GRILL_ROUTE_SKILLS = ["code-review-loop", "babysit-pr"];
 const PR_STATUS_SKILLS = ["babysit-pr"];
 // create-pr lists ponytail shortcut comments for the maintainer before merge.
 const LIST_SHORTCUTS_SKILLS = ["create-pr"];
+const LIST_SHORTCUTS_HELPERS = ["list-shortcuts.mjs", "shortcut-debt.mjs"];
 
 const RUNNING_CONVERSATION_REQUIRED = [
   "Opening the next stage:",
@@ -782,7 +783,7 @@ function checkPackagedHelpers(problems, packDir, skill, text) {
   const helpers = [...PACKAGED_HELPERS];
   if (GRILL_ROUTE_SKILLS.includes(skill)) helpers.push("open-grill-session.mjs");
   if (PR_STATUS_SKILLS.includes(skill)) helpers.push("pr-status.mjs");
-  if (LIST_SHORTCUTS_SKILLS.includes(skill)) helpers.push("list-shortcuts.mjs");
+  if (LIST_SHORTCUTS_SKILLS.includes(skill)) helpers.push(...LIST_SHORTCUTS_HELPERS);
   for (const helper of helpers) {
     const label = `skills/software-factory/${skill}/scripts/${helper}`;
     const file = join(packDir, skill, "scripts", helper);
