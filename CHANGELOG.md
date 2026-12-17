@@ -1,5 +1,24 @@
 # Changelog
 
+## 3.1.0
+
+- **Ponytail load** (#347, #346): `dev-flow` reads `PONYTAIL_SKILL_PATH` and
+  follows that skill at level `full` for the whole stage; implement-spec launches
+  pass the same instruction to every implementer sub-agent. When the variable
+  is unset or not a file, the stage continues and says ponytail was not loaded.
+  `grill-with-spec`, `create-pr`, and `babysit-pr` do not load ponytail.
+- **Shortcut PR section and review treatment** (#348, #346): `create-pr` lists
+  added `shortcut:` comments with `list-shortcuts.mjs` and includes a
+  **Deliberate shortcuts** section in the PR body. `code-review-loop` treats
+  those lines as accepted debt, not findings, unless the shortcut weakens
+  trust-boundary validation, data-loss handling, security, or accessibility.
+- **Persistent reviewer** (#349, #346, ADR-0024): a later `code-review-loop`
+  round on the same spec and integration branch reuses the existing reviewer
+  conversation through the host adapters; axis sub-agents still start fresh each
+  round. Routes to `dev-flow`, `create-pr`, and `grill-with-spec` still open a
+  new conversation. When the reviewer conversation is gone, the next round
+  starts a fresh coordinator that reads earlier review reports.
+
 ## 3.0.5
 
 - Re-bump above main 3.0.4 (#341) so this pull request stays mergeable. No behavior change. The #281 frontier notes stay under 3.0.3.
