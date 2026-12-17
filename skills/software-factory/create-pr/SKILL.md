@@ -1,6 +1,6 @@
 ---
 name: create-pr
-description: "Software-factory chain stage: push the verified integration branch, write the PR body with the pr skill, use the branch's PR in whichever state it is — mark a draft ready, apply the written body to an already-ready PR, or open a ready PR against main when there is none, never a draft — close the spec and its tickets, then hand off to babysit-pr to keep the ready PR mergeable until it merges. Use for /create-pr or shipping a reviewed chain run."
+description: "Software-factory chain stage: push the verified integration branch, write the PR body with the pr skill, apply that body on every finish path — draft (edit then ready), already-ready PR, or a new ready PR against main when there is none, never a draft — close the spec and its tickets, then hand off to babysit-pr to keep the ready PR mergeable until it merges. Use for /create-pr or shipping a reviewed chain run."
 disable-model-invocation: true
 license: MIT
 metadata:
@@ -74,11 +74,12 @@ handoff.
    An empty result means there is no open PR for the branch; otherwise the
    single returned row supplies its `number` and `isDraft`.
 
-   - **Draft** — the open result is a draft. Mark it ready:
+   - **Draft** — the open result is a draft. Apply the written body with
+     `gh pr edit <number> --body-file <path>`, then mark it ready:
      `gh pr ready <number>`.
-   - **Ready** — the open result is ready. If step 4 wrote a body, apply it to
-     that PR with `gh pr edit <number> --body-file <path>`, and never create a
-     second one.
+   - **Ready** — the open result is ready. Apply the written body to that PR
+     with `gh pr edit <number> --body-file <path>`, and never create a second
+     one.
    - **No PR** — the open-only lookup returned an empty result. Create a ready
      one against `main`:
      `gh pr create --base main --head <branch> --title <title> --body-file <path>`.

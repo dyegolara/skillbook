@@ -275,6 +275,27 @@ const SKILL_LAUNCHES = {
 const IMPLEMENT_SPEC_PONYTAIL_LAUNCH =
   " Read PONYTAIL_SKILL_PATH when it points at a file and follow that skill at level full for the whole stage; when unset or not a file, continue without ponytail and say in the report that ponytail was not loaded; the stage must not fail for that reason. Pass the same instruction to every implementer sub-agent you start.";
 
+function createPrFinishProse() {
+  return [
+    "5. Finish the PR: use the branch's PR in whichever state it is.",
+    "",
+    "   - **Draft** — the open result is a draft. Apply the written body with",
+    "     `gh pr edit <number> --body-file <path>`, then mark it ready:",
+    "     `gh pr ready <number>`.",
+    "   - **Ready** — the open result is ready. Apply the written body to that PR",
+    "     with `gh pr edit <number> --body-file <path>`, and never create a second",
+    "     one.",
+    "   - **No PR** — the open-only lookup returned an empty result. Create a ready",
+    "     one against `main`:",
+    "     `gh pr create --base main --head <branch> --title <title> --body-file <path>`.",
+    "     Never open a draft.",
+    "",
+    "   Closed and merged PRs are not reused; when no open PR exists, create a new",
+    "   ready PR for the branch.",
+    "",
+  ].join("\n");
+}
+
 function shortcutProse(name) {
   if (name === "create-pr") {
     return [
@@ -423,6 +444,7 @@ function defaultSkillBody(name, { includeGrillRoute = true } = {}) {
   const ponytail = ponytailProse(name);
   const reviewReuse = reviewReuseProse(name);
   const shortcuts = shortcutProse(name);
+  const finish = name === "create-pr" ? createPrFinishProse() : "";
   const stages = SKILL_LAUNCHES[name];
   const launches =
     stages.length === 0
@@ -444,16 +466,16 @@ function defaultSkillBody(name, { includeGrillRoute = true } = {}) {
           })
           .join("\n");
   if (name === "grill-with-spec") {
-    return `${ponytail}${shortcuts}${launches}\n## Handoff rules\n\nThe chain's rules apply:\n\n${RUNNING_CONVERSATION_RULES}\n`;
+    return `${ponytail}${shortcuts}${finish}${launches}\n## Handoff rules\n\nThe chain's rules apply:\n\n${RUNNING_CONVERSATION_RULES}\n`;
   }
   if (!["code-review-loop", "babysit-pr"].includes(name) || !includeGrillRoute) {
-    return `${ponytail}${shortcuts}${launches}`;
+    return `${ponytail}${shortcuts}${finish}${launches}`;
   }
   const stepCall =
     name === "babysit-pr"
       ? "Call the Skill tool for `handoff-step` before launching a stage.\n"
       : "";
-  return `${ponytail}${reviewReuse}${shortcuts}${launches}\n${GRILL_ROUTE}${stepCall ? `${stepCall}\n` : ""}`;
+  return `${ponytail}${reviewReuse}${shortcuts}${finish}${launches}\n${GRILL_ROUTE}${stepCall ? `${stepCall}\n` : ""}`;
 }
 
 function makeRepo({
@@ -2610,6 +2632,74 @@ test("rejects create-pr missing its packaged shortcut-debt helper", () => {
   assert.ok(
     verify(pack).some((problem) =>
       problem.includes("create-pr/scripts/shortcut-debt.mjs: missing packaged helper")
+    )
+  );
+});
+
+function createPrSkillBodyFromFile(text) {
+  return text.replace(/^---[\s\S]*?---\n\n# create-pr\n\n/, "");
+}
+
+test("accepts the real pack's create-pr finish paths apply the body file", () => {
+  const packDir = resolve(dirname(fileURLToPath(import.meta.url)), "../skills/software-factory");
+  const problems = verify(packDir).filter(
+    (problem) =>
+      problem.includes("skills/software-factory/create-pr/SKILL.md:") &&
+      (problem.includes("finish path") ||
+        problem.includes("If step 4 wrote a body") ||
+        problem.includes("description finish path"))
+  );
+  assert.deepEqual(problems, []);
+});
+
+test("rejects create-pr draft finish path that omits body-file edit", () => {
+  const packDir = resolve(dirname(fileURLToPath(import.meta.url)), "../skills/software-factory");
+  let text = readFileSync(join(packDir, "create-pr", "SKILL.md"), "utf8");
+  text = text.replace(
+    /- \*\*Draft\*\* —[\s\S]*?(?=\n   - \*\*Ready\*\*)/,
+    "- **Draft** — the open result is a draft. Mark it ready:\n     `gh pr ready <number>`.\n"
+  );
+  const problems = verify(
+    makeRepo({
+      skillOverrides: {
+        "create-pr": {
+          description: /^description: "([^"]*)"/m.exec(text)?.[1] ?? "",
+          body: createPrSkillBodyFromFile(text),
+        },
+      },
+    })
+  );
+  assert.ok(
+    problems.some((problem) =>
+      problem.includes(
+        "skills/software-factory/create-pr/SKILL.md: draft finish path omits gh pr edit <number> --body-file <path>"
+      )
+    )
+  );
+});
+
+test("rejects create-pr ready finish path that may skip applying the body", () => {
+  const packDir = resolve(dirname(fileURLToPath(import.meta.url)), "../skills/software-factory");
+  let text = readFileSync(join(packDir, "create-pr", "SKILL.md"), "utf8");
+  text = text.replace(
+    /- \*\*Ready\*\* —[\s\S]*?(?=\n   - \*\*No PR\*\*)/,
+    "- **Ready** — the open result is ready. If step 4 wrote a body, apply it to\n     that PR with `gh pr edit <number> --body-file <path>`, and never create a\n     second one.\n"
+  );
+  const problems = verify(
+    makeRepo({
+      skillOverrides: {
+        "create-pr": {
+          description: /^description: "([^"]*)"/m.exec(text)?.[1] ?? "",
+          body: createPrSkillBodyFromFile(text),
+        },
+      },
+    })
+  );
+  assert.ok(
+    problems.some((problem) =>
+      problem.includes(
+        'skills/software-factory/create-pr/SKILL.md: ready finish path may skip applying the written body ("If step 4 wrote a body")'
+      )
     )
   );
 });

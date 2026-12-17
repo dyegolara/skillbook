@@ -84,6 +84,9 @@
  *      reuse the labeled reviewer place on hc and Kepler; handoff rules and
  *      code-review-loop prose document the ADR-0022 exception; forbidden
  *      running-conversation regressions stay enforced.
+ *  16. create-pr finish body (#356): every step-5 path that finishes the PR
+ *      applies the written body with `gh pr edit … --body-file`; draft runs
+ *      that edit before `gh pr ready`; the ready path must not skip the edit.
  */
 import { existsSync, readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
@@ -481,6 +484,7 @@ export function verifySoftwareFactoryPack(packDir) {
   checkReviewReuseProse(problems, packDir, repoRoot);
   checkShortcutDebtProse(problems, packDir);
   checkCreatePrHandoff(problems, packDir);
+  checkCreatePrFinishBody(problems, packDir);
 
   if (!existsSync(join(packDir, "README.md"))) {
     problems.push(`${PACK_README_FILE}: missing`);
@@ -1423,6 +1427,51 @@ function checkCreatePrHandoff(problems, packDir) {
     )
   ) {
     problems.push(`${label}: Handoff does not launch babysit-pr through ${HELPER_FILE}`);
+  }
+}
+
+/**
+ * Decision 5 / #356: finishing the PR must always land the step-4 body file,
+ * including on the chain's usual draft path.
+ */
+function checkCreatePrFinishBody(problems, packDir) {
+  const label = "skills/software-factory/create-pr/SKILL.md";
+  const file = join(packDir, "create-pr", "SKILL.md");
+  if (!existsSync(file)) return;
+  const text = readFileSync(file, "utf8");
+  if (!text.includes("5. Finish the PR")) return;
+  const { data } = parseFrontmatter(text);
+  const description = typeof data.description === "string" ? data.description : "";
+  if (
+    description.includes("mark a draft ready") &&
+    !description.includes("--body-file")
+  ) {
+    problems.push(
+      `${label}: description finish path for a draft omits applying the body with --body-file`
+    );
+  }
+  if (text.includes("If step 4 wrote a body")) {
+    problems.push(
+      `${label}: ready finish path may skip applying the written body ("If step 4 wrote a body")`
+    );
+  }
+  const draftBullet = /\*\*Draft\*\* —([\s\S]*?)(?=\n   - \*\*Ready\*\*)/.exec(text)?.[1] ?? "";
+  if (!/--body-file/.test(draftBullet) || !/gh pr edit/.test(draftBullet)) {
+    problems.push(
+      `${label}: draft finish path omits gh pr edit <number> --body-file <path>`
+    );
+  }
+  const readyBullet = /\*\*Ready\*\* —([\s\S]*?)(?=\n   - \*\*No PR\*\*)/.exec(text)?.[1] ?? "";
+  if (!/--body-file/.test(readyBullet) || !/gh pr edit/.test(readyBullet)) {
+    problems.push(
+      `${label}: ready finish path omits gh pr edit <number> --body-file <path>`
+    );
+  }
+  const noPrBullet = /\*\*No PR\*\* —([\s\S]*?)(?=\n\n   Closed)/.exec(text)?.[1] ?? "";
+  if (!/--body-file/.test(noPrBullet) || !/gh pr create/.test(noPrBullet)) {
+    problems.push(
+      `${label}: no-open-PR finish path omits gh pr create … --body-file`
+    );
   }
 }
 

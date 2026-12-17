@@ -31,6 +31,10 @@
 - **implement-spec ponytail miss** (#355, #346): every implement-spec launch
   prompt states that a missing ponytail path is reported in the stage report and
   that the stage must not fail; the pack verifier rejects the short wording.
+- **create-pr body on every finish path** (#356, #346): draft, ready, and
+  no-open-PR finish paths all apply the written PR body with `--body-file`
+  (draft runs `gh pr edit` before `gh pr ready`); the pack verifier rejects a
+  finish path of that class that omits the body-file write.
 
 ## 3.0.5
 
