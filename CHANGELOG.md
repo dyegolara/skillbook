@@ -5,7 +5,8 @@
 - **Ponytail load** (#347, #346): `dev-flow` reads `PONYTAIL_SKILL_PATH` and
   follows that skill at level `full` for the whole stage; implement-spec launches
   pass the same instruction to every implementer sub-agent. When the variable
-  is unset or not a file, the stage continues and says ponytail was not loaded.
+  is unset or not a file, the stage continues, reports that in its stage
+  report, and must not fail.
   `grill-with-spec`, `create-pr`, and `babysit-pr` do not load ponytail.
 - **Shortcut PR section and review treatment** (#348, #346): `create-pr` lists
   added `shortcut:` comments with `list-shortcuts.mjs` and includes a
@@ -27,6 +28,9 @@
 - **Kepler reviewer reuse** (#354, #346): `findLabeledTerminal` matches live
   list entries by documented `id` and skips exited or closing terminals; when
   none match, the round starts a fresh terminal.
+- **implement-spec ponytail miss** (#355, #346): every implement-spec launch
+  prompt states that a missing ponytail path is reported in the stage report and
+  that the stage must not fail; the pack verifier rejects the short wording.
 
 ## 3.0.5
 

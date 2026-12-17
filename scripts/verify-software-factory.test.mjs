@@ -273,7 +273,7 @@ const SKILL_LAUNCHES = {
 };
 
 const IMPLEMENT_SPEC_PONYTAIL_LAUNCH =
-  " Read PONYTAIL_SKILL_PATH when it points at a file and follow that skill at level full for the whole stage; when unset or not a file, continue and say ponytail was not loaded. Pass the same instruction to every implementer sub-agent you start.";
+  " Read PONYTAIL_SKILL_PATH when it points at a file and follow that skill at level full for the whole stage; when unset or not a file, continue without ponytail and say in the report that ponytail was not loaded; the stage must not fail for that reason. Pass the same instruction to every implementer sub-agent you start.";
 
 function shortcutProse(name) {
   if (name === "create-pr") {
@@ -1860,6 +1860,25 @@ test("accepts the real pack's ponytail prose in stage instructions", () => {
   const packDir = resolve(dirname(fileURLToPath(import.meta.url)), "../skills/software-factory");
   const problems = verify(packDir).filter((problem) => problem.includes("ponytail"));
   assert.deepEqual(problems, []);
+});
+
+test("rejects implement-spec launch prompts that use the short ponytail miss wording", () => {
+  const shortLaunch =
+    " Read PONYTAIL_SKILL_PATH when it points at a file and follow that skill at level full for the whole stage; when unset or not a file, continue and say ponytail was not loaded. Pass the same instruction to every implementer sub-agent you start.";
+  const problems = verify(
+    makeRepo({
+      skillOverrides: {
+        "dev-flow": {
+          body: defaultSkillBody("dev-flow").replace(IMPLEMENT_SPEC_PONYTAIL_LAUNCH, shortLaunch),
+        },
+      },
+    })
+  );
+  assert.ok(
+    problems.some((problem) =>
+      problem.includes("dev-flow/SKILL.md: implement-spec launch prompt omits ponytail phrase")
+    )
+  );
 });
 
 test("accepts the real pack's shortcut-debt prose in stage instructions", () => {

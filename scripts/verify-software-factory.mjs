@@ -1178,7 +1178,8 @@ const PONYTAIL_IMPLEMENT_SPEC_LAUNCH_SKILLS = ["dev-flow", "babysit-pr"];
 const PONYTAIL_LAUNCH_PROMPT_REQUIRED = [
   "PONYTAIL_SKILL_PATH",
   "level full",
-  "ponytail was not loaded",
+  "in the report that ponytail was not loaded",
+  "must not fail",
   "every implementer sub-agent",
 ];
 
