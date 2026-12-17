@@ -1690,7 +1690,7 @@ test("a later code-review-loop round reuses the labeled Kepler terminal instead 
     {
       worktreePath,
       label: "chain #77: code-review-loop",
-      terminalId: "term-reuse",
+      id: "term-reuse",
       repoId: "repo-55",
       worktreeId: "worktree-55",
       taskId: "task-55",
@@ -1725,12 +1725,12 @@ test("a later code-review-loop round reuses the labeled Kepler terminal instead 
   assert.equal(input.body.terminalId, "term-reuse");
 });
 
-test("findLabeledTerminal matches an exact label on the worktree", async () => {
+test("findLabeledTerminal matches a live documented list entry by id", async () => {
   const worktreePath = "/work/tree";
   const { fetchImpl } = mockKeplerApi({
     terminals: [
-      { worktreePath, label: "chain #77: code-review-loop", terminalId: "t1" },
-      { worktreePath, label: "chain #77: dev-flow", terminalId: "t2" },
+      { worktreePath, label: "chain #77: code-review-loop", id: "t1", exited: false, closing: false },
+      { worktreePath, label: "chain #77: dev-flow", id: "t2", exited: false, closing: false },
     ],
   });
   const found = await findLabeledTerminal({
@@ -1740,6 +1740,50 @@ test("findLabeledTerminal matches an exact label on the worktree", async () => {
     label: "chain #77: code-review-loop",
   });
   assert.deepEqual(found, { worktreePath, label: "chain #77: code-review-loop", terminalId: "t1" });
+});
+
+test("findLabeledTerminal skips exited or closing terminals", async () => {
+  const worktreePath = "/work/tree";
+  const label = "chain #77: code-review-loop";
+  const { fetchImpl } = mockKeplerApi({
+    terminals: [
+      { worktreePath, label, id: "gone", exited: true, closing: false },
+      { worktreePath, label, id: "closing", exited: false, closing: true },
+    ],
+  });
+  const found = await findLabeledTerminal({
+    apiBase: "http://api.test",
+    fetchImpl,
+    worktreePath,
+    label,
+  });
+  assert.equal(found, null);
+});
+
+test("a later code-review-loop round starts a fresh terminal when the labeled one is gone", async () => {
+  const worktreePath = "/work/tree";
+  const label = "chain #77: code-review-loop";
+  const terminals = [
+    { worktreePath, label, id: "term-dead", exited: true, closing: false },
+    {
+      worktreePath,
+      label: "chain #77: implement-spec",
+      repoId: "repo-55",
+      worktreeId: "worktree-55",
+      taskId: "task-55",
+    },
+  ];
+  const { fetchImpl, calls } = mockKeplerApi({ terminals, terminalId: "term-fresh" });
+  const result = await main(["code-review-loop", "77", "round two pointers"], {
+    env: LAUNCH_ENV,
+    apiBase: "http://api.test",
+    fetchImpl,
+    worktreePath,
+    write: () => {},
+  });
+  assert.equal(result.reused, false);
+  assert.equal(result.terminalId, "term-fresh");
+  assert.ok(calls.some((call) => call.url.endsWith("/terminal/start")));
 });
 
 test("a later code-review-loop round reuses an existing hc place instead of hc run", async () => {

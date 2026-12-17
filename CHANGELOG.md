@@ -24,6 +24,9 @@
 - **Reused reviewer sentinel** (#353, #346): on hc and Kepler reuse paths,
   stage start confirmation matches the sentinel only in text appended after
   injection, so scrollback from an earlier round does not count.
+- **Kepler reviewer reuse** (#354, #346): `findLabeledTerminal` matches live
+  list entries by documented `id` and skips exited or closing terminals; when
+  none match, the round starts a fresh terminal.
 
 ## 3.0.5
 

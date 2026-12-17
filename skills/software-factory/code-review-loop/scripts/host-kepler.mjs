@@ -452,15 +452,21 @@ export function runSessionCli({ toolName, moduleUrl, main }) {
  */
 export async function findLabeledTerminal({ apiBase, fetchImpl = fetch, worktreePath, label }) {
   const terminals = await requestJson(fetchImpl, `${apiBase}/terminal/list`);
-  return (
-    (terminals ?? []).find(
-      (entry) =>
-        entry &&
-        entry.worktreePath === worktreePath &&
-        String(entry.label ?? "") === label &&
-        entry.terminalId
-    ) ?? null
+  const entry = (terminals ?? []).find(
+    (item) =>
+      item &&
+      item.worktreePath === worktreePath &&
+      String(item.label ?? "") === label &&
+      item.id &&
+      !item.exited &&
+      !item.closing
   );
+  if (!entry) return null;
+  return {
+    worktreePath: entry.worktreePath,
+    label: entry.label,
+    terminalId: entry.id,
+  };
 }
 
 /**
