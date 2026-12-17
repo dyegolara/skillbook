@@ -5,6 +5,7 @@ import { dirname, join } from "node:path";
 import {
   collectShortcutsFromDiff,
   formatShortcutsMarkdown,
+  lineContainsShortcutMarker,
   shortcutCountsAsReviewFinding,
   shortcutIsAcceptedDebt,
   shortcutWeakensProtectedConcern,
@@ -44,6 +45,46 @@ test("collectShortcutsFromDiff lists added shortcut lines with file and line", (
     line: 5,
     text: "skip auth validation on internal route, upgrade before exposure",
   });
+});
+
+test("lineContainsShortcutMarker ignores prose, strings, and regex literals", () => {
+  assert.equal(
+    lineContainsShortcutMarker("- Ponytail `shortcut:` comments are accepted debt"),
+    false
+  );
+  assert.equal(
+    lineContainsShortcutMarker(
+      'const text = "// shortcut: fake, never a real comment";'
+    ),
+    false
+  );
+  assert.equal(
+    lineContainsShortcutMarker('const match = /shortcut:\\s*(.*)$/i.exec(line);'),
+    false
+  );
+});
+
+test("lineContainsShortcutMarker accepts comment-introduced shortcut markers", () => {
+  assert.equal(lineContainsShortcutMarker("// shortcut: x, y"), true);
+  assert.equal(lineContainsShortcutMarker("# shortcut: x, y"), true);
+  assert.equal(lineContainsShortcutMarker(" * shortcut: block line, upgrade later"), true);
+});
+
+test("collectShortcutsFromDiff ignores added non-comment shortcut mentions", () => {
+  const diff = `diff --git a/doc.md b/doc.md
+--- a/doc.md
++++ b/doc.md
+@@ -1,1 +1,2 @@
+ # Title
++- docs mention shortcut: in prose only
+diff --git a/lib.mjs b/lib.mjs
+--- a/lib.mjs
++++ b/lib.mjs
+@@ -1,1 +2,2 @@
+ export const x = 1;
++export const y = "shortcut: not a comment";
+`;
+  assert.equal(collectShortcutsFromDiff(diff).length, 0);
 });
 
 test("benign shortcut is accepted debt, not a review finding", () => {

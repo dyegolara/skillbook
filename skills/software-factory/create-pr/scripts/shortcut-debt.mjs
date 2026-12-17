@@ -66,13 +66,19 @@ function normalizeForMatch(text) {
   return String(text ?? "").toLowerCase();
 }
 
+/** Comment marker immediately before optional space and `shortcut:` on a source line. */
+const SHORTCUT_COMMENT_INTRO =
+  /^\s*(?:\/\/|#|\/\*|--|<!--|;)\s*shortcut:|^\s+\*\s*shortcut:/i;
+
 export function extractShortcutText(line) {
-  const match = /shortcut:\s*(.*)$/i.exec(String(line ?? ""));
+  const raw = String(line ?? "");
+  if (!SHORTCUT_COMMENT_INTRO.test(raw)) return "";
+  const match = /shortcut:\s*(.*)$/i.exec(raw);
   return match ? match[1].trim() : "";
 }
 
 export function lineContainsShortcutMarker(line) {
-  return normalizeForMatch(line).includes(SHORTCUT_MARKER);
+  return SHORTCUT_COMMENT_INTRO.test(String(line ?? ""));
 }
 
 /**
@@ -80,8 +86,8 @@ export function lineContainsShortcutMarker(line) {
  * handling, security, or accessibility — those stay normal review findings.
  */
 export function shortcutWeakensProtectedConcern(commentText) {
+  if (!lineContainsShortcutMarker(commentText)) return false;
   const text = normalizeForMatch(commentText);
-  if (!text.includes(SHORTCUT_MARKER)) return false;
 
   const weakens = (term) => {
     const index = text.indexOf(term);

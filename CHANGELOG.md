@@ -33,6 +33,10 @@
   that the stage must not fail; the pack verifier rejects the short wording.
 - **create-pr body on every finish path** (#356, #346): draft, ready, and
   no-open-PR finish paths all apply the written PR body with `--body-file`
+- **Shortcut comment classifier** (#357, #346): the lister and
+  code-review-loop accepted-debt path match only comment-introduced `shortcut:`
+  markers (`//`, `#`, `/*`, ` *`, `--`, `<!--`, `;`), not the word in prose,
+  string literals, or regex sources.
   (draft runs `gh pr edit` before `gh pr ready`); the pack verifier rejects a
   finish path of that class that omits the body-file write.
 
