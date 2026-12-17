@@ -51,7 +51,9 @@
  *
  * The commit is the pins file's recorded provenance, verified only when its
  * object is available. If it exists locally, `git show <commit>:<path>` must
- * byte-match today's `env-defaults.mjs`, so a stale recorded commit fails.
+ * byte-match today's `env-defaults.mjs`, so a present commit whose pins bytes
+ * differ from this tree fails; a present commit whose bytes match passes even
+ * when it is not `git log -1` on the pins file.
  * After a squash merge, a shallow clone, or a rebased history, the object may
  * be gone. The check then skips that verification rather than failing. The
  * field-by-field regeneration of the committed body and the per-file digests
@@ -59,8 +61,14 @@
  * pointer cannot be re-authenticated after history is rewritten. That is why
  * the digests exist.
  * Regenerating on any tree of the same history produces no diff by itself,
- * because `source.commit` follows the source file rather than HEAD. A hand
- * edit fails with a concrete diff. The check never writes.
+ * because `source.commit` follows the source file rather than HEAD. After a
+ * squash merge the committed artifact may still name a branch commit that is
+ * neither `git log -1` on the pins file nor on this checkout's history. When
+ * every digest matches today's Definition bytes and the check is clean — with
+ * the object present and the pins bytes matching, or with the object absent —
+ * emit leaves that provenance pointer in place instead of restamping to
+ * `git log -1` on the pins file. A hand edit fails with a concrete diff. The
+ * check never writes.
  */
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -557,10 +565,20 @@ export function checkContract({ root = REPO_ROOT } = {}) {
       reportDrift(withoutSource(committed));
     }
   }
-  return { ok: problems.length === 0, problems };
+  const ok = problems.length === 0;
+  return ok && commitIsUsable
+    ? { ok: true, problems: [], sourceCommit: commit }
+    : { ok, problems };
 }
 
 export function generateContract({ root = REPO_ROOT } = {}) {
+  const path = join(root, CONTRACT_FILE);
+  const check = checkContract({ root });
+  if (existsSync(path) && check.ok) {
+    console.log(`[OK  ] ${CONTRACT_FILE} unchanged (source commit ${check.sourceCommit})`);
+    return;
+  }
+
   const commit = sourceTouchingCommit(root);
   const source = readFileSync(join(root, SOURCE_PATH), "utf8");
   assertSourceMatchesCommit(root, commit, source);
@@ -568,7 +586,6 @@ export function generateContract({ root = REPO_ROOT } = {}) {
   const files = readDefinitionFiles(root);
   const sha256 = files[0].sha256;
   const contract = buildContract({ repo, path: SOURCE_PATH, commit, sha256, files });
-  const path = join(root, CONTRACT_FILE);
   mkdirSync(dirname(path), { recursive: true });
   writeFileSync(path, serializeContract(contract));
   console.log(`[OK  ] wrote ${CONTRACT_FILE} (source commit ${commit})`);
