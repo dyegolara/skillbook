@@ -50,12 +50,25 @@ handoff.
 
 2. Push the branch: `git push -u origin <branch>`. Never force-push.
 
-3. Call the Skill tool for `pr`. Write the body to a file and pass it with
+3. List every `shortcut:` comment the integration branch added since the review
+   fixed point (the same merge-base `code-review-loop` used:
+   `git diff <merge-base>...HEAD`). From the shared worktree:
+
+   ```bash
+   node "<skill-dir>/scripts/list-shortcuts.mjs" <merge-base>
+   ```
+
+   Include the script output verbatim in a **Deliberate shortcuts** section of
+   the PR body — one entry per added `shortcut:` line with file, line, and
+   comment text, so the maintainer sees the full list before merge.
+
+4. Call the Skill tool for `pr`. Write the body to a file and pass it with
    `--body-file`. Use the vocabulary in `GLOSSARY.md`. Evidence is the review
    report's clean result plus the test runs from the implementation; Merge
-   Danger states whether the merge is a one-way or two-way door.
+   Danger states whether the merge is a one-way or two-way door. The body must
+   include the **Deliberate shortcuts** section from step 3.
 
-4. Finish the PR: use the branch's PR in whichever state it is — a branch
+5. Finish the PR: use the branch's PR in whichever state it is — a branch
    that already has one never gets a second. Read it first:
    `gh pr list --head <branch> --state open --json number,isDraft --limit 1`.
    An empty result means there is no open PR for the branch; otherwise the
@@ -63,7 +76,7 @@ handoff.
 
    - **Draft** — the open result is a draft. Mark it ready:
      `gh pr ready <number>`.
-   - **Ready** — the open result is ready. If step 3 wrote a body, apply it to
+   - **Ready** — the open result is ready. If step 4 wrote a body, apply it to
      that PR with `gh pr edit <number> --body-file <path>`, and never create a
      second one.
    - **No PR** — the open-only lookup returned an empty result. Create a ready
@@ -74,12 +87,12 @@ handoff.
    Closed and merged PRs are not reused; when no open PR exists, create a new
    ready PR for the branch.
 
-5. Close the spec and its tickets through the body's closing keywords — one
+6. Close the spec and its tickets through the body's closing keywords — one
    `Closes #<n>` line per issue, the spec and every ticket — or set the same
    links with `gh pr edit`. Verify with
    `gh pr view --json closingIssuesReferences`.
 
-6. Report the PR URL, the branch and the closing links.
+7. Report the PR URL, the branch and the closing links.
 
 ## Handoff
 

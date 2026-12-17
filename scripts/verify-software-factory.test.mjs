@@ -266,6 +266,28 @@ const SKILL_LAUNCHES = {
 const IMPLEMENT_SPEC_PONYTAIL_LAUNCH =
   " Read PONYTAIL_SKILL_PATH when it points at a file and follow that skill at level full for the whole stage; when unset or not a file, continue and say ponytail was not loaded. Pass the same instruction to every implementer sub-agent you start.";
 
+function shortcutProse(name) {
+  if (name === "create-pr") {
+    return [
+      "List shortcut comments with list-shortcuts.mjs and git diff <merge-base>...HEAD.",
+      "Include a Deliberate shortcuts section in the PR body with file, line, and comment text for every added shortcut: line.",
+      "",
+      "```bash",
+      'node "<skill-dir>/scripts/list-shortcuts.mjs" <merge-base>',
+      "```",
+      "",
+    ].join("\n");
+  }
+  if (name === "code-review-loop") {
+    return [
+      "Ponytail shortcut: comments are accepted debt, not findings.",
+      "Treat a shortcut as a normal finding only when it weakens trust-boundary validation, data-loss handling, security, or accessibility.",
+      "",
+    ].join("\n");
+  }
+  return "";
+}
+
 function ponytailProse(name) {
   if (name === "dev-flow") {
     return [
@@ -374,6 +396,7 @@ function skillContent(name, overrides = {}) {
 
 function defaultSkillBody(name, { includeGrillRoute = true } = {}) {
   const ponytail = ponytailProse(name);
+  const shortcuts = shortcutProse(name);
   const stages = SKILL_LAUNCHES[name];
   const launches =
     stages.length === 0
@@ -395,16 +418,16 @@ function defaultSkillBody(name, { includeGrillRoute = true } = {}) {
           })
           .join("\n");
   if (name === "grill-with-spec") {
-    return `${ponytail}${launches}\n## Handoff rules\n\nThe chain's rules apply:\n\n${RUNNING_CONVERSATION_RULES}\n`;
+    return `${ponytail}${shortcuts}${launches}\n## Handoff rules\n\nThe chain's rules apply:\n\n${RUNNING_CONVERSATION_RULES}\n`;
   }
   if (!["code-review-loop", "babysit-pr"].includes(name) || !includeGrillRoute) {
-    return `${ponytail}${launches}`;
+    return `${ponytail}${shortcuts}${launches}`;
   }
   const stepCall =
     name === "babysit-pr"
       ? "Call the Skill tool for `handoff-step` before launching a stage.\n"
       : "";
-  return `${ponytail}${launches}\n${GRILL_ROUTE}${stepCall ? `${stepCall}\n` : ""}`;
+  return `${ponytail}${shortcuts}${launches}\n${GRILL_ROUTE}${stepCall ? `${stepCall}\n` : ""}`;
 }
 
 function makeRepo({
@@ -453,6 +476,7 @@ function makeRepo({
     }
     writePackagedHelpers(root, `skills/software-factory/${name}/scripts`, {
       prStatus: name === "babysit-pr",
+      listShortcuts: name === "create-pr",
     });
   }
   writePackagedHelpers(root, "skills/software-factory/scripts", { prStatus: true });
@@ -481,7 +505,7 @@ function makeRepo({
   write(root, "package.json", JSON.stringify({ scripts: { "skills:install": skillsInstall } }));
   return join(root, "skills", "software-factory");
 
-  function writePackagedHelpers(repoRoot, dir, { prStatus = false } = {}) {
+  function writePackagedHelpers(repoRoot, dir, { prStatus = false, listShortcuts = false } = {}) {
     const bytes = {
       "launch-stage.mjs": omitHelper ? null : helperText,
       "open-wake-session.mjs": omitWakeHelper ? null : wakeHelperText,
@@ -497,6 +521,7 @@ function makeRepo({
       }
     }
     if (prStatus) write(repoRoot, `${dir}/pr-status.mjs`, "export {};\n");
+    if (listShortcuts) write(repoRoot, `${dir}/list-shortcuts.mjs`, "export {};\n");
   }
 }
 
@@ -1074,7 +1099,7 @@ test("rejects a decision-forcing route that mentions the grill-session helper on
     makeRepo({
       skillOverrides: {
         "code-review-loop": {
-          body: `${ponytailProse("code-review-loop")}Decision-forcing findings route to skills/software-factory/scripts/open-grill-session.mjs.\n`,
+          body: `${ponytailProse("code-review-loop")}${shortcutProse("code-review-loop")}Decision-forcing findings route to skills/software-factory/scripts/open-grill-session.mjs.\n`,
         },
       },
     })
@@ -1492,6 +1517,7 @@ test("accepts a mid-chain launch in grill-with-spec without the id flags", () =>
 test("accepts a dev-flow launch in a mid-chain skill without the id flags", () => {
   const body = [
     ponytailProse("code-review-loop"),
+    shortcutProse("code-review-loop"),
     "Launch dev-flow:",
     "",
     "```bash",
@@ -1801,6 +1827,12 @@ test("dev-flow's implement-spec launch prompt points at the spec's fix tickets",
 test("accepts the real pack's ponytail prose in stage instructions", () => {
   const packDir = resolve(dirname(fileURLToPath(import.meta.url)), "../skills/software-factory");
   const problems = verify(packDir).filter((problem) => problem.includes("ponytail"));
+  assert.deepEqual(problems, []);
+});
+
+test("accepts the real pack's shortcut-debt prose in stage instructions", () => {
+  const packDir = resolve(dirname(fileURLToPath(import.meta.url)), "../skills/software-factory");
+  const problems = verify(packDir).filter((problem) => problem.includes("shortcut"));
   assert.deepEqual(problems, []);
 });
 

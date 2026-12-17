@@ -75,6 +75,11 @@
  *      and code-review-loop state ponytail is off (axis sub-agents included);
  *      create-pr and babysit-pr do not load it; no ponytail field in
  *      env-defaults.mjs or the dev-env contract artifact.
+ *  14. shortcut debt (spec #348): create-pr lists branch-added `shortcut:`
+ *      comments through list-shortcuts.mjs in a Deliberate shortcuts PR-body
+ *      section; code-review-loop treats them as accepted debt unless they
+ *      weaken trust-boundary validation, data-loss handling, security, or
+ *      accessibility.
  */
 import { existsSync, readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
@@ -132,6 +137,8 @@ const OPENING_NEXT_STAGE_SKILLS = ["grill-with-spec", "dev-flow", "code-review-l
 const GRILL_ROUTE_SKILLS = ["code-review-loop", "babysit-pr"];
 // The only Stage that runs the deterministic signal check.
 const PR_STATUS_SKILLS = ["babysit-pr"];
+// create-pr lists ponytail shortcut comments for the maintainer before merge.
+const LIST_SHORTCUTS_SKILLS = ["create-pr"];
 
 const RUNNING_CONVERSATION_REQUIRED = [
   "Opening the next stage:",
@@ -466,6 +473,7 @@ export function verifySoftwareFactoryPack(packDir) {
   checkHandoffRules(problems, packDir);
   checkRunningConversationFlow(problems, packDir);
   checkPonytailProse(problems, packDir, repoRoot);
+  checkShortcutDebtProse(problems, packDir);
   checkCreatePrHandoff(problems, packDir);
 
   if (!existsSync(join(packDir, "README.md"))) {
@@ -769,6 +777,7 @@ function checkPackagedHelpers(problems, packDir, skill, text) {
   const helpers = [...PACKAGED_HELPERS];
   if (GRILL_ROUTE_SKILLS.includes(skill)) helpers.push("open-grill-session.mjs");
   if (PR_STATUS_SKILLS.includes(skill)) helpers.push("pr-status.mjs");
+  if (LIST_SHORTCUTS_SKILLS.includes(skill)) helpers.push("list-shortcuts.mjs");
   for (const helper of helpers) {
     const label = `skills/software-factory/${skill}/scripts/${helper}`;
     const file = join(packDir, skill, "scripts", helper);
@@ -1296,6 +1305,51 @@ const CREATE_PR_TERMINAL_PHRASES = [
  * its packaged copy of the launch helper. The old terminal-stage sentences
  * must be gone.
  */
+const CREATE_PR_SHORTCUT_REQUIRED = [
+  "list-shortcuts.mjs",
+  "Deliberate shortcuts",
+  "git diff <merge-base>...HEAD",
+  "file, line, and comment text",
+];
+
+const CODE_REVIEW_LOOP_SHORTCUT_REQUIRED = [
+  "accepted debt",
+  "trust-boundary validation",
+  "data-loss handling",
+  "security",
+  "accessibility",
+];
+
+/**
+ * Ponytail shortcut comments are listed in create-pr and accepted in review
+ * unless they weaken protected concerns (spec #348).
+ */
+function checkShortcutDebtProse(problems, packDir) {
+  const createLabel = "skills/software-factory/create-pr/SKILL.md";
+  const createFile = join(packDir, "create-pr", "SKILL.md");
+  if (existsSync(createFile)) {
+    const text = readFileSync(createFile, "utf8");
+    const normalized = text.replace(/\s+/g, " ");
+    for (const phrase of CREATE_PR_SHORTCUT_REQUIRED) {
+      if (!normalized.includes(phrase.replace(/\s+/g, " "))) {
+        problems.push(`${createLabel}: shortcut prose omits "${phrase}"`);
+      }
+    }
+  }
+
+  const reviewLabel = "skills/software-factory/code-review-loop/SKILL.md";
+  const reviewFile = join(packDir, "code-review-loop", "SKILL.md");
+  if (existsSync(reviewFile)) {
+    const text = readFileSync(reviewFile, "utf8");
+    const normalized = text.replace(/\s+/g, " ");
+    for (const phrase of CODE_REVIEW_LOOP_SHORTCUT_REQUIRED) {
+      if (!normalized.includes(phrase.replace(/\s+/g, " "))) {
+        problems.push(`${reviewLabel}: shortcut prose omits "${phrase}"`);
+      }
+    }
+  }
+}
+
 function checkCreatePrHandoff(problems, packDir) {
   const label = "skills/software-factory/create-pr/SKILL.md";
   const file = join(packDir, "create-pr", "SKILL.md");

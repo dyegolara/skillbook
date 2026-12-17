@@ -72,6 +72,15 @@ worktree, for example `.scratch/software-factory/review-<spec>-<short-sha>.md`
 The report is the durable artifact every later stage reads. Include the fixed
 point, the diff command, and every finding labelled `Standards` or `Spec`.
 
+### 3b. Ponytail `shortcut:` comments
+
+A line marked `shortcut: <limit>, <when to upgrade>` is **accepted debt**, not
+a review finding. Do not report it on either axis.
+
+Treat it as a **normal finding** only when the shortcut weakens trust-boundary
+validation, data-loss handling, security, or accessibility — then route it with
+the other findings.
+
 ### 4. Route
 
 Classify the findings, then take exactly one route:
