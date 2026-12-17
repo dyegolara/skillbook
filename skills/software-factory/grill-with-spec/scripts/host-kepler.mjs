@@ -518,6 +518,9 @@ export async function launchInTerminal({
     ? async () => placeOf(reuseReview.terminalId)
     : async () => placeOf(await startTerminal());
   const place = await openPlace();
+  const bufferBaseline = reused
+    ? stripAnsi(await readTerminalBuffer({ apiBase, fetchImpl, terminalId: place.terminalId }))
+    : undefined;
   await inject(place);
   // The wrapper prints the sentinel immediately on execution, so a wait
   // that times out means the command never started. Closing, not
@@ -526,6 +529,7 @@ export async function launchInTerminal({
   const confirmed = await confirmStarted({
     place,
     sentinel,
+    bufferBaseline,
     sleepImpl,
     readBuffer: (current) => readTerminalBuffer({ apiBase, fetchImpl, terminalId: current.terminalId }),
     close: reused

@@ -14,7 +14,7 @@ import { realpathSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { stageKey } from "./env-defaults.mjs";
 import { buildAgentCommand } from "./agent-commands.mjs";
-import { chooseHost, confirmStarted } from "./host-place.mjs";
+import { chooseHost, confirmStarted, stripAnsi } from "./host-place.mjs";
 import {
   buildTerminalInput,
   missingProviderError,
@@ -93,6 +93,7 @@ export {
   detectHost,
   isSentinelTimeout,
   sentinelSeen,
+  sentinelSeenSince,
   sleep,
   stripAnsi,
 } from "./host-place.mjs";
@@ -171,10 +172,14 @@ async function launchOnHc({ stage, spec, pointers, label, deps }) {
   const openNew = () => openHcPlace({ label, program: ["bash"], deps: { ...deps, env, worktreePath } });
   const open = reused ? async () => existing : openNew;
   const place = await open();
+  const bufferBaseline = reused
+    ? stripAnsi(await hcRead(place.placeId, deps))
+    : undefined;
   await hcSend(place.placeId, input, deps);
   const confirmed = await confirmStarted({
     place,
     sentinel,
+    bufferBaseline,
     sleepImpl: deps.sleepImpl,
     readBuffer: (current) => hcRead(current.placeId, deps),
     close: reused ? async () => {} : (current) => hcClose(current.placeId, deps),

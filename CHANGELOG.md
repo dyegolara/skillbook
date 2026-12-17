@@ -21,6 +21,9 @@
 - **create-pr shortcut lister** (#352, #346): `shortcut-debt.mjs` ships beside
   `list-shortcuts.mjs` in create-pr's script folder; the pack verifier fails when
   that sibling is missing.
+- **Reused reviewer sentinel** (#353, #346): on hc and Kepler reuse paths,
+  stage start confirmation matches the sentinel only in text appended after
+  injection, so scrollback from an earlier round does not count.
 
 ## 3.0.5
 

@@ -44,6 +44,7 @@ import {
   runPinEnvironment,
   runSessionHelper,
   sentinelSeen,
+  sentinelSeenSince,
   shellQuote,
   stageLabel,
   stageSlots,
@@ -646,6 +647,61 @@ test("sentinelSeen counts only a standalone sentinel line, never the echoed inje
   assert.equal(sentinelSeen(echoed, sentinel), false);
   assert.equal(sentinelSeen(`user@host:~/worktree$ \r\n${sentinel}\r\n`, sentinel), true);
   assert.equal(stripAnsi(`\u001b[32m${sentinel}\u001b[0m\r\n`), `${sentinel}\r\n`);
+});
+
+test("sentinelSeenSince ignores a sentinel that was already in the scrollback", () => {
+  const sentinel = stageSentinel("77", "code-review-loop");
+  const prior = `round one finished\n${sentinel}\n`;
+  assert.equal(sentinelSeen(prior, sentinel), true);
+  assert.equal(sentinelSeenSince(prior, sentinel, prior), false);
+  assert.equal(sentinelSeenSince(`${prior}injecting\n${sentinel}\n`, sentinel, prior), true);
+});
+
+test("a reused hc reviewer place does not confirm until this injection prints the sentinel", async () => {
+  const worktreePath = "/work/tree";
+  const label = "chain #77: code-review-loop";
+  const sentinel = stageSentinel("77", "code-review-loop");
+  let sendCount = 0;
+  const hcCalls = [];
+  const hcRunner = async (argv) => {
+    hcCalls.push(argv);
+    if (argv[0] === "get") {
+      return { status: 0, stdout: JSON.stringify({ labels: { "herdr.space": "space-1" } }) };
+    }
+    if (argv[0] === "ls") {
+      return {
+        status: 0,
+        stdout: JSON.stringify({
+          terminals: [{ address: "t-review", cwd: worktreePath, state: "live" }],
+        }),
+      };
+    }
+    if (argv[0] === "send") {
+      sendCount += 1;
+      return { status: 0, stdout: "", stderr: "" };
+    }
+    if (argv[0] === "read") {
+      return {
+        status: 0,
+        stdout: JSON.stringify({ text: `${sentinel}\n` }),
+      };
+    }
+    throw new Error(`unexpected hc ${argv.join(" ")}`);
+  };
+  await assert.rejects(
+    main(["code-review-loop", "77", "round two pointers"], {
+      env: { ...LAUNCH_ENV, HC_TERMINAL_ID: "host-t1" },
+      hcRunner,
+      worktreePath,
+      sleepImpl: async () => {},
+      write: () => {},
+      timeoutMs: 10,
+      pollIntervalMs: 1,
+    }),
+    (error) => error?.code === "STAGE_SENTINEL_TIMEOUT"
+  );
+  assert.ok(sendCount >= 1);
+  assert.ok(!hcCalls.some((argv) => argv[0] === "run"));
 });
 
 test("the verification constants are the recorded choices: 250 ms poll, 5000 ms timeout, one relaunch", () => {

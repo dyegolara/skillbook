@@ -31,6 +31,22 @@ export function sentinelSeen(buffer, sentinel) {
     .some((line) => line.replace(/\r$/, "").trim() === sentinel);
 }
 
+/**
+ * Like `sentinelSeen`, but only on text appended after `priorBuffer`. An
+ * identical sentinel already in the scrollback does not count as this injection
+ * having run.
+ */
+export function sentinelSeenSince(buffer, sentinel, priorBuffer) {
+  const prior = String(priorBuffer ?? "");
+  const current = String(buffer);
+  if (prior === "") return sentinelSeen(current, sentinel);
+  if (current.length < prior.length) return false;
+  if (current.startsWith(prior)) {
+    return sentinelSeen(current.slice(prior.length), sentinel);
+  }
+  return false;
+}
+
 // CSI sequences (colors, cursor movement) and OSC sequences (terminal title).
 const ANSI_PATTERN = /\u001B(?:\[[0-?]*[ -/]*[@-~]|\][^\u0007\u001B]*(?:\u0007|\u001B\\))/g;
 
@@ -113,6 +129,7 @@ export async function confirmStarted({
   openPlace,
   inject,
   sentinel,
+  bufferBaseline,
   sleepImpl = sleep,
   timeoutMs = VERIFY_TIMEOUT_MS,
   pollIntervalMs = VERIFY_POLL_INTERVAL_MS,
@@ -127,7 +144,11 @@ export async function confirmStarted({
       for (let poll = 0; poll < polls; poll += 1) {
         if (poll > 0) await sleepImpl(pollIntervalMs);
         const buffer = stripAnsi(await readBuffer(current));
-        if (sentinelSeen(buffer, sentinel)) {
+        const matched =
+          bufferBaseline !== undefined
+            ? sentinelSeenSince(buffer, sentinel, bufferBaseline)
+            : sentinelSeen(buffer, sentinel);
+        if (matched) {
           seen = true;
           break;
         }
