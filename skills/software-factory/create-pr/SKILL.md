@@ -95,8 +95,8 @@ pointers only. Launch through the pack helper from the shared worktree:
 node "<skill-dir>/scripts/launch-stage.mjs" babysit-pr <spec> 'Run the babysit-pr skill for spec #<n>: read ~/.claude/skills/babysit-pr/SKILL.md or ~/.agents/skills/babysit-pr/SKILL.md and follow it. Do not call the Skill tool for babysit-pr. Read the handoff doc at <path>, the ready PR at <url> and the review report at <path>; keep PR #<pr> mergeable until it merges or closes.'
 ```
 
-Report the launch line the helper printed, then stop. The babysit-pr session
-owns the PR from there until it is merged or closed.
+Report the launch line the helper printed, then stop. The babysit-pr
+conversation owns the PR from there until it is merged or closed.
 
 ## Handoff rules
 
@@ -113,14 +113,18 @@ The chain's rules apply at this stage and every later one:
   start happened. If the new conversation cannot be opened, say so and stop;
   do not try another Agent. If it opens and the Agent does not get as far as
   starting, try the next filled slot in the saved order as a new conversation
-  again; when no filled slot is left, say so and stop. Do not list the
-  conversations in the folder, take the first of them, or stop because a
-  neighbor has nothing attached. A place a person opened with no Agent is not
-  a stage. Skillbook does not name that new conversation as a session, a
-  terminal, or a tab — dev-server owns those words. When the stage commits,
-  the commits land on the integration branch this conversation is already on,
-  and the stage does not stop to ask permission to commit.
+  again; when no filled slot is left, say so and stop. An order with no filled
+  slot already fails before a program starts; that failure is said here too.
+  Do not list the conversations in the folder, take the first of them, or stop
+  because a neighbor has nothing attached. A place a person opened with no
+  Agent is not a stage. Skillbook does not name that new conversation as a
+  session, a terminal, or a tab — dev-server owns those words.
   [ADR-0022](../../../docs/adr/0022-the-running-conversation-starts-the-next-assistant.md)
+  records the decision.
+- When the stage commits, the commits land on the integration branch this
+  conversation is already on, and the stage does not stop to ask permission to
+  commit.
+  [ADR-0023](../../../docs/adr/0023-a-factory-stage-commits-without-asking.md)
   records the decision.
 - Every stage is a new conversation in whatever is hosting this one. No stage
   inherits this conversation's context.

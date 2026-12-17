@@ -1,6 +1,6 @@
 ---
 name: dev-flow
-description: "Software-factory chain stage: break a published spec into tracer-bullet tickets with blocking edges, publish them as ready-for-agent sub-issues of the spec, then hand off to a fresh implement-spec session. No granularity quiz. Use for /dev-flow, spec-to-tickets work, or when code-review-loop routes findings back as new fix tickets."
+description: "Software-factory chain stage: break a published spec into tracer-bullet tickets with blocking edges, publish them as ready-for-agent sub-issues of the spec, then hand off to a fresh implement-spec conversation. No granularity quiz. Use for /dev-flow, spec-to-tickets work, or when code-review-loop routes findings back as new fix tickets."
 disable-model-invocation: true
 license: MIT
 metadata:
@@ -61,16 +61,15 @@ opened and stop after the handoff — the published tickets stay.
 5. Launch implement-spec through the pack helper from the shared worktree:
 
    ```bash
-   node "<skill-dir>/scripts/launch-stage.mjs" implement-spec <spec> 'Run the implement-spec skill in this worktree for spec #<n>: read ~/.claude/skills/implement-spec/SKILL.md or ~/.agents/skills/implement-spec/SKILL.md and follow it. Do not call the Skill tool for implement-spec. Read the handoff doc at <path>. Work the ticket frontier. When you commit, commit on the integration branch this conversation is already on, and do not stop to ask permission to commit. Run implement-spec through its complete process including its own inline review and the draft PR after the first merge. When it completes, call the Skill tool for handoff-step for code-review-loop, or read ~/.claude/skills/handoff/SKILL.md or ~/.agents/skills/handoff/SKILL.md on a harness with no Skill tool, then read ~/.claude/skills/code-review-loop/SKILL.md or ~/.agents/skills/code-review-loop/SKILL.md and launch code-review-loop as a new conversation per its chain rules.'
+   node "<skill-dir>/scripts/launch-stage.mjs" implement-spec <spec> 'Run the implement-spec skill in this worktree for spec #<n>: read ~/.claude/skills/implement-spec/SKILL.md or ~/.agents/skills/implement-spec/SKILL.md and follow it. Do not call the Skill tool for implement-spec. Read the handoff doc at <path> and the fix tickets published as sub-issues of the spec issue. Work the ticket frontier. When you commit, commit on the integration branch this conversation is already on, and do not stop to ask permission to commit. Run implement-spec through its complete process including its own inline review and the draft PR after the first merge. When it completes, call the Skill tool for handoff-step for code-review-loop, or read ~/.claude/skills/handoff/SKILL.md or ~/.agents/skills/handoff/SKILL.md on a harness with no Skill tool, then read ~/.claude/skills/code-review-loop/SKILL.md or ~/.agents/skills/code-review-loop/SKILL.md and launch code-review-loop as a new conversation per its chain rules.'
    ```
 
 6. Report the ticket numbers and the launch line the helper printed, then stop.
-   The implement-spec session owns the rest: it runs its complete process in
-   this same worktree, including its own inline review and the draft PR after
-   the first merge. It commits on the integration branch this conversation is
-   already on and does not stop to ask permission to commit. At the end it
-   launches `code-review-loop` as a new
-   conversation with pointers only.
+   The implement-spec conversation owns the rest: it runs its complete process
+   in this same worktree, including its own inline review and the draft PR
+   after the first merge. It commits on the integration branch this conversation
+   is already on and does not stop to ask permission to commit. At the end it
+   launches `code-review-loop` as a new conversation with pointers only.
 
 ## Handoff rules
 
@@ -87,14 +86,18 @@ The chain's rules apply at this stage and every later one:
   start happened. If the new conversation cannot be opened, say so and stop;
   do not try another Agent. If it opens and the Agent does not get as far as
   starting, try the next filled slot in the saved order as a new conversation
-  again; when no filled slot is left, say so and stop. Do not list the
-  conversations in the folder, take the first of them, or stop because a
-  neighbor has nothing attached. A place a person opened with no Agent is not
-  a stage. Skillbook does not name that new conversation as a session, a
-  terminal, or a tab — dev-server owns those words. When the stage commits,
-  the commits land on the integration branch this conversation is already on,
-  and the stage does not stop to ask permission to commit.
+  again; when no filled slot is left, say so and stop. An order with no filled
+  slot already fails before a program starts; that failure is said here too.
+  Do not list the conversations in the folder, take the first of them, or stop
+  because a neighbor has nothing attached. A place a person opened with no
+  Agent is not a stage. Skillbook does not name that new conversation as a
+  session, a terminal, or a tab — dev-server owns those words.
   [ADR-0022](../../../docs/adr/0022-the-running-conversation-starts-the-next-assistant.md)
+  records the decision.
+- When the stage commits, the commits land on the integration branch this
+  conversation is already on, and the stage does not stop to ask permission to
+  commit.
+  [ADR-0023](../../../docs/adr/0023-a-factory-stage-commits-without-asking.md)
   records the decision.
 - Every stage is a new conversation in whatever is hosting this one. No stage
   inherits this conversation's context.

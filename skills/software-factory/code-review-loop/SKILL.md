@@ -22,7 +22,7 @@ highest available effort (`max` clamps to it). It runs headless as a
 session on the Agent of the Provider slot it launches with — the first filled
 slot — launched by the pack helper into a visible Kepler terminal from the
 shared worktree; if an early failure steps to a later filled slot, it runs as
-that slot's Agent. Started at the end of the implement-spec session or
+that slot's Agent. Started at the end of the implement-spec conversation or
 standalone with `/code-review-loop`.
 
 **Standalone entry**: `/code-review-loop` without a task or a spec asks the
@@ -80,8 +80,8 @@ Classify the findings, then take exactly one route:
   ships the verified branch.
 - **Decision-forcing findings** — the fix is not obvious, or the needed
   decision cannot be derived from the code, the task or the spec. Route to
-  `grill-with-spec`, which opens the grilling session on the task and pauses
-  the chain on the maintainer. Classify conservatively: if the resolution
+  `grill-with-spec`, which opens the grilling conversation on the task and
+  pauses the chain on the maintainer. Classify conservatively: if the resolution
   would overturn a decision the user already made, it is decision-forcing.
   A finding is decision-forcing also when the fix would change one of the
   project's commitments — what the project *is* or *promises* — instead of
@@ -162,14 +162,18 @@ The chain's rules apply at this stage and every later one:
   start happened. If the new conversation cannot be opened, say so and stop;
   do not try another Agent. If it opens and the Agent does not get as far as
   starting, try the next filled slot in the saved order as a new conversation
-  again; when no filled slot is left, say so and stop. Do not list the
-  conversations in the folder, take the first of them, or stop because a
-  neighbor has nothing attached. A place a person opened with no Agent is not
-  a stage. Skillbook does not name that new conversation as a session, a
-  terminal, or a tab — dev-server owns those words. When the stage commits,
-  the commits land on the integration branch this conversation is already on,
-  and the stage does not stop to ask permission to commit.
+  again; when no filled slot is left, say so and stop. An order with no filled
+  slot already fails before a program starts; that failure is said here too.
+  Do not list the conversations in the folder, take the first of them, or stop
+  because a neighbor has nothing attached. A place a person opened with no
+  Agent is not a stage. Skillbook does not name that new conversation as a
+  session, a terminal, or a tab — dev-server owns those words.
   [ADR-0022](../../../docs/adr/0022-the-running-conversation-starts-the-next-assistant.md)
+  records the decision.
+- When the stage commits, the commits land on the integration branch this
+  conversation is already on, and the stage does not stop to ask permission to
+  commit.
+  [ADR-0023](../../../docs/adr/0023-a-factory-stage-commits-without-asking.md)
   records the decision.
 - Every stage is a new conversation in whatever is hosting this one. No stage
   inherits this conversation's context.

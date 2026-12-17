@@ -162,14 +162,18 @@ Both entries follow the same rules, and so does every later stage:
   start happened. If the new conversation cannot be opened, say so and stop;
   do not try another Agent. If it opens and the Agent does not get as far as
   starting, try the next filled slot in the saved order as a new conversation
-  again; when no filled slot is left, say so and stop. Do not list the
-  conversations in the folder, take the first of them, or stop because a
-  neighbor has nothing attached. A place a person opened with no Agent is not
-  a stage. Skillbook does not name that new conversation as a session, a
-  terminal, or a tab — dev-server owns those words. When the stage commits,
-  the commits land on the integration branch this conversation is already on,
-  and the stage does not stop to ask permission to commit.
+  again; when no filled slot is left, say so and stop. An order with no filled
+  slot already fails before a program starts; that failure is said here too.
+  Do not list the conversations in the folder, take the first of them, or stop
+  because a neighbor has nothing attached. A place a person opened with no
+  Agent is not a stage. Skillbook does not name that new conversation as a
+  session, a terminal, or a tab — dev-server owns those words.
   [ADR-0022](../../../docs/adr/0022-the-running-conversation-starts-the-next-assistant.md)
+  records the decision.
+- When the stage commits, the commits land on the integration branch this
+  conversation is already on, and the stage does not stop to ask permission to
+  commit.
+  [ADR-0023](../../../docs/adr/0023-a-factory-stage-commits-without-asking.md)
   records the decision.
 - Every stage is a new conversation in whatever is hosting this one. No stage
   inherits this conversation's context.

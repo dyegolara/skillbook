@@ -1,5 +1,9 @@
 # Changelog
 
+## 3.0.5
+
+- Re-bump above main 3.0.4 (#341) so this pull request stays mergeable. No behavior change. The #281 frontier notes stay under 3.0.3.
+
 ## 3.0.4
 
 - `copilot-review-smart`: compare real paths in the tick entry guard so invocations
@@ -10,6 +14,17 @@
   (#337, #339).
 - Factor shared symlink setup for tick entry missing-scope tests in
   `copilot-review-smart` (#344).
+
+## 3.0.3
+
+- Land ADR-0023, "A factory stage commits without asking": the maintainer
+  ratified the commit-without-asking policy as its own decision. ADR-0022 no
+  longer carries the commit-permission paragraph and returns to its
+  running-conversation subject. The five software-factory stage instructions
+  re-attribute their Handoff rules commit sentences to ADR-0023 while the
+  opening-flow sentences keep ADR-0022; the byte-identical Handoff rules blocks
+  and their fixture move together. The glossary's Chain entry and the
+  verifier's required phrases are unchanged (#312).
 
 ## 3.0.1
 
