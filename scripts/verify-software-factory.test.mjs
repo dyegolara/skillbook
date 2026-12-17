@@ -222,8 +222,17 @@ function chainMapRows() {
     .join("\n");
 }
 
+const ADR_0024_REVIEW_REUSE = readFileSync(
+  new URL("../docs/adr/0024-reuse-one-reviewer-conversation-across-review-rounds.md", import.meta.url),
+  "utf8"
+);
+
 const packReadme = [
   "# software-factory pack",
+  "",
+  "Later code-review-loop rounds reuse the existing reviewer coordinator",
+  "([ADR-0024](../../docs/adr/0024-reuse-one-reviewer-conversation-across-review-rounds.md)).",
+  "The helper delivers into the existing reviewer terminal or hc place on those rounds.",
   "",
   "## Chain map",
   "",
@@ -288,6 +297,22 @@ function shortcutProse(name) {
   return "";
 }
 
+function reviewReuseProse(name) {
+  if (name !== "code-review-loop") return "";
+  return [
+    "**Persistent reviewer**",
+    "([ADR-0024](../../../docs/adr/0024-reuse-one-reviewer-conversation-across-review-rounds.md)):",
+    "This conversation is the coordinator only",
+    "start fresh every round.",
+    "ledger",
+    "open, fixed, and dropped",
+    "reviewer conversation is gone",
+    "review-*.md",
+    "host-none.mjs",
+    "",
+  ].join(" ");
+}
+
 function ponytailProse(name) {
   if (name === "dev-flow") {
     return [
@@ -301,7 +326,7 @@ function ponytailProse(name) {
     return "**Ponytail**: Ponytail is not used in this stage.\n\n";
   }
   if (name === "code-review-loop") {
-    return "**Ponytail**: Ponytail is not used in this stage or in its Standards and Spec axis sub-agents.\n\n";
+    return `${reviewReuseProse(name)}**Ponytail**: Ponytail is not used in this stage or in its Standards and Spec axis sub-agents.\n\n`;
   }
   if (name === "create-pr" || name === "babysit-pr") {
     return "**Ponytail**: This stage does not load ponytail.\n\n";
@@ -396,6 +421,7 @@ function skillContent(name, overrides = {}) {
 
 function defaultSkillBody(name, { includeGrillRoute = true } = {}) {
   const ponytail = ponytailProse(name);
+  const reviewReuse = reviewReuseProse(name);
   const shortcuts = shortcutProse(name);
   const stages = SKILL_LAUNCHES[name];
   const launches =
@@ -427,7 +453,7 @@ function defaultSkillBody(name, { includeGrillRoute = true } = {}) {
     name === "babysit-pr"
       ? "Call the Skill tool for `handoff-step` before launching a stage.\n"
       : "";
-  return `${ponytail}${shortcuts}${launches}\n${GRILL_ROUTE}${stepCall ? `${stepCall}\n` : ""}`;
+  return `${ponytail}${reviewReuse}${shortcuts}${launches}\n${GRILL_ROUTE}${stepCall ? `${stepCall}\n` : ""}`;
 }
 
 function makeRepo({
@@ -488,7 +514,10 @@ function makeRepo({
   if (!omitAgentCommands) {
     write(root, "skills/software-factory/scripts/agent-commands.mjs", agentCommandsText);
   }
-  if (!omitAdr) write(root, "docs/adr/0006-chain-skills-cross-model-handoffs.md", adrText);
+  if (!omitAdr) {
+    write(root, "docs/adr/0006-chain-skills-cross-model-handoffs.md", adrText);
+    write(root, "docs/adr/0024-reuse-one-reviewer-conversation-across-review-rounds.md", ADR_0024_REVIEW_REUSE);
+  }
   if (!skipPackReadme) write(root, "skills/software-factory/README.md", packReadmeText);
   write(
     root,
@@ -1833,6 +1862,16 @@ test("accepts the real pack's ponytail prose in stage instructions", () => {
 test("accepts the real pack's shortcut-debt prose in stage instructions", () => {
   const packDir = resolve(dirname(fileURLToPath(import.meta.url)), "../skills/software-factory");
   const problems = verify(packDir).filter((problem) => problem.includes("shortcut"));
+  assert.deepEqual(problems, []);
+});
+
+test("accepts the real pack's reviewer-reuse prose (ADR-0024)", () => {
+  const packDir = resolve(dirname(fileURLToPath(import.meta.url)), "../skills/software-factory");
+  const problems = verify(packDir).filter(
+    (problem) =>
+      problem.includes("reviewer reuse") ||
+      problem.includes("0024-reuse-one-reviewer-conversation-across-review-rounds.md")
+  );
   assert.deepEqual(problems, []);
 });
 

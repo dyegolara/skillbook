@@ -30,6 +30,7 @@ import {
   commandWithPointer,
   createLabeledSession,
   failureLines,
+  findLabeledTerminal,
   firstUsableSlot,
   isConnectionError,
   keplerAdapterId,
@@ -1627,6 +1628,112 @@ test("the session routes' shared CLI boot reports a hard error through failureLi
 
 // --- the API path ---
 
+test("a later code-review-loop round reuses the labeled Kepler terminal instead of POST /terminal/start", async () => {
+  const worktreePath = "/work/tree";
+  const terminals = [
+    {
+      worktreePath,
+      label: "chain #77: code-review-loop",
+      terminalId: "term-reuse",
+      repoId: "repo-55",
+      worktreeId: "worktree-55",
+      taskId: "task-55",
+    },
+    {
+      worktreePath,
+      label: "chain #77: implement-spec",
+      repoId: "repo-55",
+      worktreeId: "worktree-55",
+      taskId: "task-55",
+    },
+  ];
+  const { fetchImpl, calls } = mockKeplerApi({ terminals, terminalId: "term-new" });
+  const lines = [];
+
+  const result = await main(["code-review-loop", "77", "round two pointers"], {
+    env: LAUNCH_ENV,
+    apiBase: "http://api.test",
+    fetchImpl,
+    worktreePath,
+    write: (line) => lines.push(line),
+  });
+
+  assert.equal(result.path, "api");
+  assert.equal(result.reused, true);
+  assert.equal(result.terminalId, "term-reuse");
+  assert.deepEqual(lines, [
+    "launch-stage: delivered chain #77: code-review-loop into Kepler terminal term-reuse",
+  ]);
+  assert.ok(calls.every((call) => !call.url.endsWith("/terminal/start")));
+  const input = calls.find((call) => call.url.endsWith("/terminal/input"));
+  assert.equal(input.body.terminalId, "term-reuse");
+});
+
+test("findLabeledTerminal matches an exact label on the worktree", async () => {
+  const worktreePath = "/work/tree";
+  const { fetchImpl } = mockKeplerApi({
+    terminals: [
+      { worktreePath, label: "chain #77: code-review-loop", terminalId: "t1" },
+      { worktreePath, label: "chain #77: dev-flow", terminalId: "t2" },
+    ],
+  });
+  const found = await findLabeledTerminal({
+    apiBase: "http://api.test",
+    fetchImpl,
+    worktreePath,
+    label: "chain #77: code-review-loop",
+  });
+  assert.deepEqual(found, { worktreePath, label: "chain #77: code-review-loop", terminalId: "t1" });
+});
+
+test("a later code-review-loop round reuses an existing hc place instead of hc run", async () => {
+  const worktreePath = "/work/tree";
+  const label = "chain #77: code-review-loop";
+  const hcCalls = [];
+  let lastSent = "";
+  const hcRunner = async (argv) => {
+    hcCalls.push(argv);
+    if (argv[0] === "get") {
+      return { status: 0, stdout: JSON.stringify({ labels: { "herdr.space": "space-1" } }) };
+    }
+    if (argv[0] === "ls") {
+      return {
+        status: 0,
+        stdout: JSON.stringify({
+          terminals: [{ address: "t-review", cwd: worktreePath, state: "live" }],
+        }),
+      };
+    }
+    if (argv[0] === "send") {
+      lastSent = argv[2] ?? "";
+      return { status: 0, stdout: "", stderr: "" };
+    }
+    if (argv[0] === "read") {
+      const scriptPath = /^bash '([^']+)'/.exec(lastSent)?.[1];
+      const sentinel =
+        scriptPath && existsSync(scriptPath)
+          ? /CHAIN-STAGE-START: chain #\d+ [\w-]+/.exec(readFileSync(scriptPath, "utf8"))?.[0]
+          : "";
+      return { status: 0, stdout: JSON.stringify({ text: sentinel ? `${sentinel}\n` : "" }), stderr: "" };
+    }
+    throw new Error(`unexpected hc ${argv.join(" ")}`);
+  };
+  const lines = [];
+  const result = await main(["code-review-loop", "77", "round two pointers"], {
+    env: { ...LAUNCH_ENV, HC_TERMINAL_ID: "host-t1" },
+    hcRunner,
+    worktreePath,
+    sleepImpl: async () => {},
+    write: (line) => lines.push(line),
+  });
+
+  assert.equal(result.path, "hc");
+  assert.equal(result.reused, true);
+  assert.equal(result.terminalId, "t-review");
+  assert.ok(!hcCalls.some((argv) => argv[0] === "run"));
+  assert.deepEqual(lines, ["launch-stage: delivered chain #77: code-review-loop into hc terminal t-review"]);
+});
+
 test("the spec argument builds the label — never the anchor terminal's label", async () => {
   const worktreePath = "/work/tree";
   const terminals = [
@@ -1654,9 +1761,9 @@ test("the spec argument builds the label — never the anchor terminal's label",
   assert.equal(result.label, "chain #77: code-review-loop");
   assert.deepEqual(lines, ["launch-stage: launched chain #77: code-review-loop in Kepler terminal term-new"]);
 
-  const [list, start, input] = calls;
-  assert.deepEqual(list, { url: "http://api.test/terminal/list", method: "GET", body: undefined });
-  assert.equal(start.url, "http://api.test/terminal/start");
+  const start = calls.find((call) => call.url.endsWith("/terminal/start"));
+  const input = calls.find((call) => call.url.endsWith("/terminal/input"));
+  assert.ok(start, "first code-review-loop round starts a terminal");
   assert.equal(start.method, "POST");
   assert.deepEqual(start.body, {
     repoId: "repo-55",

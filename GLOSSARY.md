@@ -35,9 +35,11 @@ _Avoid_: (do not call it "the TS standard" — earlier drafts did)
 **Chain**:
 A sequence of own skills where each, on completing, starts the next as a
 new conversation in whatever is hosting this one, on its pinned agent and
-model. When a stage commits, the commits land on the integration branch that
-conversation is already on, and the stage does not stop to ask permission to
-commit. The user enters at the first skill only.
+model, except a later `code-review-loop` round on the same spec and
+integration branch reuses the reviewer coordinator (ADR-0024). When a stage
+commits, the commits land on the integration branch that conversation is
+already on, and the stage does not stop to ask permission to commit. The user
+enters at the first skill only.
 _Avoid_: pipeline, workflow.
 
 **Effort**:

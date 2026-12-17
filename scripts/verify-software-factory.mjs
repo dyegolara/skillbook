@@ -80,6 +80,10 @@
  *      section; code-review-loop treats them as accepted debt unless they
  *      weaken trust-boundary validation, data-loss handling, security, or
  *      accessibility.
+ *  15. reviewer reuse (spec #349, ADR-0024): later code-review-loop rounds
+ *      reuse the labeled reviewer place on hc and Kepler; handoff rules and
+ *      code-review-loop prose document the ADR-0022 exception; forbidden
+ *      running-conversation regressions stay enforced.
  */
 import { existsSync, readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
@@ -473,6 +477,7 @@ export function verifySoftwareFactoryPack(packDir) {
   checkHandoffRules(problems, packDir);
   checkRunningConversationFlow(problems, packDir);
   checkPonytailProse(problems, packDir, repoRoot);
+  checkReviewReuseProse(problems, packDir, repoRoot);
   checkShortcutDebtProse(problems, packDir);
   checkCreatePrHandoff(problems, packDir);
 
@@ -1177,6 +1182,56 @@ const PONYTAIL_LAUNCH_PROMPT_REQUIRED = [
 ];
 
 const PONYTAIL_OFF_SKILLS = ["grill-with-spec", "code-review-loop"];
+
+const REVIEW_REUSE_ADR = "0024-reuse-one-reviewer-conversation-across-review-rounds.md";
+
+const REVIEW_REUSE_REQUIRED = {
+  "code-review-loop": [
+    "Persistent reviewer",
+    REVIEW_REUSE_ADR,
+    "coordinator only",
+    "fresh every round",
+    "ledger",
+    "open, fixed, and dropped",
+    "reviewer conversation is gone",
+    "review-*.md",
+    "host-none.mjs",
+  ],
+  README: [
+    REVIEW_REUSE_ADR,
+    "existing reviewer coordinator",
+    "delivers into the existing reviewer",
+  ],
+};
+
+function checkReviewReuseProse(problems, packDir, repoRoot) {
+  const reviewLabel = "skills/software-factory/code-review-loop/SKILL.md";
+  const reviewFile = join(packDir, "code-review-loop", "SKILL.md");
+  if (existsSync(reviewFile)) {
+    const text = readFileSync(reviewFile, "utf8");
+    const normalized = text.replace(/\s+/g, " ");
+    for (const phrase of REVIEW_REUSE_REQUIRED["code-review-loop"]) {
+      if (!normalized.includes(phrase.replace(/\s+/g, " "))) {
+        problems.push(`${reviewLabel}: reviewer reuse prose omits "${phrase}"`);
+      }
+    }
+  }
+  const readmeLabel = PACK_README_FILE;
+  const readmePath = join(packDir, "README.md");
+  const readme = existsSync(readmePath) ? readFileSync(readmePath, "utf8") : "";
+  if (readme !== "") {
+    const normalized = readme.replace(/\s+/g, " ");
+    for (const phrase of REVIEW_REUSE_REQUIRED.README) {
+      if (!normalized.includes(phrase.replace(/\s+/g, " "))) {
+        problems.push(`${readmeLabel}: reviewer reuse prose omits "${phrase}"`);
+      }
+    }
+  }
+  const adrPath = join(repoRoot, "docs", "adr", REVIEW_REUSE_ADR);
+  if (!existsSync(adrPath)) {
+    problems.push(`docs/adr/${REVIEW_REUSE_ADR}: missing`);
+  }
+}
 
 function implementSpecLaunchPrompts(text) {
   const prompts = [];

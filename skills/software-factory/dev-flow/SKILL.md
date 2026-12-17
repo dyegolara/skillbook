@@ -105,7 +105,11 @@ The chain's rules apply at this stage and every later one:
   [ADR-0023](../../../docs/adr/0023-a-factory-stage-commits-without-asking.md)
   records the decision.
 - Every stage is a new conversation in whatever is hosting this one. No stage
-  inherits this conversation's context.
+  inherits this conversation's context, except a later `code-review-loop` round
+  on the same spec and integration branch reuses the existing reviewer
+  conversation ([ADR-0024](../../../docs/adr/0024-reuse-one-reviewer-conversation-across-review-rounds.md)).
+  Routes from `code-review-loop` to `dev-flow`, `create-pr`, and
+  `grill-with-spec` still open a new conversation.
 - Each launch stage starts on the first filled Provider slot and launches
   through the pack helper from the shared worktree:
   `node "<skill-dir>/scripts/launch-stage.mjs" <stage> <spec> '<pointers>'`.

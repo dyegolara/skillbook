@@ -1,9 +1,12 @@
 # software-factory pack
 
 Five own chain skills that wrap the referenced Matt Pocock skill pack into one
-path from a rough idea to a PR that stays mergeable until it merges. Every stage is a new conversation in
-whatever is hosting the chain, on the Agent its Provider slot pairs with and
-on that slot's model and effort. The
+path from a rough idea to a PR that stays mergeable until it merges. Every stage
+is a new conversation in whatever is hosting the chain, on the Agent its
+Provider slot pairs with and on that slot's model and effort, except a later
+`code-review-loop` round on the same spec and integration branch reuses the
+existing reviewer coordinator ([ADR-0024](../../docs/adr/0024-reuse-one-reviewer-conversation-across-review-rounds.md)).
+The
 definition pairs one Agent with each Provider (ADR-0019); the dashboard stores
 the three Provider slots, and a slot's stage assignment is overridable per run
 (see Configuration). The chain pauses on the maintainer only for
@@ -96,8 +99,10 @@ that slot and names the model and the Provider.
   issue, the tickets (sub-issues of the spec), the ADRs, `GLOSSARY.md`, the
   untracked review report, and the git worktree the whole chain shares.
 - Every stage is a new conversation, so no stage inherits another stage's
-  context.
-  The reviewer in particular sees only pointers, never the implementer's
+  context — except later `code-review-loop` rounds on the same spec and
+  integration branch, which reuse the reviewer coordinator (ADR-0024). Routes
+  from review to `dev-flow`, `create-pr`, or `grill-with-spec` still open a new
+  conversation. The reviewer sees only pointers, never the implementer's
   reasoning.
 - An actuated grill re-entry carries the allowlisted, non-secret run-pin
   environment in its prompt. Its first launch applies that exact configuration;
@@ -108,8 +113,11 @@ that slot and names the model and the Provider.
   `<skill-dir>` is the absolute directory of the loaded skill, not the shared
   worktree. Each launching skill ships its own standalone helper; the copies
   match the shared sources in `scripts/`, enforced by the pack verifier.
-  The helper starts a visible `chain #<spec>: <stage>` Kepler terminal,
-  injects the slot's command under a retry wrapper and prints the terminal id.
+  The helper starts a visible `chain #<spec>: <stage>` Kepler terminal on the
+  first round of a stage, injects the slot's command under a retry wrapper, and
+  prints the terminal id. A later `code-review-loop` round on the same spec and
+  branch delivers into the existing reviewer terminal or hc place instead of
+  starting a second one (ADR-0024).
   The wrapper is Agent-agnostic — no binary is load-bearing — and walks the
   filled slots in order, so the stage runs as the Agent of the slot it ends
   on. A program that fails before the stage has begun its
