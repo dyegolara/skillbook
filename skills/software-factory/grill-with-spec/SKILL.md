@@ -24,6 +24,8 @@ session — rich input and output are the point.
 code-review-loop → (dev-flow | create-pr → babysit-pr | this skill)`. The full map is in
 [`../README.md`](../README.md).
 
+**Ponytail**: Ponytail is not used in this stage.
+
 ## Status place
 
 A headless stage prints nothing until it finishes, so the chain keeps a live
@@ -176,7 +178,11 @@ Both entries follow the same rules, and so does every later stage:
   [ADR-0023](../../../docs/adr/0023-a-factory-stage-commits-without-asking.md)
   records the decision.
 - Every stage is a new conversation in whatever is hosting this one. No stage
-  inherits this conversation's context.
+  inherits this conversation's context, except a later `code-review-loop` round
+  on the same spec and integration branch reuses the existing reviewer
+  conversation ([ADR-0024](../../../docs/adr/0024-reuse-one-reviewer-conversation-across-review-rounds.md)).
+  Routes from `code-review-loop` to `dev-flow`, `create-pr`, and
+  `grill-with-spec` still open a new conversation.
 - Each launch stage starts on the first filled Provider slot and launches
   through the pack helper from the shared worktree:
   `node "<skill-dir>/scripts/launch-stage.mjs" <stage> <spec> '<pointers>'`.

@@ -1,6 +1,6 @@
 ---
 name: create-pr
-description: "Software-factory chain stage: push the verified integration branch, write the PR body with the pr skill, use the branch's PR in whichever state it is — mark a draft ready, apply the written body to an already-ready PR, or open a ready PR against main when there is none, never a draft — close the spec and its tickets, then hand off to babysit-pr to keep the ready PR mergeable until it merges. Use for /create-pr or shipping a reviewed chain run."
+description: "Software-factory chain stage: push the verified integration branch, write the PR body with the pr skill, apply that body on every finish path — draft (edit then ready), already-ready PR, or a new ready PR against main when there is none, never a draft — close the spec and its tickets, then hand off to babysit-pr to keep the ready PR mergeable until it merges. Use for /create-pr or shipping a reviewed chain run."
 disable-model-invocation: true
 license: MIT
 metadata:
@@ -34,6 +34,8 @@ when the host attached them to this conversation; when the host supplied none,
 say here that the new conversation cannot be opened and stop after the
 handoff.
 
+**Ponytail**: This stage does not load ponytail.
+
 ## Chain rules
 
 - Sub-agents run headless inside their stage's terminal, on the Agent of the
@@ -48,22 +50,36 @@ handoff.
 
 2. Push the branch: `git push -u origin <branch>`. Never force-push.
 
-3. Call the Skill tool for `pr`. Write the body to a file and pass it with
+3. List every `shortcut:` comment the integration branch added since the review
+   fixed point (the same merge-base `code-review-loop` used:
+   `git diff <merge-base>...HEAD`). From the shared worktree:
+
+   ```bash
+   node "<skill-dir>/scripts/list-shortcuts.mjs" <merge-base>
+   ```
+
+   Include the script output verbatim in a **Deliberate shortcuts** section of
+   the PR body — one entry per added `shortcut:` line with file, line, and
+   comment text, so the maintainer sees the full list before merge.
+
+4. Call the Skill tool for `pr`. Write the body to a file and pass it with
    `--body-file`. Use the vocabulary in `GLOSSARY.md`. Evidence is the review
    report's clean result plus the test runs from the implementation; Merge
-   Danger states whether the merge is a one-way or two-way door.
+   Danger states whether the merge is a one-way or two-way door. The body must
+   include the **Deliberate shortcuts** section from step 3.
 
-4. Finish the PR: use the branch's PR in whichever state it is — a branch
+5. Finish the PR: use the branch's PR in whichever state it is — a branch
    that already has one never gets a second. Read it first:
    `gh pr list --head <branch> --state open --json number,isDraft --limit 1`.
    An empty result means there is no open PR for the branch; otherwise the
    single returned row supplies its `number` and `isDraft`.
 
-   - **Draft** — the open result is a draft. Mark it ready:
+   - **Draft** — the open result is a draft. Apply the written body with
+     `gh pr edit <number> --body-file <path>`, then mark it ready:
      `gh pr ready <number>`.
-   - **Ready** — the open result is ready. If step 3 wrote a body, apply it to
-     that PR with `gh pr edit <number> --body-file <path>`, and never create a
-     second one.
+   - **Ready** — the open result is ready. Apply the written body to that PR
+     with `gh pr edit <number> --body-file <path>`, and never create a second
+     one.
    - **No PR** — the open-only lookup returned an empty result. Create a ready
      one against `main`:
      `gh pr create --base main --head <branch> --title <title> --body-file <path>`.
@@ -72,12 +88,12 @@ handoff.
    Closed and merged PRs are not reused; when no open PR exists, create a new
    ready PR for the branch.
 
-5. Close the spec and its tickets through the body's closing keywords — one
+6. Close the spec and its tickets through the body's closing keywords — one
    `Closes #<n>` line per issue, the spec and every ticket — or set the same
    links with `gh pr edit`. Verify with
    `gh pr view --json closingIssuesReferences`.
 
-6. Report the PR URL, the branch and the closing links.
+7. Report the PR URL, the branch and the closing links.
 
 ## Handoff
 
@@ -127,7 +143,11 @@ The chain's rules apply at this stage and every later one:
   [ADR-0023](../../../docs/adr/0023-a-factory-stage-commits-without-asking.md)
   records the decision.
 - Every stage is a new conversation in whatever is hosting this one. No stage
-  inherits this conversation's context.
+  inherits this conversation's context, except a later `code-review-loop` round
+  on the same spec and integration branch reuses the existing reviewer
+  conversation ([ADR-0024](../../../docs/adr/0024-reuse-one-reviewer-conversation-across-review-rounds.md)).
+  Routes from `code-review-loop` to `dev-flow`, `create-pr`, and
+  `grill-with-spec` still open a new conversation.
 - Each launch stage starts on the first filled Provider slot and launches
   through the pack helper from the shared worktree:
   `node "<skill-dir>/scripts/launch-stage.mjs" <stage> <spec> '<pointers>'`.

@@ -14,7 +14,7 @@ import { realpathSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { stageKey } from "./env-defaults.mjs";
 import { buildAgentCommand } from "./agent-commands.mjs";
-import { chooseHost, confirmStarted } from "./host-place.mjs";
+import { chooseHost, confirmStarted, stripAnsi } from "./host-place.mjs";
 import {
   buildTerminalInput,
   missingProviderError,
@@ -24,6 +24,7 @@ import {
   writeLaunchScript,
 } from "./chain-wrapper.mjs";
 import {
+  findLabeledTerminal,
   launchDetached,
   launchInTerminal,
   parseIdFlags,
@@ -70,6 +71,7 @@ export {
   createLabeledSession,
   failureLines,
   isConnectionError,
+  findLabeledTerminal,
   keplerAdapterId,
   launchDetached,
   launchInTerminal,
@@ -91,6 +93,7 @@ export {
   detectHost,
   isSentinelTimeout,
   sentinelSeen,
+  sentinelSeenSince,
   sleep,
   stripAnsi,
 } from "./host-place.mjs";
@@ -154,21 +157,32 @@ async function launchOnInjectedHost({ stage, spec, pointers, label, deps }) {
 }
 
 async function launchOnHc({ stage, spec, pointers, label, deps }) {
-  const { MISSING_SPACE_LINE, hcClose, hcRead, hcSend, openHcPlace } = await import("./host-hc.mjs");
+  const { MISSING_SPACE_LINE, findHcPlaceByTitle, hcClose, hcRead, hcSend, openHcPlace } =
+    await import("./host-hc.mjs");
   const env = deps.env ?? process.env;
   const worktreePath = deps.worktreePath ?? process.cwd();
   const sentinel = stageSentinel(spec, stage);
   const scriptPath = writeLaunchScript(stage, spec, pointers, worktreePath, env);
   const input = buildTerminalInput(scriptPath);
-  const open = () => openHcPlace({ label, program: ["bash"], deps: { ...deps, env, worktreePath } });
+  const existing =
+    stage === "code-review-loop"
+      ? await findHcPlaceByTitle({ label, worktreePath, deps: { ...deps, env, worktreePath } })
+      : null;
+  const reused = Boolean(existing?.placeId);
+  const openNew = () => openHcPlace({ label, program: ["bash"], deps: { ...deps, env, worktreePath } });
+  const open = reused ? async () => existing : openNew;
   const place = await open();
+  const bufferBaseline = reused
+    ? stripAnsi(await hcRead(place.placeId, deps))
+    : undefined;
   await hcSend(place.placeId, input, deps);
   const confirmed = await confirmStarted({
     place,
     sentinel,
+    bufferBaseline,
     sleepImpl: deps.sleepImpl,
     readBuffer: (current) => hcRead(current.placeId, deps),
-    close: (current) => hcClose(current.placeId, deps),
+    close: reused ? async () => {} : (current) => hcClose(current.placeId, deps),
     openPlace: open,
     inject: (current) => hcSend(current.placeId, input, deps),
   });
@@ -176,8 +190,9 @@ async function launchOnHc({ stage, spec, pointers, label, deps }) {
     path: "hc",
     label,
     terminalId: confirmed.placeId,
-    missingSpace: place.missingSpace,
-    missingSpaceLine: place.missingSpace ? MISSING_SPACE_LINE : undefined,
+    reused,
+    missingSpace: reused ? undefined : place.missingSpace,
+    missingSpaceLine: reused || !place.missingSpace ? undefined : MISSING_SPACE_LINE,
   };
 }
 
@@ -193,9 +208,17 @@ export async function main(argv = process.argv.slice(2), deps = {}) {
   const result = await launchStage({ stage, spec, pointers, flags, deps });
   if (result.missingSpaceLine) write(result.missingSpaceLine);
   if (result.path === "api") {
-    write(`launch-stage: launched ${result.label} in Kepler terminal ${result.terminalId}`);
+    write(
+      result.reused
+        ? `launch-stage: delivered ${result.label} into Kepler terminal ${result.terminalId}`
+        : `launch-stage: launched ${result.label} in Kepler terminal ${result.terminalId}`
+    );
   } else if (result.path === "hc") {
-    write(`launch-stage: launched ${result.label} in hc terminal ${result.terminalId}`);
+    write(
+      result.reused
+        ? `launch-stage: delivered ${result.label} into hc terminal ${result.terminalId}`
+        : `launch-stage: launched ${result.label} in hc terminal ${result.terminalId}`
+    );
   } else if (result.path === "none") {
     write(`launch-stage: this conversation started ${result.label}; log ${result.log}`);
   } else if (result.path === "nohup") {

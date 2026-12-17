@@ -1,5 +1,45 @@
 # Changelog
 
+## 3.1.0
+
+- **Ponytail load** (#347, #346): `dev-flow` reads `PONYTAIL_SKILL_PATH` and
+  follows that skill at level `full` for the whole stage; implement-spec launches
+  pass the same instruction to every implementer sub-agent. When the variable
+  is unset or not a file, the stage continues, reports that in its stage
+  report, and must not fail.
+  `grill-with-spec`, `create-pr`, and `babysit-pr` do not load ponytail.
+- **Shortcut PR section and review treatment** (#348, #346): `create-pr` lists
+  added `shortcut:` comments with `list-shortcuts.mjs` and includes a
+  **Deliberate shortcuts** section in the PR body. `code-review-loop` treats
+  those lines as accepted debt, not findings, unless the shortcut weakens
+  trust-boundary validation, data-loss handling, security, or accessibility.
+- **Persistent reviewer** (#349, #346, ADR-0024): a later `code-review-loop`
+  round on the same spec and integration branch reuses the existing reviewer
+  conversation through the host adapters; axis sub-agents still start fresh each
+  round. Routes to `dev-flow`, `create-pr`, and `grill-with-spec` still open a
+  new conversation. When the reviewer conversation is gone, the next round
+  starts a fresh coordinator that reads earlier review reports.
+- **create-pr shortcut lister** (#352, #346): `shortcut-debt.mjs` ships beside
+  `list-shortcuts.mjs` in create-pr's script folder; the pack verifier fails when
+  that sibling is missing.
+- **Reused reviewer sentinel** (#353, #346): on hc and Kepler reuse paths,
+  stage start confirmation matches the sentinel only in text appended after
+  injection, so scrollback from an earlier round does not count.
+- **Kepler reviewer reuse** (#354, #346): `findLabeledTerminal` matches live
+  list entries by documented `id` and skips exited or closing terminals; when
+  none match, the round starts a fresh terminal.
+- **implement-spec ponytail miss** (#355, #346): every implement-spec launch
+  prompt states that a missing ponytail path is reported in the stage report and
+  that the stage must not fail; the pack verifier rejects the short wording.
+- **create-pr body on every finish path** (#356, #346): draft, ready, and
+  no-open-PR finish paths all apply the written PR body with `--body-file`
+- **Shortcut comment classifier** (#357, #346): the lister and
+  code-review-loop accepted-debt path match only comment-introduced `shortcut:`
+  markers (`//`, `#`, `/*`, ` *`, `--`, `<!--`, `;`), not the word in prose,
+  string literals, or regex sources.
+  (draft runs `gh pr edit` before `gh pr ready`); the pack verifier rejects a
+  finish path of that class that omits the body-file write.
+
 ## 3.0.5
 
 - Re-bump above main 3.0.4 (#341) so this pull request stays mergeable. No behavior change. The #281 frontier notes stay under 3.0.3.

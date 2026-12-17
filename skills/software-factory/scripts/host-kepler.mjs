@@ -446,11 +446,38 @@ export function runSessionCli({ toolName, moduleUrl, main }) {
 }
 
 /**
+ * A live chain terminal on the worktree with an exact label match, or null.
+ * Used to deliver a later `code-review-loop` round into the existing reviewer
+ * place (ADR-0024) instead of `POST /terminal/start`.
+ */
+export async function findLabeledTerminal({ apiBase, fetchImpl = fetch, worktreePath, label }) {
+  const terminals = await requestJson(fetchImpl, `${apiBase}/terminal/list`);
+  const entry = (terminals ?? []).find(
+    (item) =>
+      item &&
+      item.worktreePath === worktreePath &&
+      String(item.label ?? "") === label &&
+      item.id &&
+      !item.exited &&
+      !item.closing
+  );
+  if (!entry) return null;
+  return {
+    worktreePath: entry.worktreePath,
+    label: entry.label,
+    terminalId: entry.id,
+  };
+}
+
+/**
  * The reachable-API path: start the labeled terminal with the resolved ids,
  * write the retry wrapper byte-identically to a temp file, then inject the
  * one short `bash <file>` line. Any failure here is a hard error — once
  * `POST /terminal/start` may have created a terminal, the caller must never
  * fall back to `nohup` (that would double-launch the stage).
+ *
+ * A later `code-review-loop` round reuses an existing labeled terminal when
+ * one is already on the worktree (ADR-0024): inject only, no second start.
  *
  * @param {{ stage: string, spec: number|string, label: string, pointers: string, ids: TaskIds, worktreePath: string, apiBase: string, fetchImpl?: typeof fetch, sleepImpl?: (ms: number) => Promise<void>, env?: Object }} options
  */
@@ -466,6 +493,12 @@ export async function launchInTerminal({
   sleepImpl = sleep,
   env = process.env,
 }) {
+  const reuseReview =
+    stage === "code-review-loop"
+      ? await findLabeledTerminal({ apiBase, fetchImpl, worktreePath, label })
+      : null;
+  const reused = Boolean(reuseReview?.terminalId);
+
   const startTerminal = async () => {
     const started = await requestJson(fetchImpl, `${apiBase}/terminal/start`, {
       method: "POST",
@@ -487,26 +520,36 @@ export async function launchInTerminal({
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ terminalId: place.terminalId, input }),
     });
-  const place = placeOf(await startTerminal());
+  const openPlace = reused
+    ? async () => placeOf(reuseReview.terminalId)
+    : async () => placeOf(await startTerminal());
+  const place = await openPlace();
+  const bufferBaseline = reused
+    ? stripAnsi(await readTerminalBuffer({ apiBase, fetchImpl, terminalId: place.terminalId }))
+    : undefined;
   await inject(place);
   // The wrapper prints the sentinel immediately on execution, so a wait
   // that times out means the command never started. Closing, not
-  // re-injecting, is what makes no-double-launch structural.
+  // re-injecting, is what makes no-double-launch structural — except on a
+  // reused reviewer terminal, where close would drop the persistent place.
   const confirmed = await confirmStarted({
     place,
     sentinel,
+    bufferBaseline,
     sleepImpl,
     readBuffer: (current) => readTerminalBuffer({ apiBase, fetchImpl, terminalId: current.terminalId }),
-    close: (current) =>
-      requestJson(fetchImpl, `${apiBase}/terminal/close`, {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ terminalId: current.terminalId }),
-      }),
-    openPlace: async () => placeOf(await startTerminal()),
+    close: reused
+      ? async () => {}
+      : (current) =>
+          requestJson(fetchImpl, `${apiBase}/terminal/close`, {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({ terminalId: current.terminalId }),
+          }),
+    openPlace,
     inject,
   });
-  return { terminalId: confirmed.terminalId, label };
+  return { terminalId: confirmed.terminalId, label, reused };
 }
 
 /**

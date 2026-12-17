@@ -36,6 +36,25 @@ explicit `--repo-id/--worktree-id/--task-id` on the chosen launch only when
 the host attached them to this conversation; when the host supplied none, say
 here that the new conversation cannot be opened and stop after the handoff.
 
+**Ponytail**: Ponytail is not used in this stage or in its Standards and Spec
+axis sub-agents.
+
+**Persistent reviewer**
+([ADR-0024](../../../docs/adr/0024-reuse-one-reviewer-conversation-across-review-rounds.md)):
+The coordinator conversation for this stage persists across rounds on the same
+spec and integration branch. The first round starts it through the pack helper
+as today. Later rounds are delivered into that same conversation through the
+host adapters; the helper injects a fresh launch script instead of opening a
+new place. When no multiplexer is hosting the conversation,
+`host-none.mjs` still starts a new conversation each launch. This
+conversation is the coordinator only — the Standards and Spec axis sub-agents
+start fresh every round. The coordinator keeps a ledger across rounds, dedupes
+axis findings against it, checks that earlier findings are fixed, and does not
+re-raise a finding it closed or one the maintainer decided. Each review report
+lists the open, fixed, and dropped findings from every earlier round. When the
+reviewer conversation is gone, the next round starts a fresh coordinator that
+reads the earlier `.scratch/software-factory/review-*.md` reports and says so.
+
 ## Process
 
 ### 1. Pin the fixed point
@@ -58,8 +77,12 @@ before spawning reviewers.
 ### 2. Review
 
 Call the Skill tool for `code-review` with the fixed point. It runs the
-Standards and Spec axes as parallel sub-agents and reports them side by side.
-Keep the axes separate: do not merge or rerank their findings.
+Standards and Spec axes as parallel sub-agents — fresh context every round —
+and reports them side by side. Keep the axes separate: do not merge or rerank
+their findings before the coordinator aggregates them. The coordinator drops
+findings that repeat its ledger and does not re-raise findings it closed or
+the maintainer decided. It checks that earlier findings are fixed on the
+branch before opening new ones.
 
 ### 3. Write the review report
 
@@ -67,7 +90,20 @@ Write the aggregated report to an untracked local markdown file in the shared
 worktree, for example `.scratch/software-factory/review-<spec>-<short-sha>.md`
 (create the parent directory; never `git add` the file and never commit it).
 The report is the durable artifact every later stage reads. Include the fixed
-point, the diff command, and every finding labelled `Standards` or `Spec`.
+point, the diff command, every finding labelled `Standards` or `Spec`, and a
+ledger section listing open, fixed, and dropped findings from every earlier
+round of this spec on this integration branch. When this round started in a
+fresh coordinator because the reviewer conversation was gone, say so and cite
+the earlier `review-*.md` files you read.
+
+### 3b. Ponytail `shortcut:` comments
+
+A line marked `shortcut: <limit>, <when to upgrade>` is **accepted debt**, not
+a review finding. Do not report it on either axis.
+
+Treat it as a **normal finding** only when the shortcut weakens trust-boundary
+validation, data-loss handling, security, or accessibility — then route it with
+the other findings.
 
 ### 4. Route
 
@@ -176,7 +212,11 @@ The chain's rules apply at this stage and every later one:
   [ADR-0023](../../../docs/adr/0023-a-factory-stage-commits-without-asking.md)
   records the decision.
 - Every stage is a new conversation in whatever is hosting this one. No stage
-  inherits this conversation's context.
+  inherits this conversation's context, except a later `code-review-loop` round
+  on the same spec and integration branch reuses the existing reviewer
+  conversation ([ADR-0024](../../../docs/adr/0024-reuse-one-reviewer-conversation-across-review-rounds.md)).
+  Routes from `code-review-loop` to `dev-flow`, `create-pr`, and
+  `grill-with-spec` still open a new conversation.
 - Each launch stage starts on the first filled Provider slot and launches
   through the pack helper from the shared worktree:
   `node "<skill-dir>/scripts/launch-stage.mjs" <stage> <spec> '<pointers>'`.

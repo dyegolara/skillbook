@@ -68,7 +68,25 @@
  *      on the worktree, taking the first of them, or stopping because a
  *      neighbor has nothing attached — in any spelling, while the stages' own
  *      prescriptive negations stay allowed — or naming the new place as a
- *      session, terminal, or tab.
+ *      session, terminal, or tab;
+ *  13. ponytail (spec #347): dev-flow loads PONYTAIL_SKILL_PATH at level full;
+ *      implement-spec launch prompts in dev-flow and babysit-pr carry the same
+ *      instruction and delegate it to implementer sub-agents; grill-with-spec
+ *      and code-review-loop state ponytail is off (axis sub-agents included);
+ *      create-pr and babysit-pr do not load it; no ponytail field in
+ *      env-defaults.mjs or the dev-env contract artifact.
+ *  14. shortcut debt (spec #348): create-pr lists branch-added `shortcut:`
+ *      comments through list-shortcuts.mjs in a Deliberate shortcuts PR-body
+ *      section; code-review-loop treats them as accepted debt unless they
+ *      weaken trust-boundary validation, data-loss handling, security, or
+ *      accessibility.
+ *  15. reviewer reuse (spec #349, ADR-0024): later code-review-loop rounds
+ *      reuse the labeled reviewer place on hc and Kepler; handoff rules and
+ *      code-review-loop prose document the ADR-0022 exception; forbidden
+ *      running-conversation regressions stay enforced.
+ *  16. create-pr finish body (#356): every step-5 path that finishes the PR
+ *      applies the written body with `gh pr edit … --body-file`; draft runs
+ *      that edit before `gh pr ready`; the ready path must not skip the edit.
  */
 import { existsSync, readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
@@ -126,6 +144,9 @@ const OPENING_NEXT_STAGE_SKILLS = ["grill-with-spec", "dev-flow", "code-review-l
 const GRILL_ROUTE_SKILLS = ["code-review-loop", "babysit-pr"];
 // The only Stage that runs the deterministic signal check.
 const PR_STATUS_SKILLS = ["babysit-pr"];
+// create-pr lists ponytail shortcut comments for the maintainer before merge.
+const LIST_SHORTCUTS_SKILLS = ["create-pr"];
+const LIST_SHORTCUTS_HELPERS = ["list-shortcuts.mjs", "shortcut-debt.mjs"];
 
 const RUNNING_CONVERSATION_REQUIRED = [
   "Opening the next stage:",
@@ -459,7 +480,11 @@ export function verifySoftwareFactoryPack(packDir) {
   checkWakeMechanism(problems, packDir);
   checkHandoffRules(problems, packDir);
   checkRunningConversationFlow(problems, packDir);
+  checkPonytailProse(problems, packDir, repoRoot);
+  checkReviewReuseProse(problems, packDir, repoRoot);
+  checkShortcutDebtProse(problems, packDir);
   checkCreatePrHandoff(problems, packDir);
+  checkCreatePrFinishBody(problems, packDir);
 
   if (!existsSync(join(packDir, "README.md"))) {
     problems.push(`${PACK_README_FILE}: missing`);
@@ -762,6 +787,7 @@ function checkPackagedHelpers(problems, packDir, skill, text) {
   const helpers = [...PACKAGED_HELPERS];
   if (GRILL_ROUTE_SKILLS.includes(skill)) helpers.push("open-grill-session.mjs");
   if (PR_STATUS_SKILLS.includes(skill)) helpers.push("pr-status.mjs");
+  if (LIST_SHORTCUTS_SKILLS.includes(skill)) helpers.push(...LIST_SHORTCUTS_HELPERS);
   for (const helper of helpers) {
     const label = `skills/software-factory/${skill}/scripts/${helper}`;
     const file = join(packDir, skill, "scripts", helper);
@@ -1133,6 +1159,200 @@ function checkRunningConversationFlow(problems, packDir) {
   }
 }
 
+const PONYTAIL_DEV_FLOW_REQUIRED = [
+  "PONYTAIL_SKILL_PATH",
+  "level `full`",
+  "whole stage",
+  "ponytail was not loaded",
+  "must not fail",
+];
+
+const PONYTAIL_OFF_STAGE_REQUIRED = {
+  "grill-with-spec": ["Ponytail is not used in this stage"],
+  "code-review-loop": [
+    "Ponytail is not used in this stage",
+    "Standards and Spec axis sub-agents",
+  ],
+};
+
+const PONYTAIL_NO_LOAD_PHRASE = "does not load ponytail";
+
+const PONYTAIL_IMPLEMENT_SPEC_LAUNCH_SKILLS = ["dev-flow", "babysit-pr"];
+
+const PONYTAIL_LAUNCH_PROMPT_REQUIRED = [
+  "PONYTAIL_SKILL_PATH",
+  "level full",
+  "in the report that ponytail was not loaded",
+  "must not fail",
+  "every implementer sub-agent",
+];
+
+const PONYTAIL_OFF_SKILLS = ["grill-with-spec", "code-review-loop"];
+
+const REVIEW_REUSE_ADR = "0024-reuse-one-reviewer-conversation-across-review-rounds.md";
+
+const REVIEW_REUSE_REQUIRED = {
+  "code-review-loop": [
+    "Persistent reviewer",
+    REVIEW_REUSE_ADR,
+    "coordinator only",
+    "fresh every round",
+    "ledger",
+    "open, fixed, and dropped",
+    "reviewer conversation is gone",
+    "review-*.md",
+    "host-none.mjs",
+  ],
+  README: [
+    REVIEW_REUSE_ADR,
+    "existing reviewer coordinator",
+    "delivers into the existing reviewer",
+  ],
+};
+
+function checkReviewReuseProse(problems, packDir, repoRoot) {
+  const reviewLabel = "skills/software-factory/code-review-loop/SKILL.md";
+  const reviewFile = join(packDir, "code-review-loop", "SKILL.md");
+  if (existsSync(reviewFile)) {
+    const text = readFileSync(reviewFile, "utf8");
+    const normalized = text.replace(/\s+/g, " ");
+    for (const phrase of REVIEW_REUSE_REQUIRED["code-review-loop"]) {
+      if (!normalized.includes(phrase.replace(/\s+/g, " "))) {
+        problems.push(`${reviewLabel}: reviewer reuse prose omits "${phrase}"`);
+      }
+    }
+  }
+  const readmeLabel = PACK_README_FILE;
+  const readmePath = join(packDir, "README.md");
+  const readme = existsSync(readmePath) ? readFileSync(readmePath, "utf8") : "";
+  if (readme !== "") {
+    const normalized = readme.replace(/\s+/g, " ");
+    for (const phrase of REVIEW_REUSE_REQUIRED.README) {
+      if (!normalized.includes(phrase.replace(/\s+/g, " "))) {
+        problems.push(`${readmeLabel}: reviewer reuse prose omits "${phrase}"`);
+      }
+    }
+  }
+  const adrPath = join(repoRoot, "docs", "adr", REVIEW_REUSE_ADR);
+  if (!existsSync(adrPath)) {
+    problems.push(`docs/adr/${REVIEW_REUSE_ADR}: missing`);
+  }
+}
+
+function implementSpecLaunchPrompts(text) {
+  const prompts = [];
+  const pattern = /launch-stage\.mjs" implement-spec <spec> '([^']*)'/g;
+  let match;
+  while ((match = pattern.exec(text)) !== null) {
+    prompts.push(match[1]);
+  }
+  return prompts;
+}
+
+/** Stage bodies may delegate ponytail to implement-spec only inside launch prompts. */
+function textWithoutImplementSpecLaunchPrompts(text) {
+  return text.replace(/launch-stage\.mjs" implement-spec <spec> '[^']*'/g, "");
+}
+
+/**
+ * Ponytail loads only in dev-flow and implement-spec (via launch prompts).
+ * Grill and code-review-loop must not reference PONYTAIL_SKILL_PATH; create-pr
+ * and babysit-pr state they do not load ponytail. No contract or DEFAULTS
+ * field configures it (spec #347).
+ */
+function checkPonytailProse(problems, packDir, repoRoot) {
+  const devFlowLabel = "skills/software-factory/dev-flow/SKILL.md";
+  const devFlowFile = join(packDir, "dev-flow", "SKILL.md");
+  if (existsSync(devFlowFile)) {
+    const text = readFileSync(devFlowFile, "utf8");
+    const normalized = text.replace(/\s+/g, " ");
+    for (const phrase of PONYTAIL_DEV_FLOW_REQUIRED) {
+      if (!normalized.includes(phrase.replace(/\s+/g, " "))) {
+        problems.push(`${devFlowLabel}: ponytail prose omits "${phrase}"`);
+      }
+    }
+    const launchPrompts = implementSpecLaunchPrompts(text);
+    if (launchPrompts.length === 0) {
+      problems.push(`${devFlowLabel}: missing an implement-spec launch prompt`);
+    }
+    for (const prompt of launchPrompts) {
+      const launchNorm = prompt.replace(/\s+/g, " ");
+      for (const phrase of PONYTAIL_LAUNCH_PROMPT_REQUIRED) {
+        if (!launchNorm.includes(phrase.replace(/\s+/g, " "))) {
+          problems.push(
+            `${devFlowLabel}: implement-spec launch prompt omits ponytail phrase "${phrase}"`
+          );
+        }
+      }
+    }
+  }
+
+  for (const skill of PONYTAIL_OFF_SKILLS) {
+    const label = `skills/software-factory/${skill}/SKILL.md`;
+    const file = join(packDir, skill, "SKILL.md");
+    if (!existsSync(file)) continue;
+    const text = readFileSync(file, "utf8");
+    const normalized = text.replace(/\s+/g, " ");
+    for (const phrase of PONYTAIL_OFF_STAGE_REQUIRED[skill]) {
+      if (!normalized.includes(phrase.replace(/\s+/g, " "))) {
+        problems.push(`${label}: ponytail prose omits "${phrase}"`);
+      }
+    }
+    if (textWithoutImplementSpecLaunchPrompts(text).includes("PONYTAIL_SKILL_PATH")) {
+      problems.push(`${label}: must not load ponytail (references PONYTAIL_SKILL_PATH)`);
+    }
+  }
+
+  for (const skill of ["create-pr", "babysit-pr"]) {
+    const label = `skills/software-factory/${skill}/SKILL.md`;
+    const file = join(packDir, skill, "SKILL.md");
+    if (!existsSync(file)) continue;
+    const text = readFileSync(file, "utf8");
+    if (!text.includes(PONYTAIL_NO_LOAD_PHRASE)) {
+      problems.push(`${label}: ponytail prose omits "${PONYTAIL_NO_LOAD_PHRASE}"`);
+    }
+  }
+
+  for (const skill of PONYTAIL_IMPLEMENT_SPEC_LAUNCH_SKILLS) {
+    if (skill === "dev-flow") continue;
+    const label = `skills/software-factory/${skill}/SKILL.md`;
+    const file = join(packDir, skill, "SKILL.md");
+    if (!existsSync(file)) continue;
+    const text = readFileSync(file, "utf8");
+    const launchPrompts = implementSpecLaunchPrompts(text);
+    if (launchPrompts.length === 0) {
+      problems.push(`${label}: missing an implement-spec launch prompt`);
+      continue;
+    }
+    for (const prompt of launchPrompts) {
+      const launchNorm = prompt.replace(/\s+/g, " ");
+      for (const phrase of PONYTAIL_LAUNCH_PROMPT_REQUIRED) {
+        if (!launchNorm.includes(phrase.replace(/\s+/g, " "))) {
+          problems.push(
+            `${label}: implement-spec launch prompt omits ponytail phrase "${phrase}"`
+          );
+        }
+      }
+    }
+  }
+
+  const defaultsPath = join(packDir, "scripts", "env-defaults.mjs");
+  if (existsSync(defaultsPath)) {
+    const defaultsText = readFileSync(defaultsPath, "utf8");
+    if (/ponytail|PONYTAIL/i.test(defaultsText)) {
+      problems.push(`${DEFAULTS_FILE}: must not configure ponytail`);
+    }
+  }
+
+  const contractPath = join(repoRoot, "contracts", "dev-env.contract.json");
+  if (existsSync(contractPath)) {
+    const contractText = readFileSync(contractPath, "utf8");
+    if (/ponytail|PONYTAIL/i.test(contractText)) {
+      problems.push("contracts/dev-env.contract.json: must not configure ponytail");
+    }
+  }
+}
+
 const CREATE_PR_TERMINAL_PHRASES = [
   "The chain ends here",
   "no next stage",
@@ -1146,6 +1366,51 @@ const CREATE_PR_TERMINAL_PHRASES = [
  * its packaged copy of the launch helper. The old terminal-stage sentences
  * must be gone.
  */
+const CREATE_PR_SHORTCUT_REQUIRED = [
+  "list-shortcuts.mjs",
+  "Deliberate shortcuts",
+  "git diff <merge-base>...HEAD",
+  "file, line, and comment text",
+];
+
+const CODE_REVIEW_LOOP_SHORTCUT_REQUIRED = [
+  "accepted debt",
+  "trust-boundary validation",
+  "data-loss handling",
+  "security",
+  "accessibility",
+];
+
+/**
+ * Ponytail shortcut comments are listed in create-pr and accepted in review
+ * unless they weaken protected concerns (spec #348).
+ */
+function checkShortcutDebtProse(problems, packDir) {
+  const createLabel = "skills/software-factory/create-pr/SKILL.md";
+  const createFile = join(packDir, "create-pr", "SKILL.md");
+  if (existsSync(createFile)) {
+    const text = readFileSync(createFile, "utf8");
+    const normalized = text.replace(/\s+/g, " ");
+    for (const phrase of CREATE_PR_SHORTCUT_REQUIRED) {
+      if (!normalized.includes(phrase.replace(/\s+/g, " "))) {
+        problems.push(`${createLabel}: shortcut prose omits "${phrase}"`);
+      }
+    }
+  }
+
+  const reviewLabel = "skills/software-factory/code-review-loop/SKILL.md";
+  const reviewFile = join(packDir, "code-review-loop", "SKILL.md");
+  if (existsSync(reviewFile)) {
+    const text = readFileSync(reviewFile, "utf8");
+    const normalized = text.replace(/\s+/g, " ");
+    for (const phrase of CODE_REVIEW_LOOP_SHORTCUT_REQUIRED) {
+      if (!normalized.includes(phrase.replace(/\s+/g, " "))) {
+        problems.push(`${reviewLabel}: shortcut prose omits "${phrase}"`);
+      }
+    }
+  }
+}
+
 function checkCreatePrHandoff(problems, packDir) {
   const label = "skills/software-factory/create-pr/SKILL.md";
   const file = join(packDir, "create-pr", "SKILL.md");
@@ -1162,6 +1427,51 @@ function checkCreatePrHandoff(problems, packDir) {
     )
   ) {
     problems.push(`${label}: Handoff does not launch babysit-pr through ${HELPER_FILE}`);
+  }
+}
+
+/**
+ * Decision 5 / #356: finishing the PR must always land the step-4 body file,
+ * including on the chain's usual draft path.
+ */
+function checkCreatePrFinishBody(problems, packDir) {
+  const label = "skills/software-factory/create-pr/SKILL.md";
+  const file = join(packDir, "create-pr", "SKILL.md");
+  if (!existsSync(file)) return;
+  const text = readFileSync(file, "utf8");
+  if (!text.includes("5. Finish the PR")) return;
+  const { data } = parseFrontmatter(text);
+  const description = typeof data.description === "string" ? data.description : "";
+  if (
+    description.includes("mark a draft ready") &&
+    !description.includes("--body-file")
+  ) {
+    problems.push(
+      `${label}: description finish path for a draft omits applying the body with --body-file`
+    );
+  }
+  if (text.includes("If step 4 wrote a body")) {
+    problems.push(
+      `${label}: ready finish path may skip applying the written body ("If step 4 wrote a body")`
+    );
+  }
+  const draftBullet = /\*\*Draft\*\* —([\s\S]*?)(?=\n   - \*\*Ready\*\*)/.exec(text)?.[1] ?? "";
+  if (!/--body-file/.test(draftBullet) || !/gh pr edit/.test(draftBullet)) {
+    problems.push(
+      `${label}: draft finish path omits gh pr edit <number> --body-file <path>`
+    );
+  }
+  const readyBullet = /\*\*Ready\*\* —([\s\S]*?)(?=\n   - \*\*No PR\*\*)/.exec(text)?.[1] ?? "";
+  if (!/--body-file/.test(readyBullet) || !/gh pr edit/.test(readyBullet)) {
+    problems.push(
+      `${label}: ready finish path omits gh pr edit <number> --body-file <path>`
+    );
+  }
+  const noPrBullet = /\*\*No PR\*\* —([\s\S]*?)(?=\n\n   Closed)/.exec(text)?.[1] ?? "";
+  if (!/--body-file/.test(noPrBullet) || !/gh pr create/.test(noPrBullet)) {
+    problems.push(
+      `${label}: no-open-PR finish path omits gh pr create … --body-file`
+    );
   }
 }
 

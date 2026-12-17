@@ -222,8 +222,17 @@ function chainMapRows() {
     .join("\n");
 }
 
+const ADR_0024_REVIEW_REUSE = readFileSync(
+  new URL("../docs/adr/0024-reuse-one-reviewer-conversation-across-review-rounds.md", import.meta.url),
+  "utf8"
+);
+
 const packReadme = [
   "# software-factory pack",
+  "",
+  "Later code-review-loop rounds reuse the existing reviewer coordinator",
+  "([ADR-0024](../../docs/adr/0024-reuse-one-reviewer-conversation-across-review-rounds.md)).",
+  "The helper delivers into the existing reviewer terminal or hc place on those rounds.",
   "",
   "## Chain map",
   "",
@@ -262,6 +271,89 @@ const SKILL_LAUNCHES = {
   "create-pr": ["babysit-pr"],
   "babysit-pr": ["implement-spec", "code-review-loop", "dev-flow"],
 };
+
+const IMPLEMENT_SPEC_PONYTAIL_LAUNCH =
+  " Read PONYTAIL_SKILL_PATH when it points at a file and follow that skill at level full for the whole stage; when unset or not a file, continue without ponytail and say in the report that ponytail was not loaded; the stage must not fail for that reason. Pass the same instruction to every implementer sub-agent you start.";
+
+function createPrFinishProse() {
+  return [
+    "5. Finish the PR: use the branch's PR in whichever state it is.",
+    "",
+    "   - **Draft** — the open result is a draft. Apply the written body with",
+    "     `gh pr edit <number> --body-file <path>`, then mark it ready:",
+    "     `gh pr ready <number>`.",
+    "   - **Ready** — the open result is ready. Apply the written body to that PR",
+    "     with `gh pr edit <number> --body-file <path>`, and never create a second",
+    "     one.",
+    "   - **No PR** — the open-only lookup returned an empty result. Create a ready",
+    "     one against `main`:",
+    "     `gh pr create --base main --head <branch> --title <title> --body-file <path>`.",
+    "     Never open a draft.",
+    "",
+    "   Closed and merged PRs are not reused; when no open PR exists, create a new",
+    "   ready PR for the branch.",
+    "",
+  ].join("\n");
+}
+
+function shortcutProse(name) {
+  if (name === "create-pr") {
+    return [
+      "List shortcut comments with list-shortcuts.mjs and git diff <merge-base>...HEAD.",
+      "Include a Deliberate shortcuts section in the PR body with file, line, and comment text for every added shortcut: line.",
+      "",
+      "```bash",
+      'node "<skill-dir>/scripts/list-shortcuts.mjs" <merge-base>',
+      "```",
+      "",
+    ].join("\n");
+  }
+  if (name === "code-review-loop") {
+    return [
+      "Ponytail shortcut: comments are accepted debt, not findings.",
+      "Treat a shortcut as a normal finding only when it weakens trust-boundary validation, data-loss handling, security, or accessibility.",
+      "",
+    ].join("\n");
+  }
+  return "";
+}
+
+function reviewReuseProse(name) {
+  if (name !== "code-review-loop") return "";
+  return [
+    "**Persistent reviewer**",
+    "([ADR-0024](../../../docs/adr/0024-reuse-one-reviewer-conversation-across-review-rounds.md)):",
+    "This conversation is the coordinator only",
+    "start fresh every round.",
+    "ledger",
+    "open, fixed, and dropped",
+    "reviewer conversation is gone",
+    "review-*.md",
+    "host-none.mjs",
+    "",
+  ].join(" ");
+}
+
+function ponytailProse(name) {
+  if (name === "dev-flow") {
+    return [
+      "**Ponytail**: Read `PONYTAIL_SKILL_PATH` and follow that skill at level `full` for the whole stage.",
+      "When the variable is unset or the path is not a file, continue without ponytail and say in the report that ponytail was not loaded;",
+      "the stage must not fail for that reason.",
+      "",
+    ].join(" ");
+  }
+  if (name === "grill-with-spec") {
+    return "**Ponytail**: Ponytail is not used in this stage.\n\n";
+  }
+  if (name === "code-review-loop") {
+    return `${reviewReuseProse(name)}**Ponytail**: Ponytail is not used in this stage or in its Standards and Spec axis sub-agents.\n\n`;
+  }
+  if (name === "create-pr" || name === "babysit-pr") {
+    return "**Ponytail**: This stage does not load ponytail.\n\n";
+  }
+  return "";
+}
 
 // The Fresh start's decided launch shape: the triple the status snippet echoed
 // rides the three explicit id flags (the fifth decision, item 2).
@@ -349,6 +441,10 @@ function skillContent(name, overrides = {}) {
 }
 
 function defaultSkillBody(name, { includeGrillRoute = true } = {}) {
+  const ponytail = ponytailProse(name);
+  const reviewReuse = reviewReuseProse(name);
+  const shortcuts = shortcutProse(name);
+  const finish = name === "create-pr" ? createPrFinishProse() : "";
   const stages = SKILL_LAUNCHES[name];
   const launches =
     stages.length === 0
@@ -357,25 +453,29 @@ function defaultSkillBody(name, { includeGrillRoute = true } = {}) {
           .map((stage) => {
             const flags =
               name === "grill-with-spec" && stage === "dev-flow" ? ` ${FRESH_START_FLAGS}` : "";
+            const ponytailLaunch =
+              stage === "implement-spec" ? IMPLEMENT_SPEC_PONYTAIL_LAUNCH : "";
             return [
               `Launch ${stage}:`,
               "",
               "```bash",
-              `node "<skill-dir>/scripts/launch-stage.mjs" ${stage} <spec> 'Run the ${stage} skill: read ${stage}/SKILL.md and follow it.'${flags}`,
+              `node "<skill-dir>/scripts/launch-stage.mjs" ${stage} <spec> 'Run the ${stage} skill: read ${stage}/SKILL.md and follow it.${ponytailLaunch}'${flags}`,
               "```",
               "",
             ].join("\n");
           })
           .join("\n");
   if (name === "grill-with-spec") {
-    return `${launches}\n## Handoff rules\n\nThe chain's rules apply:\n\n${RUNNING_CONVERSATION_RULES}\n`;
+    return `${ponytail}${shortcuts}${finish}${launches}\n## Handoff rules\n\nThe chain's rules apply:\n\n${RUNNING_CONVERSATION_RULES}\n`;
   }
-  if (!["code-review-loop", "babysit-pr"].includes(name) || !includeGrillRoute) return launches;
+  if (!["code-review-loop", "babysit-pr"].includes(name) || !includeGrillRoute) {
+    return `${ponytail}${shortcuts}${finish}${launches}`;
+  }
   const stepCall =
     name === "babysit-pr"
       ? "Call the Skill tool for `handoff-step` before launching a stage.\n"
       : "";
-  return `${launches}\n${GRILL_ROUTE}${stepCall ? `${stepCall}\n` : ""}`;
+  return `${ponytail}${reviewReuse}${shortcuts}${finish}${launches}\n${GRILL_ROUTE}${stepCall ? `${stepCall}\n` : ""}`;
 }
 
 function makeRepo({
@@ -424,6 +524,7 @@ function makeRepo({
     }
     writePackagedHelpers(root, `skills/software-factory/${name}/scripts`, {
       prStatus: name === "babysit-pr",
+      listShortcuts: name === "create-pr",
     });
   }
   writePackagedHelpers(root, "skills/software-factory/scripts", { prStatus: true });
@@ -435,7 +536,10 @@ function makeRepo({
   if (!omitAgentCommands) {
     write(root, "skills/software-factory/scripts/agent-commands.mjs", agentCommandsText);
   }
-  if (!omitAdr) write(root, "docs/adr/0006-chain-skills-cross-model-handoffs.md", adrText);
+  if (!omitAdr) {
+    write(root, "docs/adr/0006-chain-skills-cross-model-handoffs.md", adrText);
+    write(root, "docs/adr/0024-reuse-one-reviewer-conversation-across-review-rounds.md", ADR_0024_REVIEW_REUSE);
+  }
   if (!skipPackReadme) write(root, "skills/software-factory/README.md", packReadmeText);
   write(
     root,
@@ -452,7 +556,7 @@ function makeRepo({
   write(root, "package.json", JSON.stringify({ scripts: { "skills:install": skillsInstall } }));
   return join(root, "skills", "software-factory");
 
-  function writePackagedHelpers(repoRoot, dir, { prStatus = false } = {}) {
+  function writePackagedHelpers(repoRoot, dir, { prStatus = false, listShortcuts = false } = {}) {
     const bytes = {
       "launch-stage.mjs": omitHelper ? null : helperText,
       "open-wake-session.mjs": omitWakeHelper ? null : wakeHelperText,
@@ -468,6 +572,10 @@ function makeRepo({
       }
     }
     if (prStatus) write(repoRoot, `${dir}/pr-status.mjs`, "export {};\n");
+    if (listShortcuts) {
+      write(repoRoot, `${dir}/list-shortcuts.mjs`, "export {};\n");
+      write(repoRoot, `${dir}/shortcut-debt.mjs`, "export {};\n");
+    }
   }
 }
 
@@ -1045,7 +1153,7 @@ test("rejects a decision-forcing route that mentions the grill-session helper on
     makeRepo({
       skillOverrides: {
         "code-review-loop": {
-          body: "Decision-forcing findings route to skills/software-factory/scripts/open-grill-session.mjs.\n",
+          body: `${ponytailProse("code-review-loop")}${shortcutProse("code-review-loop")}Decision-forcing findings route to skills/software-factory/scripts/open-grill-session.mjs.\n`,
         },
       },
     })
@@ -1289,10 +1397,11 @@ test("accepts the three-position launch form", () => {
       skillOverrides: {
         "dev-flow": {
           body: [
+            ponytailProse("dev-flow"),
             "Launch the next stage:",
             "",
             "```bash",
-            'node "<skill-dir>/scripts/launch-stage.mjs" implement-spec <spec> \'Run the implement-spec skill.\'',
+            `node "<skill-dir>/scripts/launch-stage.mjs" implement-spec <spec> 'Run the implement-spec skill.${IMPLEMENT_SPEC_PONYTAIL_LAUNCH}'`,
             "```",
             "",
           ].join("\n"),
@@ -1309,10 +1418,17 @@ test("accepts the three-position form followed by id flags", () => {
       skillOverrides: {
         "dev-flow": {
           body: [
+            ponytailProse("dev-flow"),
             "Launch the next stage:",
             "",
             "```bash",
             'node "<skill-dir>/scripts/launch-stage.mjs" dev-flow <spec> \'Run the dev-flow skill.\' --repo-id r --worktree-id w --task-id t',
+            "```",
+            "",
+            "Launch implement-spec:",
+            "",
+            "```bash",
+            `node "<skill-dir>/scripts/launch-stage.mjs" implement-spec <spec> 'Run the implement-spec skill.${IMPLEMENT_SPEC_PONYTAIL_LAUNCH}'`,
             "```",
             "",
           ].join("\n"),
@@ -1332,7 +1448,7 @@ test("accepts the decided Fresh start launch shape with the echoed id triple", (
     "```",
     "",
   ].join("\n");
-  const body = `${decided}\n## Handoff rules\n\nThe chain's rules apply:\n\n${RUNNING_CONVERSATION_RULES}\n`;
+  const body = `${ponytailProse("grill-with-spec")}${decided}\n## Handoff rules\n\nThe chain's rules apply:\n\n${RUNNING_CONVERSATION_RULES}\n`;
   assert.deepEqual(verify(makeRepo({ skillOverrides: { "grill-with-spec": { body } } })), []);
 });
 
@@ -1346,7 +1462,7 @@ test("accepts a Fresh start fence when any dev-flow launch carries the id flags"
     "```",
     "",
   ].join("\n");
-  const body = `${decided}\n## Handoff rules\n\nThe chain's rules apply:\n\n${RUNNING_CONVERSATION_RULES}\n`;
+  const body = `${ponytailProse("grill-with-spec")}${decided}\n## Handoff rules\n\nThe chain's rules apply:\n\n${RUNNING_CONVERSATION_RULES}\n`;
   assert.deepEqual(verify(makeRepo({ skillOverrides: { "grill-with-spec": { body } } })), []);
 });
 
@@ -1445,7 +1561,7 @@ test("accepts a mid-chain launch in grill-with-spec without the id flags", () =>
     "Re-entry resumes without the bootstrap flags:",
     "",
     "```bash",
-    `node "<skill-dir>/scripts/launch-stage.mjs" implement-spec <spec> 'Run the implement-spec skill.'`,
+    `node "<skill-dir>/scripts/launch-stage.mjs" implement-spec <spec> 'Run the implement-spec skill.${IMPLEMENT_SPEC_PONYTAIL_LAUNCH}'`,
     "```",
     "",
   ].join("\n");
@@ -1454,6 +1570,8 @@ test("accepts a mid-chain launch in grill-with-spec without the id flags", () =>
 
 test("accepts a dev-flow launch in a mid-chain skill without the id flags", () => {
   const body = [
+    ponytailProse("code-review-loop"),
+    shortcutProse("code-review-loop"),
     "Launch dev-flow:",
     "",
     "```bash",
@@ -1515,7 +1633,15 @@ test("ignores a prose mention of the helper", () => {
     makeRepo({
       skillOverrides: {
         "dev-flow": {
-          body: "The launch-stage.mjs helper takes the stage, the spec and the pointers.\n",
+          body: [
+            ponytailProse("dev-flow"),
+            "The launch-stage.mjs helper takes the stage, the spec and the pointers.",
+            "",
+            "```bash",
+            `node "<skill-dir>/scripts/launch-stage.mjs" implement-spec <spec> 'Run the implement-spec skill.${IMPLEMENT_SPEC_PONYTAIL_LAUNCH}'`,
+            "```",
+            "",
+          ].join("\n"),
         },
       },
     })
@@ -1553,10 +1679,17 @@ test("accepts a pinned sub-agent spawn that is not a stage launch", () => {
       skillOverrides: {
         "dev-flow": {
           body: [
+            ponytailProse("dev-flow"),
             "Run the test author as a sub-agent:",
             "",
             "```bash",
             piSpawn("DEV_FLOW", "Run the tdd skill."),
+            "```",
+            "",
+            "Launch implement-spec through the pack helper:",
+            "",
+            "```bash",
+            `node "<skill-dir>/scripts/launch-stage.mjs" implement-spec <spec> 'Run the implement-spec skill.${IMPLEMENT_SPEC_PONYTAIL_LAUNCH}'`,
             "```",
             "",
           ].join("\n"),
@@ -1741,6 +1874,104 @@ test("dev-flow's implement-spec launch prompt points at the spec's fix tickets",
   assert.ok(prompt, "dev-flow has an implement-spec launch prompt");
   assert.match(prompt, /fix tickets published as sub-issues of the spec issue/);
   assert.match(prompt, /handoff doc/);
+  assert.match(prompt, /PONYTAIL_SKILL_PATH/);
+  assert.match(prompt, /every implementer sub-agent/);
+});
+
+test("accepts the real pack's ponytail prose in stage instructions", () => {
+  const packDir = resolve(dirname(fileURLToPath(import.meta.url)), "../skills/software-factory");
+  const problems = verify(packDir).filter((problem) => problem.includes("ponytail"));
+  assert.deepEqual(problems, []);
+});
+
+test("rejects implement-spec launch prompts that use the short ponytail miss wording", () => {
+  const shortLaunch =
+    " Read PONYTAIL_SKILL_PATH when it points at a file and follow that skill at level full for the whole stage; when unset or not a file, continue and say ponytail was not loaded. Pass the same instruction to every implementer sub-agent you start.";
+  const problems = verify(
+    makeRepo({
+      skillOverrides: {
+        "dev-flow": {
+          body: defaultSkillBody("dev-flow").replace(IMPLEMENT_SPEC_PONYTAIL_LAUNCH, shortLaunch),
+        },
+      },
+    })
+  );
+  assert.ok(
+    problems.some((problem) =>
+      problem.includes("dev-flow/SKILL.md: implement-spec launch prompt omits ponytail phrase")
+    )
+  );
+});
+
+test("accepts the real pack's shortcut-debt prose in stage instructions", () => {
+  const packDir = resolve(dirname(fileURLToPath(import.meta.url)), "../skills/software-factory");
+  const problems = verify(packDir).filter((problem) => problem.includes("shortcut"));
+  assert.deepEqual(problems, []);
+});
+
+test("accepts the real pack's reviewer-reuse prose (ADR-0024)", () => {
+  const packDir = resolve(dirname(fileURLToPath(import.meta.url)), "../skills/software-factory");
+  const problems = verify(packDir).filter(
+    (problem) =>
+      problem.includes("reviewer reuse") ||
+      problem.includes("0024-reuse-one-reviewer-conversation-across-review-rounds.md")
+  );
+  assert.deepEqual(problems, []);
+});
+
+test("rejects dev-flow that omits ponytail stage prose", () => {
+  const problems = verify(
+    makeRepo({
+      skillOverrides: {
+        "dev-flow": {
+          body: defaultSkillBody("dev-flow").replace(
+            /^\*\*Ponytail\*\*:[\s\S]*?must not fail for that reason\.\s*/,
+            ""
+          ),
+        },
+      },
+    })
+  );
+  assert.ok(
+    problems.some((problem) =>
+      problem.includes("dev-flow/SKILL.md: ponytail prose omits")
+    )
+  );
+});
+
+test("rejects grill-with-spec that references PONYTAIL_SKILL_PATH", () => {
+  const problems = verify(
+    makeRepo({
+      skillOverrides: {
+        "grill-with-spec": {
+          body: defaultSkillBody("grill-with-spec").replace(
+            "**Ponytail**: Ponytail is not used in this stage.",
+            "Read PONYTAIL_SKILL_PATH and follow ponytail."
+          ),
+        },
+      },
+    })
+  );
+  assert.ok(
+    problems.some((problem) =>
+      problem.includes(
+        "grill-with-spec/SKILL.md: must not load ponytail (references PONYTAIL_SKILL_PATH)"
+      )
+    )
+  );
+});
+
+test("rejects env-defaults that configures ponytail", () => {
+  const problems = verify(
+    makeRepo({
+      defaultsText: `${DEFAULTS_SOURCE}\nexport const PONYTAIL_LEVEL = "full";\n`,
+    })
+  );
+  assert.ok(
+    problems.some((problem) =>
+      problem.includes("env-defaults.mjs: must not configure ponytail")
+    )
+  );
 });
 
 test("attributes handoff commit sentences to ADR-0023 and the opening flow to ADR-0022", () => {
@@ -2391,6 +2622,84 @@ test("rejects create-pr missing its packaged launch helper", () => {
   assert.ok(
     verify(pack).some((problem) =>
       problem.includes("create-pr/scripts/launch-stage.mjs: missing packaged helper")
+    )
+  );
+});
+
+test("rejects create-pr missing its packaged shortcut-debt helper", () => {
+  const pack = makeRepo();
+  rmSync(join(pack, "create-pr/scripts/shortcut-debt.mjs"));
+  assert.ok(
+    verify(pack).some((problem) =>
+      problem.includes("create-pr/scripts/shortcut-debt.mjs: missing packaged helper")
+    )
+  );
+});
+
+function createPrSkillBodyFromFile(text) {
+  return text.replace(/^---[\s\S]*?---\n\n# create-pr\n\n/, "");
+}
+
+test("accepts the real pack's create-pr finish paths apply the body file", () => {
+  const packDir = resolve(dirname(fileURLToPath(import.meta.url)), "../skills/software-factory");
+  const problems = verify(packDir).filter(
+    (problem) =>
+      problem.includes("skills/software-factory/create-pr/SKILL.md:") &&
+      (problem.includes("finish path") ||
+        problem.includes("If step 4 wrote a body") ||
+        problem.includes("description finish path"))
+  );
+  assert.deepEqual(problems, []);
+});
+
+test("rejects create-pr draft finish path that omits body-file edit", () => {
+  const packDir = resolve(dirname(fileURLToPath(import.meta.url)), "../skills/software-factory");
+  let text = readFileSync(join(packDir, "create-pr", "SKILL.md"), "utf8");
+  text = text.replace(
+    /- \*\*Draft\*\* —[\s\S]*?(?=\n   - \*\*Ready\*\*)/,
+    "- **Draft** — the open result is a draft. Mark it ready:\n     `gh pr ready <number>`.\n"
+  );
+  const problems = verify(
+    makeRepo({
+      skillOverrides: {
+        "create-pr": {
+          description: /^description: "([^"]*)"/m.exec(text)?.[1] ?? "",
+          body: createPrSkillBodyFromFile(text),
+        },
+      },
+    })
+  );
+  assert.ok(
+    problems.some((problem) =>
+      problem.includes(
+        "skills/software-factory/create-pr/SKILL.md: draft finish path omits gh pr edit <number> --body-file <path>"
+      )
+    )
+  );
+});
+
+test("rejects create-pr ready finish path that may skip applying the body", () => {
+  const packDir = resolve(dirname(fileURLToPath(import.meta.url)), "../skills/software-factory");
+  let text = readFileSync(join(packDir, "create-pr", "SKILL.md"), "utf8");
+  text = text.replace(
+    /- \*\*Ready\*\* —[\s\S]*?(?=\n   - \*\*No PR\*\*)/,
+    "- **Ready** — the open result is ready. If step 4 wrote a body, apply it to\n     that PR with `gh pr edit <number> --body-file <path>`, and never create a\n     second one.\n"
+  );
+  const problems = verify(
+    makeRepo({
+      skillOverrides: {
+        "create-pr": {
+          description: /^description: "([^"]*)"/m.exec(text)?.[1] ?? "",
+          body: createPrSkillBodyFromFile(text),
+        },
+      },
+    })
+  );
+  assert.ok(
+    problems.some((problem) =>
+      problem.includes(
+        'skills/software-factory/create-pr/SKILL.md: ready finish path may skip applying the written body ("If step 4 wrote a body")'
+      )
     )
   );
 });

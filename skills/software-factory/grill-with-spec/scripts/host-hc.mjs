@@ -6,10 +6,37 @@
  * `HC_TERMINAL_ID` and does not copy `herdr.tab`.
  */
 import { spawn } from "node:child_process";
+import { realpathSync } from "node:fs";
 import { buildAgentCommand } from "./agent-commands.mjs";
 import { PROVIDER_AGENTS, resolveEffort, resolveModel, resolveProviderSlots } from "./env-defaults.mjs";
 
 export const MISSING_SPACE_LINE = "launch-stage: hosting terminal has no herdr.space label";
+
+function cwdMatches(entryCwd, worktreePath) {
+  if (!entryCwd || !worktreePath) return false;
+  if (entryCwd === worktreePath) return true;
+  try {
+    return realpathSync(entryCwd) === realpathSync(worktreePath);
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * A live hc place on the worktree with the chain stage title label, or null.
+ * Delivers a later `code-review-loop` round into the reviewer place (ADR-0024).
+ */
+export async function findHcPlaceByTitle({ label, worktreePath, deps = {} }) {
+  const listed = await hcExec(["ls", "--json", "--label", `title=${label}`], deps);
+  if (listed.status !== 0) return null;
+  const body = JSON.parse(listed.stdout || "{}");
+  const entries = Array.isArray(body) ? body : body.terminals ?? [];
+  const match = entries.find(
+    (entry) => entry && entry.state === "live" && cwdMatches(entry.cwd, worktreePath) && entry.address
+  );
+  if (!match) return null;
+  return { placeId: match.address, terminalId: match.address, label };
+}
 
 export function hcPlaceName(label) {
   const cleaned = String(label)
