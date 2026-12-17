@@ -1,5 +1,20 @@
 # Changelog
 
+## 3.0.5
+
+- Re-bump above main 3.0.4 (#341) so this pull request stays mergeable. No behavior change. The #281 frontier notes stay under 3.0.3.
+
+## 3.0.4
+
+- `copilot-review-smart`: compare real paths in the tick entry guard so invocations
+  through a symlinked skill directory or a path containing spaces reach the normal
+  missing-scope failure instead of exiting silently (#337, #338).
+- Scrub concrete dev-server identifiers from the public watchdog research note,
+  replacing them with placeholders while keeping conclusions and command shapes
+  (#337, #339).
+- Factor shared symlink setup for tick entry missing-scope tests in
+  `copilot-review-smart` (#344).
+
 ## 3.0.3
 
 - Land ADR-0023, "A factory stage commits without asking": the maintainer
