@@ -24,6 +24,8 @@ session — rich input and output are the point.
 code-review-loop → (dev-flow | create-pr → babysit-pr | this skill)`. The full map is in
 [`../README.md`](../README.md).
 
+**Ponytail**: Ponytail is not used in this stage.
+
 ## Status place
 
 A headless stage prints nothing until it finishes, so the chain keeps a live

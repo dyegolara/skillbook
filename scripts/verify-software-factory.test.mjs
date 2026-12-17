@@ -263,6 +263,30 @@ const SKILL_LAUNCHES = {
   "babysit-pr": ["implement-spec", "code-review-loop", "dev-flow"],
 };
 
+const IMPLEMENT_SPEC_PONYTAIL_LAUNCH =
+  " Read PONYTAIL_SKILL_PATH when it points at a file and follow that skill at level full for the whole stage; when unset or not a file, continue and say ponytail was not loaded. Pass the same instruction to every implementer sub-agent you start.";
+
+function ponytailProse(name) {
+  if (name === "dev-flow") {
+    return [
+      "**Ponytail**: Read `PONYTAIL_SKILL_PATH` and follow that skill at level `full` for the whole stage.",
+      "When the variable is unset or the path is not a file, continue without ponytail and say in the report that ponytail was not loaded;",
+      "the stage must not fail for that reason.",
+      "",
+    ].join(" ");
+  }
+  if (name === "grill-with-spec") {
+    return "**Ponytail**: Ponytail is not used in this stage.\n\n";
+  }
+  if (name === "code-review-loop") {
+    return "**Ponytail**: Ponytail is not used in this stage or in its Standards and Spec axis sub-agents.\n\n";
+  }
+  if (name === "create-pr" || name === "babysit-pr") {
+    return "**Ponytail**: This stage does not load ponytail.\n\n";
+  }
+  return "";
+}
+
 // The Fresh start's decided launch shape: the triple the status snippet echoed
 // rides the three explicit id flags (the fifth decision, item 2).
 const FRESH_START_FLAGS = "--repo-id <repoId> --worktree-id <worktreeId> --task-id <taskId>";
@@ -349,6 +373,7 @@ function skillContent(name, overrides = {}) {
 }
 
 function defaultSkillBody(name, { includeGrillRoute = true } = {}) {
+  const ponytail = ponytailProse(name);
   const stages = SKILL_LAUNCHES[name];
   const launches =
     stages.length === 0
@@ -357,25 +382,29 @@ function defaultSkillBody(name, { includeGrillRoute = true } = {}) {
           .map((stage) => {
             const flags =
               name === "grill-with-spec" && stage === "dev-flow" ? ` ${FRESH_START_FLAGS}` : "";
+            const ponytailLaunch =
+              stage === "implement-spec" ? IMPLEMENT_SPEC_PONYTAIL_LAUNCH : "";
             return [
               `Launch ${stage}:`,
               "",
               "```bash",
-              `node "<skill-dir>/scripts/launch-stage.mjs" ${stage} <spec> 'Run the ${stage} skill: read ${stage}/SKILL.md and follow it.'${flags}`,
+              `node "<skill-dir>/scripts/launch-stage.mjs" ${stage} <spec> 'Run the ${stage} skill: read ${stage}/SKILL.md and follow it.${ponytailLaunch}'${flags}`,
               "```",
               "",
             ].join("\n");
           })
           .join("\n");
   if (name === "grill-with-spec") {
-    return `${launches}\n## Handoff rules\n\nThe chain's rules apply:\n\n${RUNNING_CONVERSATION_RULES}\n`;
+    return `${ponytail}${launches}\n## Handoff rules\n\nThe chain's rules apply:\n\n${RUNNING_CONVERSATION_RULES}\n`;
   }
-  if (!["code-review-loop", "babysit-pr"].includes(name) || !includeGrillRoute) return launches;
+  if (!["code-review-loop", "babysit-pr"].includes(name) || !includeGrillRoute) {
+    return `${ponytail}${launches}`;
+  }
   const stepCall =
     name === "babysit-pr"
       ? "Call the Skill tool for `handoff-step` before launching a stage.\n"
       : "";
-  return `${launches}\n${GRILL_ROUTE}${stepCall ? `${stepCall}\n` : ""}`;
+  return `${ponytail}${launches}\n${GRILL_ROUTE}${stepCall ? `${stepCall}\n` : ""}`;
 }
 
 function makeRepo({
@@ -1045,7 +1074,7 @@ test("rejects a decision-forcing route that mentions the grill-session helper on
     makeRepo({
       skillOverrides: {
         "code-review-loop": {
-          body: "Decision-forcing findings route to skills/software-factory/scripts/open-grill-session.mjs.\n",
+          body: `${ponytailProse("code-review-loop")}Decision-forcing findings route to skills/software-factory/scripts/open-grill-session.mjs.\n`,
         },
       },
     })
@@ -1289,10 +1318,11 @@ test("accepts the three-position launch form", () => {
       skillOverrides: {
         "dev-flow": {
           body: [
+            ponytailProse("dev-flow"),
             "Launch the next stage:",
             "",
             "```bash",
-            'node "<skill-dir>/scripts/launch-stage.mjs" implement-spec <spec> \'Run the implement-spec skill.\'',
+            `node "<skill-dir>/scripts/launch-stage.mjs" implement-spec <spec> 'Run the implement-spec skill.${IMPLEMENT_SPEC_PONYTAIL_LAUNCH}'`,
             "```",
             "",
           ].join("\n"),
@@ -1309,10 +1339,17 @@ test("accepts the three-position form followed by id flags", () => {
       skillOverrides: {
         "dev-flow": {
           body: [
+            ponytailProse("dev-flow"),
             "Launch the next stage:",
             "",
             "```bash",
             'node "<skill-dir>/scripts/launch-stage.mjs" dev-flow <spec> \'Run the dev-flow skill.\' --repo-id r --worktree-id w --task-id t',
+            "```",
+            "",
+            "Launch implement-spec:",
+            "",
+            "```bash",
+            `node "<skill-dir>/scripts/launch-stage.mjs" implement-spec <spec> 'Run the implement-spec skill.${IMPLEMENT_SPEC_PONYTAIL_LAUNCH}'`,
             "```",
             "",
           ].join("\n"),
@@ -1332,7 +1369,7 @@ test("accepts the decided Fresh start launch shape with the echoed id triple", (
     "```",
     "",
   ].join("\n");
-  const body = `${decided}\n## Handoff rules\n\nThe chain's rules apply:\n\n${RUNNING_CONVERSATION_RULES}\n`;
+  const body = `${ponytailProse("grill-with-spec")}${decided}\n## Handoff rules\n\nThe chain's rules apply:\n\n${RUNNING_CONVERSATION_RULES}\n`;
   assert.deepEqual(verify(makeRepo({ skillOverrides: { "grill-with-spec": { body } } })), []);
 });
 
@@ -1346,7 +1383,7 @@ test("accepts a Fresh start fence when any dev-flow launch carries the id flags"
     "```",
     "",
   ].join("\n");
-  const body = `${decided}\n## Handoff rules\n\nThe chain's rules apply:\n\n${RUNNING_CONVERSATION_RULES}\n`;
+  const body = `${ponytailProse("grill-with-spec")}${decided}\n## Handoff rules\n\nThe chain's rules apply:\n\n${RUNNING_CONVERSATION_RULES}\n`;
   assert.deepEqual(verify(makeRepo({ skillOverrides: { "grill-with-spec": { body } } })), []);
 });
 
@@ -1445,7 +1482,7 @@ test("accepts a mid-chain launch in grill-with-spec without the id flags", () =>
     "Re-entry resumes without the bootstrap flags:",
     "",
     "```bash",
-    `node "<skill-dir>/scripts/launch-stage.mjs" implement-spec <spec> 'Run the implement-spec skill.'`,
+    `node "<skill-dir>/scripts/launch-stage.mjs" implement-spec <spec> 'Run the implement-spec skill.${IMPLEMENT_SPEC_PONYTAIL_LAUNCH}'`,
     "```",
     "",
   ].join("\n");
@@ -1454,6 +1491,7 @@ test("accepts a mid-chain launch in grill-with-spec without the id flags", () =>
 
 test("accepts a dev-flow launch in a mid-chain skill without the id flags", () => {
   const body = [
+    ponytailProse("code-review-loop"),
     "Launch dev-flow:",
     "",
     "```bash",
@@ -1515,7 +1553,15 @@ test("ignores a prose mention of the helper", () => {
     makeRepo({
       skillOverrides: {
         "dev-flow": {
-          body: "The launch-stage.mjs helper takes the stage, the spec and the pointers.\n",
+          body: [
+            ponytailProse("dev-flow"),
+            "The launch-stage.mjs helper takes the stage, the spec and the pointers.",
+            "",
+            "```bash",
+            `node "<skill-dir>/scripts/launch-stage.mjs" implement-spec <spec> 'Run the implement-spec skill.${IMPLEMENT_SPEC_PONYTAIL_LAUNCH}'`,
+            "```",
+            "",
+          ].join("\n"),
         },
       },
     })
@@ -1553,10 +1599,17 @@ test("accepts a pinned sub-agent spawn that is not a stage launch", () => {
       skillOverrides: {
         "dev-flow": {
           body: [
+            ponytailProse("dev-flow"),
             "Run the test author as a sub-agent:",
             "",
             "```bash",
             piSpawn("DEV_FLOW", "Run the tdd skill."),
+            "```",
+            "",
+            "Launch implement-spec through the pack helper:",
+            "",
+            "```bash",
+            `node "<skill-dir>/scripts/launch-stage.mjs" implement-spec <spec> 'Run the implement-spec skill.${IMPLEMENT_SPEC_PONYTAIL_LAUNCH}'`,
             "```",
             "",
           ].join("\n"),
@@ -1741,6 +1794,69 @@ test("dev-flow's implement-spec launch prompt points at the spec's fix tickets",
   assert.ok(prompt, "dev-flow has an implement-spec launch prompt");
   assert.match(prompt, /fix tickets published as sub-issues of the spec issue/);
   assert.match(prompt, /handoff doc/);
+  assert.match(prompt, /PONYTAIL_SKILL_PATH/);
+  assert.match(prompt, /every implementer sub-agent/);
+});
+
+test("accepts the real pack's ponytail prose in stage instructions", () => {
+  const packDir = resolve(dirname(fileURLToPath(import.meta.url)), "../skills/software-factory");
+  const problems = verify(packDir).filter((problem) => problem.includes("ponytail"));
+  assert.deepEqual(problems, []);
+});
+
+test("rejects dev-flow that omits ponytail stage prose", () => {
+  const problems = verify(
+    makeRepo({
+      skillOverrides: {
+        "dev-flow": {
+          body: defaultSkillBody("dev-flow").replace(
+            /^\*\*Ponytail\*\*:[\s\S]*?must not fail for that reason\.\s*/,
+            ""
+          ),
+        },
+      },
+    })
+  );
+  assert.ok(
+    problems.some((problem) =>
+      problem.includes("dev-flow/SKILL.md: ponytail prose omits")
+    )
+  );
+});
+
+test("rejects grill-with-spec that references PONYTAIL_SKILL_PATH", () => {
+  const problems = verify(
+    makeRepo({
+      skillOverrides: {
+        "grill-with-spec": {
+          body: defaultSkillBody("grill-with-spec").replace(
+            "**Ponytail**: Ponytail is not used in this stage.",
+            "Read PONYTAIL_SKILL_PATH and follow ponytail."
+          ),
+        },
+      },
+    })
+  );
+  assert.ok(
+    problems.some((problem) =>
+      problem.includes(
+        "grill-with-spec/SKILL.md: must not load ponytail (references PONYTAIL_SKILL_PATH)"
+      )
+    )
+  );
+});
+
+test("rejects env-defaults that configures ponytail", () => {
+  const problems = verify(
+    makeRepo({
+      defaultsText: `${DEFAULTS_SOURCE}\nexport const PONYTAIL_LEVEL = "full";\n`,
+    })
+  );
+  assert.ok(
+    problems.some((problem) =>
+      problem.includes("env-defaults.mjs: must not configure ponytail")
+    )
+  );
 });
 
 test("attributes handoff commit sentences to ADR-0023 and the opening flow to ADR-0022", () => {

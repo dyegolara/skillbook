@@ -34,6 +34,8 @@ when the host attached them to this conversation; when the host supplied none,
 say here that the new conversation cannot be opened and stop after the
 handoff.
 
+**Ponytail**: This stage does not load ponytail.
+
 ## Chain rules
 
 - Sub-agents run headless inside their stage's terminal, on the Agent of the

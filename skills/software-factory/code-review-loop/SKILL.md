@@ -36,6 +36,9 @@ explicit `--repo-id/--worktree-id/--task-id` on the chosen launch only when
 the host attached them to this conversation; when the host supplied none, say
 here that the new conversation cannot be opened and stop after the handoff.
 
+**Ponytail**: Ponytail is not used in this stage or in its Standards and Spec
+axis sub-agents.
+
 ## Process
 
 ### 1. Pin the fixed point

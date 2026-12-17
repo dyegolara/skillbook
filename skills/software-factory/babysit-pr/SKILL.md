@@ -38,6 +38,8 @@ helper anchors on the live chain anchor. On a standalone launch, pass explicit
 conversation; when the host supplied none, say here that the new conversation
 cannot be opened and stop after the handoff.
 
+**Ponytail**: This stage does not load ponytail.
+
 ## Signals
 
 Read the signals only by running the pack script — never by eyeballing the PR
@@ -80,7 +82,7 @@ Always react through the chain, on the project's dev-server:
   for `handoff-step`, then launch implement-spec from the shared worktree:
 
   ```bash
-  node "<skill-dir>/scripts/launch-stage.mjs" implement-spec <spec> 'Run the implement-spec skill in this worktree for spec #<n>: read ~/.claude/skills/implement-spec/SKILL.md or ~/.agents/skills/implement-spec/SKILL.md and follow it. Do not call the Skill tool for implement-spec. Read the handoff doc at <path> and the fix ticket #<ticket> for the CI failure on PR <url>.'
+  node "<skill-dir>/scripts/launch-stage.mjs" implement-spec <spec> 'Run the implement-spec skill in this worktree for spec #<n>: read ~/.claude/skills/implement-spec/SKILL.md or ~/.agents/skills/implement-spec/SKILL.md and follow it. Do not call the Skill tool for implement-spec. Read PONYTAIL_SKILL_PATH when it points at a file and follow that skill at level full for the whole stage; when unset or not a file, continue and say ponytail was not loaded. Pass the same instruction to every implementer sub-agent you start. Read the handoff doc at <path> and the fix ticket #<ticket> for the CI failure on PR <url>.'
   ```
 
   When the fix is implemented, hand off with `handoff-step` and launch

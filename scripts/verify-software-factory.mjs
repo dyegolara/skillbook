@@ -68,7 +68,13 @@
  *      on the worktree, taking the first of them, or stopping because a
  *      neighbor has nothing attached — in any spelling, while the stages' own
  *      prescriptive negations stay allowed — or naming the new place as a
- *      session, terminal, or tab.
+ *      session, terminal, or tab;
+ *  13. ponytail (spec #347): dev-flow loads PONYTAIL_SKILL_PATH at level full;
+ *      implement-spec launch prompts in dev-flow and babysit-pr carry the same
+ *      instruction and delegate it to implementer sub-agents; grill-with-spec
+ *      and code-review-loop state ponytail is off (axis sub-agents included);
+ *      create-pr and babysit-pr do not load it; no ponytail field in
+ *      env-defaults.mjs or the dev-env contract artifact.
  */
 import { existsSync, readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
@@ -459,6 +465,7 @@ export function verifySoftwareFactoryPack(packDir) {
   checkWakeMechanism(problems, packDir);
   checkHandoffRules(problems, packDir);
   checkRunningConversationFlow(problems, packDir);
+  checkPonytailProse(problems, packDir, repoRoot);
   checkCreatePrHandoff(problems, packDir);
 
   if (!existsSync(join(packDir, "README.md"))) {
@@ -1129,6 +1136,149 @@ function checkRunningConversationFlow(problems, packDir) {
       problems.push(
         `${label}: running-conversation flow names the new place as a session, a terminal, or a tab`
       );
+    }
+  }
+}
+
+const PONYTAIL_DEV_FLOW_REQUIRED = [
+  "PONYTAIL_SKILL_PATH",
+  "level `full`",
+  "whole stage",
+  "ponytail was not loaded",
+  "must not fail",
+];
+
+const PONYTAIL_OFF_STAGE_REQUIRED = {
+  "grill-with-spec": ["Ponytail is not used in this stage"],
+  "code-review-loop": [
+    "Ponytail is not used in this stage",
+    "Standards and Spec axis sub-agents",
+  ],
+};
+
+const PONYTAIL_NO_LOAD_PHRASE = "does not load ponytail";
+
+const PONYTAIL_IMPLEMENT_SPEC_LAUNCH_SKILLS = ["dev-flow", "babysit-pr"];
+
+const PONYTAIL_LAUNCH_PROMPT_REQUIRED = [
+  "PONYTAIL_SKILL_PATH",
+  "level full",
+  "ponytail was not loaded",
+  "every implementer sub-agent",
+];
+
+const PONYTAIL_OFF_SKILLS = ["grill-with-spec", "code-review-loop"];
+
+function implementSpecLaunchPrompts(text) {
+  const prompts = [];
+  const pattern = /launch-stage\.mjs" implement-spec <spec> '([^']*)'/g;
+  let match;
+  while ((match = pattern.exec(text)) !== null) {
+    prompts.push(match[1]);
+  }
+  return prompts;
+}
+
+/** Stage bodies may delegate ponytail to implement-spec only inside launch prompts. */
+function textWithoutImplementSpecLaunchPrompts(text) {
+  return text.replace(/launch-stage\.mjs" implement-spec <spec> '[^']*'/g, "");
+}
+
+/**
+ * Ponytail loads only in dev-flow and implement-spec (via launch prompts).
+ * Grill and code-review-loop must not reference PONYTAIL_SKILL_PATH; create-pr
+ * and babysit-pr state they do not load ponytail. No contract or DEFAULTS
+ * field configures it (spec #347).
+ */
+function checkPonytailProse(problems, packDir, repoRoot) {
+  const devFlowLabel = "skills/software-factory/dev-flow/SKILL.md";
+  const devFlowFile = join(packDir, "dev-flow", "SKILL.md");
+  if (existsSync(devFlowFile)) {
+    const text = readFileSync(devFlowFile, "utf8");
+    const normalized = text.replace(/\s+/g, " ");
+    for (const phrase of PONYTAIL_DEV_FLOW_REQUIRED) {
+      if (!normalized.includes(phrase.replace(/\s+/g, " "))) {
+        problems.push(`${devFlowLabel}: ponytail prose omits "${phrase}"`);
+      }
+    }
+    const launchPrompts = implementSpecLaunchPrompts(text);
+    if (launchPrompts.length === 0) {
+      problems.push(`${devFlowLabel}: missing an implement-spec launch prompt`);
+    }
+    for (const prompt of launchPrompts) {
+      const launchNorm = prompt.replace(/\s+/g, " ");
+      for (const phrase of PONYTAIL_LAUNCH_PROMPT_REQUIRED) {
+        if (!launchNorm.includes(phrase.replace(/\s+/g, " "))) {
+          problems.push(
+            `${devFlowLabel}: implement-spec launch prompt omits ponytail phrase "${phrase}"`
+          );
+        }
+      }
+    }
+  }
+
+  for (const skill of PONYTAIL_OFF_SKILLS) {
+    const label = `skills/software-factory/${skill}/SKILL.md`;
+    const file = join(packDir, skill, "SKILL.md");
+    if (!existsSync(file)) continue;
+    const text = readFileSync(file, "utf8");
+    const normalized = text.replace(/\s+/g, " ");
+    for (const phrase of PONYTAIL_OFF_STAGE_REQUIRED[skill]) {
+      if (!normalized.includes(phrase.replace(/\s+/g, " "))) {
+        problems.push(`${label}: ponytail prose omits "${phrase}"`);
+      }
+    }
+    if (textWithoutImplementSpecLaunchPrompts(text).includes("PONYTAIL_SKILL_PATH")) {
+      problems.push(`${label}: must not load ponytail (references PONYTAIL_SKILL_PATH)`);
+    }
+  }
+
+  for (const skill of ["create-pr", "babysit-pr"]) {
+    const label = `skills/software-factory/${skill}/SKILL.md`;
+    const file = join(packDir, skill, "SKILL.md");
+    if (!existsSync(file)) continue;
+    const text = readFileSync(file, "utf8");
+    if (!text.includes(PONYTAIL_NO_LOAD_PHRASE)) {
+      problems.push(`${label}: ponytail prose omits "${PONYTAIL_NO_LOAD_PHRASE}"`);
+    }
+  }
+
+  for (const skill of PONYTAIL_IMPLEMENT_SPEC_LAUNCH_SKILLS) {
+    if (skill === "dev-flow") continue;
+    const label = `skills/software-factory/${skill}/SKILL.md`;
+    const file = join(packDir, skill, "SKILL.md");
+    if (!existsSync(file)) continue;
+    const text = readFileSync(file, "utf8");
+    const launchPrompts = implementSpecLaunchPrompts(text);
+    if (launchPrompts.length === 0) {
+      problems.push(`${label}: missing an implement-spec launch prompt`);
+      continue;
+    }
+    for (const prompt of launchPrompts) {
+      const launchNorm = prompt.replace(/\s+/g, " ");
+      for (const phrase of PONYTAIL_LAUNCH_PROMPT_REQUIRED) {
+        if (!launchNorm.includes(phrase.replace(/\s+/g, " "))) {
+          problems.push(
+            `${label}: implement-spec launch prompt omits ponytail phrase "${phrase}"`
+          );
+        }
+      }
+    }
+  }
+
+  const defaultsPath = join(packDir, "scripts", "env-defaults.mjs");
+  if (existsSync(defaultsPath)) {
+    const defaultsText = readFileSync(defaultsPath, "utf8");
+    if (/ponytail|PONYTAIL/i.test(defaultsText)) {
+      problems.push(`${DEFAULTS_FILE}: must not configure ponytail`);
+    }
+  }
+
+  const contractPath = join(repoRoot, "contracts", "dev-env.contract.json");
+  if (existsSync(contractPath)) {
+    const contractText = readFileSync(contractPath, "utf8");
+    if (/ponytail|PONYTAIL/i.test(contractText)) {
+      problems.push("contracts/dev-env.contract.json: must not configure ponytail");
     }
   }
 }
