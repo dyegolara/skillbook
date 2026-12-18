@@ -23,6 +23,8 @@
  */
 import http from "node:http";
 import { readFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { attachKeplerFakeWebSocket } from "./kepler_fake_ws.mjs";
 
 /** The script file an injected `bash '<path>'` line names, shell-unquoted. */
 function injectedScriptPath(input) {
@@ -81,11 +83,25 @@ export async function startFakeKeplerApi({
           const injected = String(body?.input ?? "");
           const previous = scrollback.get(body?.terminalId) ?? "";
           const sentinel = sentinelOf(injected);
-          scrollback.set(body?.terminalId, sentinel ? `${previous}${injected}\r\n${sentinel}\r\n` : previous + injected);
+          const scriptPath = injectedScriptPath(injected);
+          if (scriptPath !== null && terminalEnv.INTEGRATION_EXECUTE_SCRIPT === "1") {
+            spawnSync("bash", [scriptPath], {
+              env: { ...process.env, ...terminalEnv },
+              encoding: "utf8",
+              timeout: 120_000,
+            });
+          }
+          if (scriptPath !== null) {
+            scrollback.set(body?.terminalId, sentinel ? `${previous}${injected}\r\n${sentinel}\r\n` : previous + injected);
+          } else {
+            scrollback.set(body?.terminalId, sentinel ? `${previous}${injected}\r\n${sentinel}\r\n` : previous + injected);
+          }
           return send(null);
         }
         if (route === "GET /terminal/buffer") {
-          return send(scrollback.get(url.searchParams.get("terminalId")) ?? "");
+          response.writeHead(404, { "content-type": "application/json" });
+          response.end(JSON.stringify({ error: "Not Found" }));
+          return;
         }
         if (route === "POST /terminal/close") return send(null);
         if (route === "POST /agent/sessions") return send({ sessionId });
@@ -103,6 +119,32 @@ export async function startFakeKeplerApi({
         response.end(JSON.stringify({ error: error.message }));
       }
     });
+  });
+
+  attachKeplerFakeWebSocket(server, {
+    onConnection(send, onMessage) {
+      send({
+        type: "_hello",
+        data: { build: { buildId: "fake", version: "fake" }, credentialEpoch: "fake:0", accepted: {} },
+      });
+      onMessage((raw) => {
+        let msg;
+        try {
+          msg = JSON.parse(raw);
+        } catch {
+          return;
+        }
+        if (msg?.type !== "terminal.attachView") return;
+        const { requestId, terminalId, request } = msg.data ?? {};
+        if (typeof requestId !== "string" || typeof terminalId !== "string") return;
+        void request;
+        send({ type: "terminal.attachView.result", data: { requestId } });
+        const text = scrollback.get(terminalId) ?? "";
+        if (text !== "") {
+          send({ type: "terminal-output-v2", data: { terminalId, text } });
+        }
+      });
+    },
   });
 
   await new Promise((resolve, reject) => {

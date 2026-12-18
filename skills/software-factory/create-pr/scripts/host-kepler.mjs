@@ -15,6 +15,7 @@ import {
   sleep,
   stripAnsi,
 } from "./host-place.mjs";
+import { readTerminalPlaceText } from "./kepler-ws-place-text.mjs";
 import {
   VERIFY_MAX_RELAUNCHES,
   VERIFY_POLL_INTERVAL_MS,
@@ -56,20 +57,37 @@ export function keplerAdapterId(agent, consequence) {
 
 
 /**
- * Read the terminal's scrollback: `GET /terminal/buffer` returns the text as a
- * bare JSON string with ANSI escapes. A non-string body is a hard error — an
- * empty or malformed read must never pass as "sentinel absent" and trigger a
- * relaunch against a terminal the helper cannot actually see.
+ * Read the terminal's place text. Current Kepler returns 404 on
+ * `GET /terminal/buffer`; then the adapter reads over `/ws` (ADR-0027). Older
+ * fakes that still answer the buffer route keep working in unit tests. A
+ * non-string body is a hard error — it must never pass as "sentinel absent".
  */
-export async function readTerminalBuffer({ apiBase, fetchImpl = fetch, terminalId }) {
-  const body = await requestJson(
-    fetchImpl,
-    `${apiBase}/terminal/buffer?terminalId=${encodeURIComponent(terminalId)}`
-  );
-  if (typeof body !== "string") {
-    throw new Error(`Kepler terminal buffer for ${terminalId} was not a JSON string`);
+export async function readTerminalBuffer({ apiBase, fetchImpl = fetch, terminalId, WebSocketImpl }) {
+  const url = `${apiBase}/terminal/buffer?terminalId=${encodeURIComponent(terminalId)}`;
+  let response;
+  try {
+    response = await fetchImpl(url);
+  } catch (cause) {
+    throw new ConnectionError(cause?.message ?? String(cause), { cause });
   }
-  return stripAnsi(body);
+  if (response.ok) {
+    const text = await response.text();
+    const body = text === "" ? null : JSON.parse(text);
+    if (typeof body !== "string") {
+      throw new Error(`Kepler terminal buffer for ${terminalId} was not a JSON string`);
+    }
+    return stripAnsi(body);
+  }
+  if (response.status === 404) {
+    return readTerminalPlaceText({
+      apiBase,
+      terminalId,
+      WebSocketImpl,
+      timeoutMs: VERIFY_TIMEOUT_MS,
+      pollIntervalMs: VERIFY_POLL_INTERVAL_MS,
+    });
+  }
+  throw new Error(`GET ${url} -> HTTP ${response.status}`);
 }
 
 /**
