@@ -1,5 +1,15 @@
 # Changelog
 
+## 3.2.0
+
+- **Mux integration suite** (#359–#365, ADR-0025–0028): `npm run test:integration`
+  runs chain place operations across hc, Kepler, and no host with a mux filter
+  (`hc`, `kepler`, `none`; default all three). The Kepler adapter reads place
+  text over `/ws`; lab probes use throwaway servers and skip when env is unset.
+  The xai stub agent (`grok` on `PATH`) and nine flow scenarios run unattended.
+  `npm run smoke:grok` launches one real Grok Build invocation by hand, outside
+  CI and the suite.
+
 ## 3.1.0
 
 - **Ponytail load** (#347, #346): `dev-flow` reads `PONYTAIL_SKILL_PATH` and

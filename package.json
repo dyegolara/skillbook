@@ -1,6 +1,6 @@
 {
   "name": "skillbook",
-  "version": "3.1.0",
+  "version": "3.2.0",
   "private": true,
   "description": "Dojo Mojo's skillbook — agent skills: own skills, the software-factory chain pack, the ported pstack pack, and referenced skills published to npm and skills.sh.",
   "type": "module",
@@ -18,6 +18,8 @@
     "install:pstack": "npm --prefix skills/pstack/poteto-mode/scripts ci --no-audit --no-fund && node --input-type=module -e \"import('./skills/pstack/poteto-mode/scripts/bootstrap.ts').then(({ writeInstallKey }) => writeInstallKey('full'))\"",
     "test:pstack": "npm run install:pstack && npm --prefix skills/pstack/poteto-mode/scripts test",
     "typecheck:pstack": "npm run install:pstack && npm --prefix skills/pstack/poteto-mode/scripts run typecheck",
+    "test:integration": "node --test skills/software-factory/integration/mux-integration.test.mjs",
+    "smoke:grok": "node skills/software-factory/scripts/smoke-real-grok.mjs",
     "test": "npm run test:copilot-review-smart && npm run test:scripts && npm run test:pstack",
     "harness:copilot-review-smart": "node skills/engineering/copilot-review-smart/harness/run_fixture.mjs",
     "harness:software-factory": "node skills/software-factory/harness/run_fixture.mjs"

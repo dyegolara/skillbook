@@ -42,6 +42,17 @@ already on, and the stage does not stop to ask permission to commit. The user
 enters at the first skill only.
 _Avoid_: pipeline, workflow.
 
+**Place**:
+The new conversation a stage opens for the next assistant, in whatever is
+hosting this one. Skillbook does not name that place after the program that
+opened it (ADR-0022).
+_Avoid_: session, terminal, tab
+
+**Stub agent**:
+A local program the suite launches in place of a model. It prints, writes
+a handoff file, and exits. It is not a provider (ADR-0026).
+_Avoid_: fake provider, mock agent
+
 **Effort**:
 The reasoning effort of one stage on one slot. When that slot sends it, the
 launch passes it through the Agent's effort surface — the row's effort flag,
