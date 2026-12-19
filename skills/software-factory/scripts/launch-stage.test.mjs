@@ -2766,6 +2766,55 @@ exit 0
   }
 });
 
+test("a usage limit with no parsed reset on the last slot waits 30 minutes then retries", () => {
+  const dir = mkdtempSync(join(tmpdir(), "launch-stage-limit-noreset-"));
+  const log = join(dir, "events.log");
+  const count = join(dir, "pi.count");
+  writeStub(
+    dir,
+    "pi",
+    `#!/bin/sh
+n=0
+[ -f ${shellQuote(count)} ] && n=$(cat ${shellQuote(count)})
+n=$((n + 1))
+echo "$n" > ${shellQuote(count)}
+echo "pi attempt $n" >> ${shellQuote(log)}
+if [ "$n" -eq 1 ]; then
+  echo "rate limit exceeded"
+  exit 1
+fi
+exit 0
+`
+  );
+  writeStub(dir, "sleep", `#!/bin/sh\necho "sleep $1" >> ${shellQuote(log)}\nexit 0\n`);
+  writeStub(
+    dir,
+    "node",
+    `#!/bin/sh
+case "$1" in
+  *usage-limit*|*stalled-marker*) exec ${shellQuote(process.execPath)} "$@" ;;
+esac
+exit 0
+`
+  );
+  const env = { ...process.env, PATH: `${dir}:${process.env.PATH}`, CHAIN_NODE: "node", CHAIN_SLEEP: "sleep" };
+  try {
+    const result = runWrapper("dev-flow", "55", "pointers", env, { workBegunSeconds: 60 });
+    assert.equal(result.status, 0);
+    assert.ok(result.stdout.includes("WAITING: chain #55 dev-flow on openrouter usage limit until"));
+    assert.ok(readFileSync(log, "utf8").includes("sleep 1800"));
+    assert.deepEqual(
+      readFileSync(log, "utf8")
+        .trim()
+        .split("\n")
+        .filter((line) => line.startsWith("pi ")),
+      ["pi attempt 1", "pi attempt 2"]
+    );
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test("a usage limit on the last slot prints WAITING and retries after CHAIN_SLEEP", () => {
   const dir = mkdtempSync(join(tmpdir(), "launch-stage-limit-"));
   const log = join(dir, "events.log");

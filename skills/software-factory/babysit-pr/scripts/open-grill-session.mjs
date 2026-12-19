@@ -55,9 +55,38 @@ import {
   resolveModel,
   resolveProviderSlots,
 } from "./env-defaults.mjs";
+import { fileURLToPath } from "node:url";
 import { chooseHost } from "./host-place.mjs";
 
 /** @typedef {import("./launch-stage.mjs").TaskIds} TaskIds */
+
+/** Handoff path embedded in a decision-forcing re-entry prompt, if present. */
+export function extractGrillHandoffPath(prompt) {
+  const match = String(prompt).match(/Read the handoff doc at ([^\s,']+)/i);
+  return match?.[1];
+}
+
+/** Stall-marker fields for a grill `name_taken` that still ends hc launch. */
+export function grillStallMarkerDeps({ spec, prompt, worktreePath, env = process.env, deps = {} }) {
+  if (deps.stallHandoffPath || deps.stallResumeCommand) {
+    return {
+      stallHandoffPath: deps.stallHandoffPath,
+      stallResumeCommand: deps.stallResumeCommand,
+    };
+  }
+  const handoffPath = extractGrillHandoffPath(prompt);
+  if (handoffPath) return { stallHandoffPath: handoffPath };
+  const assignments = Object.entries(runPinEnvironment(env))
+    .map(([name, value]) => `${name}=${shellQuote(value)}`)
+    .join(" ");
+  const script = fileURLToPath(new URL("./open-grill-session.mjs", import.meta.url));
+  return {
+    stallResumeCommand:
+      `cd ${shellQuote(worktreePath)} && ` +
+      `${assignments ? `export ${assignments} && ` : ""}` +
+      `node ${shellQuote(script)} ${spec} '<re-entry prompt from the stalled code-review-loop output>'`,
+  };
+}
 
 /**
  * The grill's resolved pin: the grill stage's model and effort from
@@ -156,7 +185,18 @@ export async function openGrillSession({ spec, prompt, flags, deps = {} }) {
   if (kind === "injected") return deps.host.wake({ kind: "grill", spec, prompt: reEntryPrompt, label });
   if (kind === "hc") {
     const { deliverHcGrillSession } = await import("./host-hc.mjs");
-    return deliverHcGrillSession({ spec, label, prompt: reEntryPrompt, deps: { ...deps, write } });
+    const worktreePath = deps.worktreePath ?? process.cwd();
+    return deliverHcGrillSession({
+      spec,
+      label,
+      prompt: reEntryPrompt,
+      deps: {
+        ...deps,
+        write,
+        worktreePath,
+        ...grillStallMarkerDeps({ spec, prompt: reEntryPrompt, worktreePath, env: deps.env, deps }),
+      },
+    });
   }
   if (kind === "none") {
     const paused = { path: "pause", label, reason: "no multiplexer is hosting this conversation" };

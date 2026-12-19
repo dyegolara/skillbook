@@ -349,6 +349,89 @@ test("prepareHcPlaceName does not write a stall marker when a bare shell is free
   assert.throws(() => readFileSync(stalledMarkerPath(worktreePath, "55"), "utf8"), /ENOENT/);
 });
 
+test("openHcNotice writes a grill stall marker with handoff path on name_taken", async () => {
+  const worktreePath = mkdtempSync(join(tmpdir(), "host-hc-grill-stall-"));
+  const handoff = "/tmp/grill-handoff.json";
+  const prompt = `Re-enter grill: Read the handoff doc at ${handoff} and the review report.`;
+  const runner = async (argv) => {
+    if (argv[0] === "get" && argv[1] === "t-host") {
+      return { status: 0, stdout: JSON.stringify({ labels: { "herdr.space": "space-1" } }) };
+    }
+    if (argv[0] === "get") {
+      return {
+        status: 0,
+        stdout: JSON.stringify({
+          address: "t1",
+          state: "live",
+          foreground: { argv: ["bash", "/tmp/skillbook-chain-xyz/launch.sh"] },
+        }),
+      };
+    }
+    return { status: 0, stdout: "{}" };
+  };
+  await assert.rejects(
+    () =>
+      openHcNotice({
+        kind: "grill",
+        spec: "55",
+        label: "chain #55: grill-with-spec",
+        prompt,
+        deps: {
+          hcRunner: runner,
+          worktreePath,
+          env: { HC_TERMINAL_ID: "t-host", DEV_ENV_PROVIDER: "openrouter" },
+          stallHandoffPath: handoff,
+        },
+      }),
+    /name_taken/
+  );
+  const marker = JSON.parse(readFileSync(stalledMarkerPath(worktreePath, "55"), "utf8"));
+  assert.equal(marker.stage, "grill-with-spec");
+  assert.equal(marker.handoffPath, handoff);
+});
+
+test("openHcNotice writes a wake stall marker with resume command on name_taken", async () => {
+  const worktreePath = mkdtempSync(join(tmpdir(), "host-hc-wake-stall-"));
+  const resume = "cd /work && node launch-stage.mjs dev-flow 55 pointers";
+  const runner = async (argv) => {
+    if (argv[0] === "get" && argv[1] === "t-host") {
+      return { status: 0, stdout: JSON.stringify({ labels: { "herdr.space": "space-1" } }) };
+    }
+    if (argv[0] === "get") {
+      return {
+        status: 0,
+        stdout: JSON.stringify({
+          address: "t1",
+          state: "live",
+          foreground: { argv: ["bash", "/tmp/skillbook-chain-abc/launch.sh"] },
+        }),
+      };
+    }
+    return { status: 0, stdout: "{}" };
+  };
+  await assert.rejects(
+    () =>
+      openHcNotice({
+        kind: "wake",
+        spec: "55",
+        stage: "dev-flow",
+        label: "chain #55: wake — dev-flow",
+        prompt: "wake notice",
+        agent: "pi",
+        deps: {
+          hcRunner: runner,
+          worktreePath,
+          env: { HC_TERMINAL_ID: "t-host" },
+          stallResumeCommand: resume,
+        },
+      }),
+    /name_taken/
+  );
+  const marker = JSON.parse(readFileSync(stalledMarkerPath(worktreePath, "55"), "utf8"));
+  assert.equal(marker.stage, "dev-flow");
+  assert.equal(marker.resumeCommand, resume);
+});
+
 test("openHcNotice starts the grill with the first filled fallback slot pins", async () => {
   const calls = [];
   const runner = async (argv) => {

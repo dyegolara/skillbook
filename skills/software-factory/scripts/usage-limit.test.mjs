@@ -54,3 +54,16 @@ test("a past reset still yields a short retry when cap remains", () => {
   const seconds = computeUsageLimitWaitSeconds({ resetIso, nowMs, waitedSeconds: 0 });
   assert.equal(seconds, 1);
 });
+
+test("a recognised limit with no parsed reset waits 30 minutes when the cap remains", () => {
+  const output = "HTTP 402 payment required";
+  const match = classifyUsageLimit("opencode", output);
+  assert.equal(match.limit, true);
+  assert.equal(match.resetIso, null);
+  const seconds = computeUsageLimitWaitSeconds({
+    resetIso: match.resetIso,
+    nowMs: Date.parse("2026-01-01T00:00:00Z"),
+    waitedSeconds: 0,
+  });
+  assert.equal(seconds, 30 * 60);
+});
