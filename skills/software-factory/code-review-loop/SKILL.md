@@ -76,13 +76,25 @@ before spawning reviewers.
 
 ### 2. Review
 
-Call the Skill tool for `code-review` with the fixed point. It runs the
-Standards and Spec axes as parallel sub-agents — fresh context every round —
-and reports them side by side. Keep the axes separate: do not merge or rerank
-their findings before the coordinator aggregates them. The coordinator drops
-findings that repeat its ledger and does not re-raise findings it closed or
-the maintainer decided. It checks that earlier findings are fixed on the
-branch before opening new ones.
+**Round 1** reviews the whole branch diff against the fixed point, as today.
+
+**From round 2 on** the coordinator first checks whether each **open** finding
+from the previous round's report is fixed on the branch, then scopes **new**
+review work to the **delta since the last reviewed HEAD** (the commit the
+previous round recorded). The merge-base with `origin/main` stays the outer
+fixed point; the delta is `git diff <last-reviewed-head>...HEAD`.
+
+A new finding in code that **did not change** since the last reviewed HEAD is
+recorded in the report as a **follow-up** — file a separate issue labelled
+`follow-up`, not a dev-flow fix ticket — unless it is a **correctness,
+security, or data-loss** defect, which still routes as a normal finding.
+
+Call the Skill tool for `code-review` with the fixed point and, from round 2,
+pass the delta ref and the previous report path so the axes honor the scope
+above. The Standards and Spec sub-agents start fresh every round. Keep the
+axes separate: do not merge or rerank their findings before the coordinator
+aggregates them. The coordinator drops findings that repeat its ledger and
+does not re-raise findings it closed or the maintainer decided.
 
 ### 3. Write the review report
 

@@ -27,6 +27,13 @@ report lists open, fixed, and dropped findings from every earlier round. When th
 reviewer conversation is gone, the next round starts a fresh coordinator that
 reads the earlier reports and says so.
 
+From round 2 on (spec #367 decision 5), the coordinator checks each open finding
+of the previous report, then reviews the delta since the last reviewed HEAD. A new
+finding in unchanged code is recorded as a follow-up issue labelled `follow-up`,
+not a fix ticket, unless it is a correctness, security, or data-loss defect.
+Round 1 still reviews the whole branch diff against the merge-base. The
+three-rounds-same-finding stall rule is unchanged; no round cap is added.
+
 Routes from `code-review-loop` to `dev-flow`, `create-pr`, and `grill-with-spec`
 still open a new conversation. Every other stage still opens a new conversation.
 This is the only exception to ADR-0022.

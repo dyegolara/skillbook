@@ -5,6 +5,7 @@
  * The retry wrapper, the slot commands, and the sentinel text live here.
  * Host modules open the place. They do not carry a second copy of this script.
  */
+import { execPath } from "node:process";
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -294,14 +295,19 @@ export function buildRetryWrapper(
     .join(" ");
   const sleepCases = RETRY_SLEEPS_SECONDS.map((seconds, index) => `${index + 1}) sleep ${seconds};;`).join(" ");
   const providerFailure = "printf '%s\\n' \"FAILED: provider '$chain_provider': $chain_reason\"; ";
+  const nodeBin = "$NODE_BIN";
+  const usageLimitCli = shellQuote(fileURLToPath(new URL("./usage-limit.mjs", import.meta.url)));
+  const stalledCli = shellQuote(fileURLToPath(new URL("./stalled-marker.mjs", import.meta.url)));
   const marker = [
+    `${nodeBin} ${stalledCli} write --worktree ${shellQuote(worktreePath)} --spec ${spec} --stage ${shellQuote(stage)} --reason retries-exhausted --resume ${shellQuote(resumeCommand)}; `,
     `printf '%s\\n' \"FAILED: ${chainCore(spec, stage)} gave up on provider '$chain_provider'\"; `,
     `printf '%s\\n' \"FAILED: launch error: $chain_reason\"; `,
     `printf '%s\\n' ${shellQuote(`FAILED: resume with: ${resumeCommand}`)}; `,
-    `node ${shellQuote(wakeHelperPath())} ${stage} ${spec} ${shellQuote(resumeCommand)} ` +
+    `${nodeBin} ${shellQuote(wakeHelperPath())} ${stage} ${spec} ${shellQuote(resumeCommand)} ` +
       `--agent "$chain_agent" --outcome "$chain_outcome";`,
   ].join("");
   return (
+    `NODE_BIN="\${CHAIN_NODE:-${shellQuote(execPath)}}"; ` +
     `printf '%s\\n' ${shellQuote(sentinel)}; ` +
     `${assignments ? `export ${assignments}; ` : ""}` +
     `chain_slot=1; chain_total=${slots.length}; chain_outcome=0; chain_status=1; chain_reason=''; ` +
@@ -313,10 +319,29 @@ export function buildRetryWrapper(
     'if [ -n "$chain_problem" ]; then ' +
     "chain_status=1; chain_reason=$chain_problem; chain_outcome=$chain_slot_step; " +
     "else " +
-    "chain_begun=0; " +
+    "chain_begun=0; chain_waited=0; " +
     `chain_attempt=1; while [ "$chain_attempt" -le ${RETRY_ATTEMPTS} ]; do ` +
     "chain_started=$(date +%s); " +
-    'eval "$chain_command"; chain_status=$?; ' +
+    'chain_mix=$(mktemp "${TMPDIR:-/tmp}/skillbook-chain.XXXXXX"); ' +
+    'eval "$chain_command" >"$chain_mix" 2>&1; chain_status=$?; cat "$chain_mix"; ' +
+    `chain_limit=$(${nodeBin} ${usageLimitCli} classify --agent "$chain_agent" <"$chain_mix"); rm -f "$chain_mix"; ` +
+    'if echo "$chain_limit" | grep -q \'"limit":true\'; then ' +
+    'if [ "$chain_slot" -lt "$chain_total" ]; then chain_reason="usage limit on $chain_provider"; chain_outcome=$chain_slot_step; break; fi; ' +
+    'while :; do ' +
+    `chain_reset=$(printf '%s' "$chain_limit" | ${nodeBin} -e 'const j=JSON.parse(require("fs").readFileSync(0,"utf8"));process.stdout.write(j.resetIso===null?"null":j.resetIso)'); ` +
+    `chain_sleep=$(${nodeBin} ${usageLimitCli} compute-wait --reset "$chain_reset" --now-ms $(($(date +%s)*1000)) --waited "$chain_waited" 2>/dev/null || echo 0); ` +
+    '[ "$chain_sleep" -le 0 ] && { chain_reason="usage limit cap on $chain_provider"; chain_outcome=$chain_retries_exhausted; break 2; }; ' +
+    `chain_until=$(${nodeBin} -e 'process.stdout.write(new Date(Date.now()+Number(process.argv[1])*1000).toISOString())' "$chain_sleep"); ` +
+    `printf '%s\\n' "WAITING: chain #${spec} ${stage} on $chain_provider usage limit until $chain_until"; ` +
+    '${CHAIN_SLEEP:-sleep} "$chain_sleep"; chain_waited=$((chain_waited + chain_sleep)); ' +
+    'chain_mix=$(mktemp -t skillbook-chain); eval "$chain_command" >"$chain_mix" 2>&1; chain_status=$?; cat "$chain_mix"; ' +
+    `[ "$chain_status" -eq 0 ] && { rm -f "$chain_mix"; chain_outcome=$chain_success; break 2; }; ` +
+    `chain_limit=$(${nodeBin} ${usageLimitCli} classify --agent "$chain_agent" <"$chain_mix"); rm -f "$chain_mix"; ` +
+    'echo "$chain_limit" | grep -q \'"limit":true\' || { chain_reason="exited $chain_status after usage-limit wait"; break; }; ' +
+    "done; " +
+    '[ "$chain_outcome" -eq "$chain_success" ] && break; ' +
+    "[ \"$chain_outcome\" -eq \"$chain_slot_step\" ] && break; " +
+    "fi; " +
     '[ "$chain_status" -eq 0 ] && { chain_outcome=$chain_success; break; }; ' +
     'chain_elapsed=$(( $(date +%s) - chain_started )); ' +
     `if [ "$chain_begun" -eq 0 ] && [ "$chain_elapsed" -lt ${workBegunSeconds} ]; then ` +

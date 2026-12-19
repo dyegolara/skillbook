@@ -155,8 +155,8 @@ export async function openGrillSession({ spec, prompt, flags, deps = {} }) {
   const kind = await chooseHost(deps);
   if (kind === "injected") return deps.host.wake({ kind: "grill", spec, prompt: reEntryPrompt, label });
   if (kind === "hc") {
-    const { openHcNotice } = await import("./host-hc.mjs");
-    return openHcNotice({ kind: "grill", spec, label, prompt: reEntryPrompt, deps: { ...deps, write } });
+    const { deliverHcGrillSession } = await import("./host-hc.mjs");
+    return deliverHcGrillSession({ spec, label, prompt: reEntryPrompt, deps: { ...deps, write } });
   }
   if (kind === "none") {
     const paused = { path: "pause", label, reason: "no multiplexer is hosting this conversation" };

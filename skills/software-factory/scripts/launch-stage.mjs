@@ -169,7 +169,8 @@ async function launchOnHc({ stage, spec, pointers, label, deps }) {
       ? await findHcPlaceByTitle({ label, worktreePath, deps: { ...deps, env, worktreePath } })
       : null;
   const reused = Boolean(existing?.placeId);
-  const openNew = () => openHcPlace({ label, program: ["bash"], deps: { ...deps, env, worktreePath } });
+  const openNew = () =>
+    openHcPlace({ label, program: ["bash"], spec, stage, deps: { ...deps, env, worktreePath } });
   const open = reused ? async () => existing : openNew;
   const place = await open();
   const bufferBaseline = reused

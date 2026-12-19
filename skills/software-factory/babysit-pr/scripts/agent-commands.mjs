@@ -100,6 +100,13 @@ export const AGENT_COMMANDS = {
       ...flag("--thinking", effort),
       pointers,
     ],
+    interactiveArgs: ({ provider, model, effort, pointers }) => [
+      "--provider",
+      provider,
+      ...flag("--model", model),
+      ...flag("--thinking", effort),
+      pointers,
+    ],
   },
   // `opencode run` is the documented non-interactive command. `--model` takes
   // the `provider/model` id, and the row's `flag` shape hook deliberately
@@ -121,6 +128,10 @@ export const AGENT_COMMANDS = {
     args: ({ model, effort, pointers }) => [
       "run",
       // The shape hook folds the slot's Effort into the id, its only carrier.
+      ...flag("--model", model, (id) => (isAbsent(effort) ? id : `${id}#${effort}`)),
+      pointers,
+    ],
+    interactiveArgs: ({ model, effort, pointers }) => [
       ...flag("--model", model, (id) => (isAbsent(effort) ? id : `${id}#${effort}`)),
       pointers,
     ],
@@ -146,6 +157,11 @@ export const AGENT_COMMANDS = {
       ...flag("-c", effort, (value) => `model_reasoning_effort=${value}`),
       pointers,
     ],
+    interactiveArgs: ({ model, effort, pointers }) => [
+      ...flag("--model", model),
+      ...flag("-c", effort, (value) => `model_reasoning_effort=${value}`),
+      pointers,
+    ],
   },
   // `claude -p` prints non-interactively; `--model` sets the model and
   // `--effort` the reasoning effort (low/medium/high/xhigh/max/ultracode).
@@ -158,6 +174,11 @@ export const AGENT_COMMANDS = {
     modelIdFormat: "bare",
     args: ({ model, effort, pointers }) => [
       "-p",
+      ...flag("--model", model),
+      ...flag("--effort", effort),
+      pointers,
+    ],
+    interactiveArgs: ({ model, effort, pointers }) => [
       ...flag("--model", model),
       ...flag("--effort", effort),
       pointers,
@@ -185,6 +206,11 @@ export const AGENT_COMMANDS = {
       ...flag("--effort", effort),
       pointers,
     ],
+    interactiveArgs: ({ model, effort, pointers }) => [
+      ...flag("--model", model),
+      ...flag("--effort", effort),
+      pointers,
+    ],
   },
   // `copilot -p` is the non-interactive prompt mode; `--model` picks the
   // model and `--reasoning-effort` the effort (none/minimal/low/medium/high/
@@ -201,6 +227,11 @@ export const AGENT_COMMANDS = {
       ...flag("--model", model),
       ...flag("--reasoning-effort", effort),
       "-p",
+      pointers,
+    ],
+    interactiveArgs: ({ model, effort, pointers }) => [
+      ...flag("--model", model),
+      ...flag("--reasoning-effort", effort),
       pointers,
     ],
   },
@@ -226,6 +257,13 @@ export const AGENT_COMMANDS = {
       "-q",
       pointers,
     ],
+    interactiveArgs: ({ model, pointers }) => [
+      "chat",
+      "--provider",
+      "nous",
+      ...flag("--model", model),
+      pointers,
+    ],
   },
 };
 
@@ -236,8 +274,7 @@ export const AGENT_COMMANDS = {
  * `provider/model` id, while the row's agent receives the shape its `--model`
  * flag documents. An unknown agent or table format is a hard error.
  */
-export function buildAgentCommand(agent, pin) {
-  const row = AGENT_COMMANDS[agent];
+function buildArgvFromRow(row, agent, pin, shape) {
   if (!row) {
     throw new Error(`unknown agent "${agent}" — expected one of ${AGENTS.join(", ")}`);
   }
@@ -248,5 +285,15 @@ export function buildAgentCommand(agent, pin) {
     );
   }
   const model = isAbsent(pin.model) ? pin.model : format(pin.model, pin.provider);
-  return [row.binary, ...row.args({ ...pin, model })];
+  const build = shape === "interactive" ? row.interactiveArgs ?? row.args : row.args;
+  return [row.binary, ...build({ ...pin, model })];
+}
+
+export function buildAgentCommand(agent, pin) {
+  return buildArgvFromRow(AGENT_COMMANDS[agent], agent, pin, "print");
+}
+
+/** hc grill and wake argv: interactive agent with the prompt on the command line (ADR-0006). */
+export function buildAgentCommandInteractive(agent, pin) {
+  return buildArgvFromRow(AGENT_COMMANDS[agent], agent, pin, "interactive");
 }

@@ -181,8 +181,17 @@ _Avoid_: resume, decision form.
 An unread session on the task, opened on the Agent of the Provider slot the
 stage was on when it gave up, carrying that stage's exact resume command. A
 notice on the task, not a stage: it pins no model or effort. The retry wrapper
-actuates it.
+actuates it. On hc the wake starts that Agent interactively with the wake prompt
+on the argv (never print mode with an empty prompt) and stays open as a visible
+notice.
 _Avoid_: alert, notification (the wake is a session on the task, not a ping).
+
+**Finished place**:
+An hc terminal whose stage has ended and whose foreground is a bare shell with
+no agent and no running launch script. The hc host may send `exit`, wait until
+the terminal is finished, and reuse its name for the next launch of that stage
+(ADR-0025). An agent or running launch script is not a finished place.
+_Avoid_: stale tab, empty session.
 
 ### pstack pack
 

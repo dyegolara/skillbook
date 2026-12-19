@@ -129,6 +129,8 @@ export const PACKAGED_HELPERS = [
   "open-wake-session.mjs",
   "env-defaults.mjs",
   "agent-commands.mjs",
+  "usage-limit.mjs",
+  "stalled-marker.mjs",
 ];
 const ADR_FILE = "docs/adr/0006-chain-skills-cross-model-handoffs.md";
 const PACK_README_FILE = "skills/software-factory/README.md";
@@ -1202,6 +1204,9 @@ const REVIEW_REUSE_REQUIRED = {
     "reviewer conversation is gone",
     "review-*.md",
     "host-none.mjs",
+    "last reviewed HEAD",
+    "labelled `follow-up`",
+    "Round 1",
   ],
   README: [
     REVIEW_REUSE_ADR,
