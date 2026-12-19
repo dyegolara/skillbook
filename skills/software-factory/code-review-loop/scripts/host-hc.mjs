@@ -9,7 +9,7 @@ import { spawn } from "node:child_process";
 import { basename } from "node:path";
 import { realpathSync } from "node:fs";
 import { AGENT_COMMANDS, buildAgentCommandInteractive } from "./agent-commands.mjs";
-import { PROVIDER_AGENTS, resolveEffort, resolveModel, resolveProviderSlots } from "./env-defaults.mjs";
+import { PROVIDER_AGENTS, resolveProviderSlots } from "./env-defaults.mjs";
 import { writeStalledMarker } from "./stalled-marker.mjs";
 
 export const MISSING_SPACE_LINE = "launch-stage: hosting terminal has no herdr.space label";
@@ -169,6 +169,8 @@ export async function prepareHcPlaceName({ label, spec, stage, deps = {} }) {
       spec,
       stage,
       reason: nameTakenError(name),
+      resumeCommand: deps.stallResumeCommand,
+      handoffPath: deps.stallHandoffPath,
     });
   }
   throw new Error(nameTakenError(name));
@@ -203,6 +205,8 @@ export async function openHcPlace({ label, program, spec, stage, deps = {} }) {
           spec,
           stage,
           reason: stderr || nameTakenError(name),
+          resumeCommand: deps.stallResumeCommand,
+          handoffPath: deps.stallHandoffPath,
         });
       }
     }
@@ -259,8 +263,8 @@ export async function openHcNotice({ kind, spec, stage, label, prompt, agent, de
     }
     program = buildAgentCommandInteractive(slot.agent, {
       provider: slot.provider,
-      model: resolveModel("GRILL", env),
-      effort: resolveEffort("GRILL", env),
+      ...(slot.model ? { model: slot.model } : {}),
+      ...(slot.effort ? { effort: slot.effort } : {}),
       pointers: prompt,
     });
   } else {

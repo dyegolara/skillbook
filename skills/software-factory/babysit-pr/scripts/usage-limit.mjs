@@ -10,10 +10,14 @@ import { AGENTS } from "./agent-commands.mjs"; // roster only — patterns stay 
 const RESET_CLAUDE =
   /resets?\s+(?:(\d{1,2}):(\d{2})\s*(am|pm)?\s*\(([^)]+)\)|(\d{4}-\d{2}-\d{2}T[\d:.]+Z))/i;
 
+const HTTP_429_WITH_RESET =
+  /(?:HTTP\s+)?429(?!\d)[^\n]*(?:reset|retry(?:-after)?|rate limit)|rate limit(?:\s+exceeded)?[^\n]*(?:HTTP\s+)?429(?!\d)/i;
+const HTTP_402_LIMIT = /HTTP\s+402(?!\d)|payment required|status:\s*402\b/i;
+
 const PATTERNS = Object.freeze({
-  pi: [{ re: /usage limit|rate limit exceeded|429/i, label: "usage limit" }],
-  opencode: [{ re: /402|payment required|usage limit/i, label: "usage limit" }],
-  codex: [{ re: /usage limit|rate limit|429/i, label: "usage limit" }],
+  pi: [{ re: /usage limit|rate limit exceeded/i, label: "usage limit" }, { re: HTTP_429_WITH_RESET, label: "usage limit" }],
+  opencode: [{ re: HTTP_402_LIMIT, label: "usage limit" }, { re: /usage limit/i, label: "usage limit" }],
+  codex: [{ re: /usage limit|rate limit/i, label: "usage limit" }, { re: HTTP_429_WITH_RESET, label: "usage limit" }],
   "claude-code": [
     {
       re: /You've hit your (5-hour|weekly) limit/i,
@@ -38,8 +42,12 @@ const PATTERNS = Object.freeze({
     },
   ],
   "grok-build": [{ re: /prepaid balance|balance used up|usage limit/i, label: "grok usage limit" }],
-  copilot: [{ re: /usage limit|rate limit|429/i, label: "usage limit" }],
-  hermes: [{ re: /usage limit|rate limit|402|429/i, label: "usage limit" }],
+  copilot: [{ re: /usage limit|rate limit/i, label: "usage limit" }, { re: HTTP_429_WITH_RESET, label: "usage limit" }],
+  hermes: [
+    { re: /usage limit|rate limit/i, label: "usage limit" },
+    { re: HTTP_429_WITH_RESET, label: "usage limit" },
+    { re: HTTP_402_LIMIT, label: "usage limit" },
+  ],
 });
 
 export const USAGE_LIMIT_PATTERNS = PATTERNS;
@@ -89,6 +97,7 @@ export function computeUsageLimitWaitSeconds({ resetIso, nowMs, waitedSeconds })
   }
   const sleepMs = Math.max(0, targetMs - nowMs);
   const sleepSeconds = Math.min(remainingCap, Math.ceil(sleepMs / 1000));
+  if (sleepSeconds === 0 && remainingCap > 0) return 1;
   return sleepSeconds;
 }
 

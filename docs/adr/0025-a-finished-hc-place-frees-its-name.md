@@ -18,4 +18,9 @@ today's hard error so two stages never share one place.
 
 **Consequences**: `host-hc.mjs` implements the check; packaged copies stay
 byte-identical. Decision-forcing grill delivery (spec #367 decision 2) reuses the
-same foreground classification.
+same foreground classification: when the route finds a live grill place whose
+foreground is an Agent TUI, it delivers the re-entry prompt (round report path,
+handoff path, and the instruction to re-enter grill-with-spec) with a forced
+`hc send` into that place instead of failing with `name_taken`; a bare-shell
+grill is freed like any other bare shell and a new interactive grill opens. The
+route prints which terminal holds the grill.

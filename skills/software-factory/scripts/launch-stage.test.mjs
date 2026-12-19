@@ -723,6 +723,13 @@ test("the verification constants are the recorded choices: 250 ms poll, 5000 ms 
 
 // --- the retry wrapper ---
 
+test("the retry wrapper streams stage output while the program runs", () => {
+  const wrapper = buildRetryWrapper("dev-flow", "55", "pointers", WORKTREE_PATH, WRAPPER_ENV);
+  assert.ok(wrapper.includes('eval "$chain_command" 2>&1 | tee "$chain_mix"'));
+  assert.ok(wrapper.includes("chain_status=${PIPESTATUS[0]}"));
+  assert.ok(!wrapper.includes('eval "$chain_command" >"$chain_mix" 2>&1; chain_status=$?; cat "$chain_mix"'));
+});
+
 test("the retry wrapper attempts the command 5 times with doubling sleeps over a 10-minute window", () => {
   const wrapper = buildRetryWrapper("dev-flow", "55", "pointers", WORKTREE_PATH, WRAPPER_ENV);
   assert.equal(RETRY_ATTEMPTS, 5);
@@ -2701,6 +2708,55 @@ test("the injected `bash <file>` line keeps the give-up markers and the wake", (
     assert.ok(result.stdout.startsWith(`${stageSentinel("55", "dev-flow")}\n`));
     assert.ok(result.stdout.includes(`FAILED: resume with: ${resume}\n`));
     assert.ok(wrapperGiveUpIncludesWake(result.stdout));
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("a usage limit on the last slot prints WAITING and retries after CHAIN_SLEEP", () => {
+  const dir = mkdtempSync(join(tmpdir(), "launch-stage-limit-"));
+  const log = join(dir, "events.log");
+  const count = join(dir, "pi.count");
+  writeStub(
+    dir,
+    "pi",
+    `#!/bin/sh
+n=0
+[ -f ${shellQuote(count)} ] && n=$(cat ${shellQuote(count)})
+n=$((n + 1))
+echo "$n" > ${shellQuote(count)}
+echo "pi attempt $n" >> ${shellQuote(log)}
+if [ "$n" -eq 1 ]; then
+  echo "HTTP 429 rate limit exceeded — reset 2099-06-01T12:00:00Z"
+  exit 1
+fi
+exit 0
+`
+  );
+  writeStub(dir, "sleep", `#!/bin/sh\necho "sleep $1" >> ${shellQuote(log)}\nexit 0\n`);
+  writeStub(
+    dir,
+    "node",
+    `#!/bin/sh
+case "$1" in
+  *usage-limit*|*stalled-marker*) exec ${shellQuote(process.execPath)} "$@" ;;
+esac
+exit 0
+`
+  );
+  const env = { ...process.env, PATH: `${dir}:${process.env.PATH}`, CHAIN_NODE: "node", CHAIN_SLEEP: "sleep" };
+  try {
+    const result = runWrapper("dev-flow", "55", "pointers", env, { workBegunSeconds: 60 });
+    assert.equal(result.status, 0);
+    assert.ok(result.stdout.includes("WAITING: chain #55 dev-flow on openrouter usage limit until"));
+    assert.ok(readFileSync(log, "utf8").includes("sleep "));
+    assert.deepEqual(
+      readFileSync(log, "utf8")
+        .trim()
+        .split("\n")
+        .filter((line) => line.startsWith("pi ")),
+      ["pi attempt 1", "pi attempt 2"]
+    );
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

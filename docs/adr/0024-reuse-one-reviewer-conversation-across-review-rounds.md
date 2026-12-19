@@ -39,7 +39,9 @@ reports the stall.
 
 Routes from `code-review-loop` to `dev-flow`, `create-pr`, and `grill-with-spec`
 still open a new conversation. Every other stage still opens a new conversation.
-This is the only exception to ADR-0022.
+Reviewer reuse on hc and Kepler, and decision-forcing grill delivery into a
+live Agent grill on hc (spec #367 decision 2, ADR-0025), are the exceptions to
+ADR-0022.
 
 **Considered options**:
 

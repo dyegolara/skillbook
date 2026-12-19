@@ -181,8 +181,10 @@ _Avoid_: blocking finding, critical finding.
 
 **Loop pause**:
 The state of a chain while `grill-with-spec` waits on the user over
-decision-forcing findings. The chain resumes when grill-with-spec hands
-off to dev-flow.
+decision-forcing findings. On hc, a decision-forcing route delivers the
+re-entry prompt into a live Agent grill place as a new turn, or frees a
+bare-shell grill holder and opens a new interactive grill with the same
+name. The chain resumes when grill-with-spec hands off to dev-flow.
 _Avoid_: loop stop, halt.
 
 **Fresh start**:

@@ -159,8 +159,10 @@ async function launchOnInjectedHost({ stage, spec, pointers, label, deps }) {
 async function launchOnHc({ stage, spec, pointers, label, deps }) {
   const { MISSING_SPACE_LINE, findHcPlaceByTitle, hcClose, hcRead, hcSend, openHcPlace } =
     await import("./host-hc.mjs");
+  const { buildResumeCommand } = await import("./chain-wrapper.mjs");
   const env = deps.env ?? process.env;
   const worktreePath = deps.worktreePath ?? process.cwd();
+  const stallResumeCommand = buildResumeCommand({ stage, spec, pointers, worktreePath, env });
   const sentinel = stageSentinel(spec, stage);
   const scriptPath = writeLaunchScript(stage, spec, pointers, worktreePath, env);
   const input = buildTerminalInput(scriptPath);
@@ -170,7 +172,13 @@ async function launchOnHc({ stage, spec, pointers, label, deps }) {
       : null;
   const reused = Boolean(existing?.placeId);
   const openNew = () =>
-    openHcPlace({ label, program: ["bash"], spec, stage, deps: { ...deps, env, worktreePath } });
+    openHcPlace({
+      label,
+      program: ["bash"],
+      spec,
+      stage,
+      deps: { ...deps, env, worktreePath, stallResumeCommand },
+    });
   const open = reused ? async () => existing : openNew;
   const place = await open();
   const bufferBaseline = reused
