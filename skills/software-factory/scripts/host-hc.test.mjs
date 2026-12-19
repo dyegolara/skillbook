@@ -125,6 +125,58 @@ test("openHcPlace runs after a bare shell was freed", async () => {
   assert.equal(place.placeId, "t2");
 });
 
+test("deliverHcGrillSession frees a bare-shell grill then opens a new one", async () => {
+  const worktreePath = mkdtempSync(join(tmpdir(), "host-hc-grill-free-"));
+  const label = "chain #55: grill-with-spec";
+  let live = true;
+  const calls = [];
+  const runner = async (argv) => {
+    calls.push(argv);
+    if (argv[0] === "get") {
+      const id = argv[1];
+      if (id === "t-host") {
+        return { status: 0, stdout: JSON.stringify({ labels: { "herdr.space": "space-1" } }) };
+      }
+      if (id === "t-grill" || id === hcPlaceName(label)) {
+        return {
+          status: 0,
+          stdout: JSON.stringify({
+            address: "t-grill",
+            state: live ? "live" : "finished",
+            foreground: { argv: ["bash"] },
+          }),
+        };
+      }
+      return { status: 3, stderr: "not_found" };
+    }
+    if (argv[0] === "ls") {
+      return {
+        status: 0,
+        stdout: JSON.stringify([{ address: "t-grill", cwd: worktreePath, state: "live", labels: { title: label } }]),
+      };
+    }
+    if (argv[0] === "send" && argv.at(-1) === "exit") {
+      live = false;
+      return { status: 0, stdout: "{}" };
+    }
+    if (argv[0] === "run") return { status: 0, stdout: JSON.stringify({ address: "t-new" }) };
+    return { status: 0, stdout: "{}" };
+  };
+  await deliverHcGrillSession({
+    spec: "55",
+    label,
+    prompt: "re-enter grill-with-spec",
+    deps: {
+      hcRunner: runner,
+      worktreePath,
+      env: { HC_TERMINAL_ID: "t-host", DEV_ENV_PROVIDER: "openrouter" },
+      write: () => {},
+    },
+  });
+  assert.ok(calls.some((argv) => argv[0] === "send" && argv.at(-1) === "exit"));
+  assert.ok(calls.some((argv) => argv[0] === "run"));
+});
+
 test("deliverHcGrillSession sends the re-entry prompt into a live agent grill", async () => {
   const worktreePath = mkdtempSync(join(tmpdir(), "host-hc-grill-delivery-"));
   const label = "chain #55: grill-with-spec";
