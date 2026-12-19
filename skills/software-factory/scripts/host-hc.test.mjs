@@ -259,7 +259,7 @@ test("prepareHcPlaceName leaves a live launch-script holder untouched", async ()
   assert.ok(!calls.some((argv) => argv[0] === "send" && argv.at(-1) === "exit"));
 });
 
-test("prepareHcPlaceName writes a stall marker with resume command for a live agent holder", async () => {
+test("prepareHcPlaceName writes a stall marker with resume command for a live launch-script holder", async () => {
   const worktreePath = mkdtempSync(join(tmpdir(), "host-hc-marker-"));
   const resume = "cd /work && node launch-stage.mjs dev-flow 55 pointers";
   const runner = async (argv) => {
