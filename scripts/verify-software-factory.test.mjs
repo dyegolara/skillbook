@@ -233,6 +233,9 @@ const packReadme = [
   "Later code-review-loop rounds reuse the existing reviewer coordinator",
   "([ADR-0024](../../docs/adr/0024-reuse-one-reviewer-conversation-across-review-rounds.md)).",
   "The helper delivers into the existing reviewer terminal or hc place on those rounds.",
+  "Round 1 reviews the whole branch; later rounds check open findings and the",
+  "delta since the last reviewed HEAD. Follow-up findings use the follow-up label;",
+  "three consecutive rounds with no progress report the stall.",
   "",
   "## Chain map",
   "",
@@ -334,6 +337,20 @@ function reviewReuseProse(name) {
   ].join(" ");
 }
 
+function reviewConvergenceProse(name) {
+  if (name !== "code-review-loop") return "";
+  return [
+    "**Review rounds converge**",
+    "whole branch",
+    "last reviewed HEAD",
+    "delta since the last reviewed HEAD",
+    "follow-up",
+    "correctness, security, or data-loss",
+    "three consecutive rounds",
+    "",
+  ].join(" ");
+}
+
 function ponytailProse(name) {
   if (name === "dev-flow") {
     return [
@@ -347,7 +364,7 @@ function ponytailProse(name) {
     return "**Ponytail**: Ponytail is not used in this stage.\n\n";
   }
   if (name === "code-review-loop") {
-    return `${reviewReuseProse(name)}**Ponytail**: Ponytail is not used in this stage or in its Standards and Spec axis sub-agents.\n\n`;
+    return `${reviewReuseProse(name)}${reviewConvergenceProse(name)}**Ponytail**: Ponytail is not used in this stage or in its Standards and Spec axis sub-agents.\n\n`;
   }
   if (name === "create-pr" || name === "babysit-pr") {
     return "**Ponytail**: This stage does not load ponytail.\n\n";
@@ -1917,6 +1934,32 @@ test("accepts the real pack's reviewer-reuse prose (ADR-0024)", () => {
       problem.includes("0024-reuse-one-reviewer-conversation-across-review-rounds.md")
   );
   assert.deepEqual(problems, []);
+});
+
+test("accepts the real pack's review-convergence prose (ADR-0024, spec #367)", () => {
+  const packDir = resolve(dirname(fileURLToPath(import.meta.url)), "../skills/software-factory");
+  const problems = verify(packDir).filter((problem) => problem.includes("review convergence"));
+  assert.deepEqual(problems, []);
+});
+
+test("rejects code-review-loop that omits the delta and ledger convergence rule", () => {
+  const problems = verify(
+    makeRepo({
+      skillOverrides: {
+        "code-review-loop": {
+          body: defaultSkillBody("code-review-loop").replace(
+            /whole branch[\s\S]*?three consecutive rounds/,
+            "ledger only"
+          ),
+        },
+      },
+    })
+  );
+  assert.ok(
+    problems.some((problem) =>
+      problem.includes("code-review-loop/SKILL.md: review convergence prose omits")
+    )
+  );
 });
 
 test("rejects dev-flow that omits ponytail stage prose", () => {

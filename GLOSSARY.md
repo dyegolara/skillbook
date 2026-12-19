@@ -144,8 +144,30 @@ _Avoid_: handoff file, handoff note.
 
 **Review report**:
 The two-axis findings document `code-review-loop` writes to an untracked
-local file for the next stage to read.
+local file for the next stage to read. It records the round, the fixed point,
+the last reviewed HEAD, the diff command for that round, labelled findings,
+follow-ups filed, and the findings ledger (open, fixed, and dropped across
+rounds on the same spec and integration branch).
 _Avoid_: review comment, findings note.
+
+**Findings ledger**:
+The coordinator's cross-round record of review findings on one spec and
+integration branch — open, fixed, and dropped — carried in the persistent
+reviewer conversation and mirrored in each review report (ADR-0024).
+_Avoid_: finding list, review memory.
+
+**Last reviewed HEAD**:
+The `HEAD` commit SHA a `code-review-loop` round recorded at the end of its
+review. Later rounds diff from this commit to current `HEAD` instead of
+re-reviewing the whole branch (ADR-0024).
+_Avoid_: reviewed sha, checkpoint commit.
+
+**Follow-up finding**:
+A review finding in code that did not change since the last reviewed HEAD.
+Recorded in the report and filed as a separate issue labelled `follow-up`;
+not published as a fix ticket. Correctness, security, or data-loss defects
+are not follow-ups — they route as normal findings (ADR-0024).
+_Avoid_: deferred finding, nit backlog.
 
 **Decision-forcing finding**:
 A review finding whose resolution cannot be derived from the code, the
