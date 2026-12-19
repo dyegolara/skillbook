@@ -259,6 +259,36 @@ test("prepareHcPlaceName leaves a live launch-script holder untouched", async ()
   assert.ok(!calls.some((argv) => argv[0] === "send" && argv.at(-1) === "exit"));
 });
 
+test("prepareHcPlaceName writes a stall marker with resume command for a live agent holder", async () => {
+  const worktreePath = mkdtempSync(join(tmpdir(), "host-hc-marker-agent-"));
+  const resume = "cd /work && node launch-stage.mjs dev-flow 55 pointers";
+  const runner = async (argv) => {
+    if (argv[0] === "get") {
+      return {
+        status: 0,
+        stdout: JSON.stringify({
+          address: "t1",
+          state: "live",
+          foreground: { argv: ["claude", "--model", "x"] },
+        }),
+      };
+    }
+    return { status: 0, stdout: "{}" };
+  };
+  await assert.rejects(
+    () =>
+      prepareHcPlaceName({
+        label: "chain #55: dev-flow",
+        spec: "55",
+        stage: "dev-flow",
+        deps: { hcRunner: runner, worktreePath, stallResumeCommand: resume },
+      }),
+    /name_taken/
+  );
+  const marker = JSON.parse(readFileSync(stalledMarkerPath(worktreePath, "55"), "utf8"));
+  assert.equal(marker.resumeCommand, resume);
+});
+
 test("prepareHcPlaceName writes a stall marker with resume command for a live launch-script holder", async () => {
   const worktreePath = mkdtempSync(join(tmpdir(), "host-hc-marker-"));
   const resume = "cd /work && node launch-stage.mjs dev-flow 55 pointers";

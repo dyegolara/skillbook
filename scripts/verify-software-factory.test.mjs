@@ -333,6 +333,9 @@ function reviewReuseProse(name) {
     "reviewer conversation is gone",
     "review-*.md",
     "host-none.mjs",
+    "last reviewed HEAD",
+    "labelled `follow-up`",
+    "Round 1",
     "",
   ].join(" ");
 }
@@ -1807,7 +1810,12 @@ test("rejects an AGENT_COMMANDS row that carries a trust or approval flag", () =
 });
 
 test("rejects a pi AGENT_COMMANDS row that drops an explicit pin flag", () => {
-  const problems = verify(makeRepo({ agentCommandsText: AGENT_COMMANDS_SOURCE.replace('"--model",', "") }));
+  const modelLine = '      ...flag("--model", model),\n';
+  const piStart = AGENT_COMMANDS_SOURCE.indexOf("  pi: {");
+  const piEnd = AGENT_COMMANDS_SOURCE.indexOf("\n  opencode:", piStart);
+  const piBlock = AGENT_COMMANDS_SOURCE.slice(piStart, piEnd).replaceAll(modelLine, "");
+  const mutated = AGENT_COMMANDS_SOURCE.slice(0, piStart) + piBlock + AGENT_COMMANDS_SOURCE.slice(piEnd);
+  const problems = verify(makeRepo({ agentCommandsText: mutated }));
   assert.deepEqual(problems, [
     "skills/software-factory/scripts/agent-commands.mjs: the pi row drops the explicit --model",
   ]);

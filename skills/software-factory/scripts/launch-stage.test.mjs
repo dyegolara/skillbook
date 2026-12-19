@@ -2713,6 +2713,59 @@ test("the injected `bash <file>` line keeps the give-up markers and the wake", (
   }
 });
 
+const TWO_SLOTS = {
+  DEV_ENV_PROVIDER: "openrouter",
+  DEV_ENV_MODEL_DEV_FLOW: "openrouter/one",
+  DEV_ENV_EFFORT_DEV_FLOW: "max",
+  DEV_ENV_PROVIDER_FALLBACK_1: "openrouter",
+  DEV_ENV_MODEL_FALLBACK_1_DEV_FLOW: "openrouter/two",
+  DEV_ENV_EFFORT_FALLBACK_1_DEV_FLOW: "high",
+};
+
+test("a usage limit on an earlier filled slot steps to the next Provider", () => {
+  const dir = mkdtempSync(join(tmpdir(), "launch-stage-limit-step-"));
+  const log = join(dir, "events.log");
+  writeStub(
+    dir,
+    "pi",
+    `#!/bin/sh
+echo "pi $*" >> ${shellQuote(log)}
+if echo "$*" | grep -q openrouter/one; then
+  echo "HTTP 429 rate limit exceeded — reset 2099-06-01T12:00:00Z"
+  exit 1
+fi
+exit 0
+`
+  );
+  writeStub(dir, "sleep", `#!/bin/sh\necho "sleep $1" >> ${shellQuote(log)}\nexit 0\n`);
+  writeStub(
+    dir,
+    "node",
+    `#!/bin/sh
+case "$1" in
+  *usage-limit*|*stalled-marker*) exec ${shellQuote(process.execPath)} "$@" ;;
+esac
+exit 0
+`
+  );
+  const env = { ...process.env, PATH: `${dir}:${process.env.PATH}`, CHAIN_NODE: "node" };
+  try {
+    const result = runSlotWrapper("dev-flow", "55", "pointers", env, TWO_SLOTS, { workBegunSeconds: 60 });
+    assert.equal(result.status, 0);
+    assert.ok(result.stdout.includes(stageSentinel("55", "dev-flow")));
+    assert.ok(!result.stdout.includes("WAITING:"));
+    const piLines = readFileSync(log, "utf8")
+      .trim()
+      .split("\n")
+      .filter((line) => line.startsWith("pi "));
+    assert.equal(piLines.length, 2);
+    assert.ok(piLines[0].includes("openrouter/one"));
+    assert.ok(piLines[1].includes("openrouter/two"));
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test("a usage limit on the last slot prints WAITING and retries after CHAIN_SLEEP", () => {
   const dir = mkdtempSync(join(tmpdir(), "launch-stage-limit-"));
   const log = join(dir, "events.log");
