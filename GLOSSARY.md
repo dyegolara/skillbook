@@ -155,8 +155,30 @@ _Avoid_: handoff file, handoff note.
 
 **Review report**:
 The two-axis findings document `code-review-loop` writes to an untracked
-local file for the next stage to read.
+local file for the next stage to read. It records the round, the fixed point,
+the last reviewed HEAD, the diff command for that round, labelled findings,
+follow-ups filed, and the findings ledger (open, fixed, and dropped across
+rounds on the same spec and integration branch).
 _Avoid_: review comment, findings note.
+
+**Findings ledger**:
+The coordinator's cross-round record of review findings on one spec and
+integration branch — open, fixed, and dropped — carried in the persistent
+reviewer conversation and mirrored in each review report (ADR-0024).
+_Avoid_: finding list, review memory.
+
+**Last reviewed HEAD**:
+The `HEAD` commit SHA a `code-review-loop` round recorded at the end of its
+review. Later rounds diff from this commit to current `HEAD` instead of
+re-reviewing the whole branch (ADR-0024).
+_Avoid_: reviewed sha, checkpoint commit.
+
+**Follow-up finding**:
+A review finding in code that did not change since the last reviewed HEAD.
+Recorded in the report and filed as a separate issue labelled `follow-up`;
+not published as a fix ticket. Correctness, security, or data-loss defects
+are not follow-ups — they route as normal findings (ADR-0024).
+_Avoid_: deferred finding, nit backlog.
 
 **Decision-forcing finding**:
 A review finding whose resolution cannot be derived from the code, the
@@ -170,8 +192,10 @@ _Avoid_: blocking finding, critical finding.
 
 **Loop pause**:
 The state of a chain while `grill-with-spec` waits on the user over
-decision-forcing findings. The chain resumes when grill-with-spec hands
-off to dev-flow.
+decision-forcing findings. On hc, a decision-forcing route delivers the
+re-entry prompt into a live Agent grill place as a new turn, or frees a
+bare-shell grill holder and opens a new interactive grill with the same
+name. The chain resumes when grill-with-spec hands off to dev-flow.
 _Avoid_: loop stop, halt.
 
 **Fresh start**:
@@ -192,8 +216,25 @@ _Avoid_: resume, decision form.
 An unread session on the task, opened on the Agent of the Provider slot the
 stage was on when it gave up, carrying that stage's exact resume command. A
 notice on the task, not a stage: it pins no model or effort. The retry wrapper
-actuates it.
+actuates it. On hc the wake starts that Agent interactively with the wake prompt
+on the argv (never print mode with an empty prompt) and stays open as a visible
+notice.
 _Avoid_: alert, notification (the wake is a session on the task, not a ping).
+
+**Finished place**:
+An hc terminal whose stage has ended and whose foreground is a bare shell with
+no agent and no running launch script. The hc host may send `exit`, wait until
+the terminal is finished, and reuse its name for the next launch of that stage
+(ADR-0025). An agent or running launch script is not a finished place.
+_Avoid_: stale tab, empty session.
+
+**Usage-limit wait**:
+The retry wrapper's hold when a Provider prints a recognised usage-limit or
+exhausted-balance signal and no later slot is filled. It prints
+`WAITING: chain #<spec> <stage> on <provider> usage limit until <UTC time>`
+and sleeps until a parsed reset plus two minutes, or thirty minutes when no
+reset parses, capped at six hours total, then retries the same slot.
+_Avoid_: rate-limit crash, limit give-up.
 
 ### pstack pack
 

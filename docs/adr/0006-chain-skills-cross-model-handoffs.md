@@ -417,6 +417,13 @@ Rejected options:
   stand and the pack verifier enforces byte identity against the shared
   sources instead — the accepted cost is a helper fix hand-applied across
   the copies, with drift caught only when `verify` runs.
+- Amended 2026-12-19, spec #367: on an hc host the wake route (`open-wake-session.mjs`
+  via `host-hc.mjs`) starts the giving-up slot's Agent interactively with the wake
+  prompt on the argv — never print mode with an empty prompt — so the notice stays
+  open until dismissed (ADR-0016 records the agent rule). The hc grill conversation
+  starts the first filled Provider slot's Agent interactively with that slot's grill
+  model and effort when present. Decision-forcing grill delivery is recorded in
+  ADR-0025 and GLOSSARY **Loop pause**.
 
 **Consequences**:
 

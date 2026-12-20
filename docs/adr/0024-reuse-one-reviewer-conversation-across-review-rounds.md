@@ -27,9 +27,21 @@ report lists open, fixed, and dropped findings from every earlier round. When th
 reviewer conversation is gone, the next round starts a fresh coordinator that
 reads the earlier reports and says so.
 
+**Review convergence** (spec #367, decision 5): Round 1 reviews the whole branch
+diff against the merge-base. From round 2, the coordinator checks each open
+finding from the previous report and reviews only the delta since the **last
+reviewed HEAD** recorded there. A new finding in code outside that delta is a
+**follow-up**: filed as its own issue labelled `follow-up`, not a fix ticket,
+unless it is a correctness, security, or data-loss defect, which still routes
+as a normal finding. There is no round cap. When the same finding stays open
+for three consecutive rounds with no branch progress, the stage stops and
+reports the stall.
+
 Routes from `code-review-loop` to `dev-flow`, `create-pr`, and `grill-with-spec`
 still open a new conversation. Every other stage still opens a new conversation.
-This is the only exception to ADR-0022.
+Reviewer reuse on hc and Kepler, and decision-forcing grill delivery into a
+live Agent grill on hc (spec #367 decision 2, ADR-0025), are the exceptions to
+ADR-0022.
 
 **Considered options**:
 

@@ -1,6 +1,6 @@
 # Changelog
 
-## 3.2.0
+## 3.4.0
 
 - **Mux integration suite** (#359–#365, ADR-0025–0028): `npm run test:integration`
   runs chain place operations across hc, Kepler, and no host with a mux filter
@@ -9,6 +9,18 @@
   The xai stub agent (`grok` on `PATH`) and nine flow scenarios run unattended.
   `npm run smoke:grok` launches one real Grok Build invocation by hand, outside
   CI and the suite.
+
+## 3.3.0
+
+- **Chain unstick** (#367): finished hc places with a bare shell free their name
+  before a later stage launch (ADR-0025); decision-forcing grill routes deliver
+  into a live grill agent or free a bare-shell holder; provider usage limits step
+  to the next filled Provider slot or wait with a `WAITING:` line instead of
+  exhausting retries; hc grill and wake start interactively with the prompt on
+  the argv; give-ups and hard `name_taken` writes
+  `.scratch/software-factory/stalled-<spec>.json`; later `code-review-loop`
+  rounds review the delta since the last reviewed HEAD and file unchanged-code
+  nits as `follow-up` issues (ADR-0024). Closes #358.
 
 ## 3.1.0
 

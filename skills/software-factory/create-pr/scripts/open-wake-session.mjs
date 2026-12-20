@@ -167,6 +167,7 @@ export async function openWakeSession({ stage, spec, resumeCommand, agent, route
   if (kind === "injected") return deps.host.wake({ stage, spec, resumeCommand, agent, route, prompt });
   if (kind === "hc") {
     const { openHcNotice } = await import("./host-hc.mjs");
+    const worktreePath = deps.worktreePath ?? process.cwd();
     return openHcNotice({
       kind: "wake",
       spec,
@@ -174,7 +175,7 @@ export async function openWakeSession({ stage, spec, resumeCommand, agent, route
       label: wakeLabel(spec, stage),
       prompt,
       agent,
-      deps: { ...deps, write },
+      deps: { ...deps, write, worktreePath, stallResumeCommand: resumeCommand },
     });
   }
   if (kind === "none") {

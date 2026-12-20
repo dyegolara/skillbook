@@ -287,8 +287,10 @@ test("the hc grill starts the slot Agent with its model and the hc wake starts t
   assert.equal(wakeArgs.includes("--model"), false);
   assert.equal(wakeArgs.includes("--thinking"), false);
   assert.equal(wakeArgs.includes("--effort"), false);
-  assert.ok(fixture.calls.slice(beforeWake).some((argv) => argv[0] === "send"));
+  const wakeRunArgv = runArgv(fixture.calls).at(-1);
+  assert.ok(wakeRunArgv.includes("resume") || wakeRunArgv.at(-1) !== "bash");
   assert.equal(grillRun.includes("--outlive-parent"), true);
+  assert.equal(grillRun.includes("--print"), false);
 });
 
 test("a PATH fake hc answers the adapter without a live multiplexer", () => {
