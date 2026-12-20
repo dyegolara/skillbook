@@ -126,6 +126,8 @@ export const PACKAGED_HELPERS = [
   "chain-wrapper.mjs",
   "host-place.mjs",
   "host-kepler.mjs",
+  // host-kepler.mjs imports the /ws place-text reader from beside itself.
+  "kepler-ws-place-text.mjs",
   "host-hc.mjs",
   "host-none.mjs",
   "open-status-place.mjs",
