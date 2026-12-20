@@ -343,3 +343,15 @@ test("fully offline: every captured request hit the loopback fake API and no fal
   assert.deepEqual(launch.spawnCalls, []);
   assert.equal(grill.result.path, "api");
 });
+
+test("a launch whose sentinel never shows returns promptly instead of waiting out the verify timeout", async () => {
+  // An empty buffer answer keeps the sentinel missing and isolates the runner's own poll waits.
+  const emptyBuffer = async (url, init) =>
+    String(url).includes("/terminal/buffer") ? new Response(JSON.stringify("")) : fetch(url, init);
+  const started = Date.now();
+  const out = await runLaunchFixture({ stage: "dev-flow", env: slotEnv("dev-flow"), fetchImpl: emptyBuffer });
+  const elapsed = Date.now() - started;
+  assert.ok(out.error instanceof Error, "a missing sentinel is a hard error");
+  assert.match(out.error.message, /did not show/);
+  assert.ok(elapsed < 2000, `returned in ${elapsed}ms`);
+});

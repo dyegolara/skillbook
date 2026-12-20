@@ -4,7 +4,8 @@
 
 - **Mux integration suite** (#359–#365, ADR-0026–0030): `npm run test:integration`
   runs chain place operations across hc, Kepler, and no host with a mux filter
-  (`hc`, `kepler`, `none`; default all three). The Kepler adapter reads place
+  (`MUX_HOSTS`: any subset of `hc`, `kepler`, `none`; default all three). GitHub
+  runs it on the fakes for every pull request. The Kepler adapter reads place
   text over `/ws`; lab probes use throwaway servers and skip when env is unset.
   The xai stub agent (`grok` on `PATH`) and nine flow scenarios run unattended.
   `npm run smoke:grok` launches one real Grok Build invocation by hand, outside
