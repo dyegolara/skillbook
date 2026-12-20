@@ -79,7 +79,6 @@ export {
   pickAnchor,
   reachApi,
   readKeplerApiBase,
-  readTerminalBuffer,
   requestJson,
   resolveIds,
   runSessionCli,
@@ -130,6 +129,7 @@ export async function launchStage({ stage, spec, pointers, flags, deps = {} }) {
     worktreePath,
     apiBase,
     fetchImpl,
+    WebSocketImpl: deps.WebSocketImpl,
     sleepImpl: deps.sleepImpl,
     env,
   });

@@ -1,5 +1,6 @@
 /**
- * Minimal WebSocket server hooks for fake_kepler_api.mjs (RFC 6455 text frames only).
+ * Minimal WebSocket server hooks for fake_kepler_api.mjs (RFC 6455 text frames only),
+ * and an in-process client stand-in for unit tests that inject `WebSocketImpl`.
  */
 import { createHash } from "node:crypto";
 
@@ -113,4 +114,39 @@ export function attachKeplerFakeWebSocket(server, hooks) {
       socket.destroy();
     }
   });
+}
+
+/**
+ * A WebSocket stand-in that answers each `terminal.attachView` the way Kepler
+ * does: the replayed scrollback rides in the attach result (ADR-0028).
+ * `replayFor(terminalId)` returns the replay text, an `{ error }` result, or an
+ * Error to raise a socket error.
+ */
+export function fakeKeplerSocket(replayFor) {
+  return class FakeKeplerSocket {
+    constructor(url) {
+      this.url = url;
+      this.listeners = {};
+      queueMicrotask(() => this.emit("open", {}));
+    }
+    addEventListener(type, listener) {
+      (this.listeners[type] ??= []).push(listener);
+    }
+    emit(type, event) {
+      for (const listener of this.listeners[type] ?? []) listener(event);
+    }
+    send(raw) {
+      const { requestId, terminalId } = JSON.parse(raw).data;
+      queueMicrotask(() => {
+        const replay = replayFor(terminalId);
+        if (replay instanceof Error) return this.emit("error", {});
+        const data =
+          typeof replay === "string"
+            ? { requestId, attachment: { replay: { terminalId, fromSeq: 1, throughSeq: 1, data: replay } } }
+            : { requestId, ...replay };
+        this.emit("message", { data: JSON.stringify({ type: "terminal.attachView.result", data }) });
+      });
+    }
+    close() {}
+  };
 }

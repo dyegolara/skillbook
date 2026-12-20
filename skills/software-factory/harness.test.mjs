@@ -56,13 +56,14 @@ test("provider API keys are not sent to Kepler or injected into any launch stage
   }
 });
 
-test("the fixture drives the real helper over loopback HTTP: start, input, buffer verification", async () => {
+test("the fixture drives the real helper over loopback HTTP: start, input, then the /ws place-text check", async () => {
   const out = await runLaunchFixture({ stage: "dev-flow", env: { ...slotEnv("dev-flow"), ...DEFAULT_KEY_ENV } });
   assert.match(out.apiBase, /^http:\/\/127\.0\.0\.1:\d+$/);
   assert.deepEqual(
     out.calls.map((call) => `${call.method} ${call.path}`),
-    ["POST /terminal/start", "POST /terminal/input", "GET /terminal/buffer"]
+    ["POST /terminal/start", "POST /terminal/input"]
   );
+  assert.deepEqual(out.attaches, ["term-fixture"], "the start line is read over one /ws attach");
   assert.deepEqual(out.calls[0].body, {
     ...FIXTURE.ids,
     worktreePath: FIXTURE.worktreePath,
@@ -345,11 +346,9 @@ test("fully offline: every captured request hit the loopback fake API and no fal
 });
 
 test("a launch whose sentinel never shows returns promptly instead of waiting out the verify timeout", async () => {
-  // An empty buffer answer keeps the sentinel missing and isolates the runner's own poll waits.
-  const emptyBuffer = async (url, init) =>
-    String(url).includes("/terminal/buffer") ? new Response(JSON.stringify("")) : fetch(url, init);
+  // An empty replay keeps the sentinel missing and isolates the runner's own poll waits.
   const started = Date.now();
-  const out = await runLaunchFixture({ stage: "dev-flow", env: slotEnv("dev-flow"), fetchImpl: emptyBuffer });
+  const out = await runLaunchFixture({ stage: "dev-flow", env: slotEnv("dev-flow"), replayFor: () => "" });
   const elapsed = Date.now() - started;
   assert.ok(out.error instanceof Error, "a missing sentinel is a hard error");
   assert.match(out.error.message, /did not show/);

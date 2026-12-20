@@ -23,9 +23,15 @@ recipe when Kepler's build moves.
   checks the terminal's inherited value with a random-nonce HMAC before the
   retry wrapper runs. The input carries only the one-use proof, never the key;
   a mismatch closes the terminal and stops the launch.
-- `GET /terminal/buffer?terminalId=…` — the scrollback, returned as a **bare
-  JSON string** (not an object): `JSON.parse(body)` yields the raw text with
-  ANSI escapes; strip them before grepping.
+- Place text (the scrollback) is read over the `/ws` connection, not over
+  HTTP. Send `terminal.attachView` with a fresh `requestId` and `viewId`; the
+  `terminal.attachView.result` frame for that `requestId` carries the
+  replayed scrollback as one string at `data.attachment.replay.data`, raw
+  text with ANSI escapes (strip them before grepping). The full wire contract
+  and stop rule are in
+  [ADR 0028](../../../docs/adr/0028-kepler-place-text-is-read-over-the-connection.md).
+  `GET /terminal/buffer` answers 404 on builds 0.27.0 and 0.28.0 (probed
+  2026-12-20 on throwaway servers); the helpers never call it.
 - `POST /terminal/close` — body `{terminalId}`. (`/terminal/resize` also
   exists on the server surface — unverified here.)
 
