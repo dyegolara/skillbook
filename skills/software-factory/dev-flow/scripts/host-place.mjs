@@ -34,11 +34,13 @@ export function sentinelSeen(buffer, sentinel) {
 /**
  * Like `sentinelSeen`, but only on text appended after `priorBuffer`. An
  * identical sentinel already in the scrollback does not count as this injection
- * having run.
+ * having run. Both reads are compared without ANSI escapes and with the prior
+ * read's trailing blank rows dropped: Kepler replays the screen padded to its
+ * height, so a later read extends the prior text, not its padding.
  */
 export function sentinelSeenSince(buffer, sentinel, priorBuffer) {
-  const prior = String(priorBuffer ?? "");
-  const current = String(buffer);
+  const prior = stripAnsi(priorBuffer ?? "").trimEnd();
+  const current = stripAnsi(buffer);
   if (prior === "") return sentinelSeen(current, sentinel);
   if (current.length < prior.length) return false;
   if (current.startsWith(prior)) {

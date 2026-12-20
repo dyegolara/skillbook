@@ -354,3 +354,44 @@ test("a launch whose sentinel never shows returns promptly instead of waiting ou
   assert.match(out.error.message, /did not show/);
   assert.ok(elapsed < 2000, `returned in ${elapsed}ms`);
 });
+
+test("stub grok answers Kepler's ACP launch and writes the handoff when the prompt arrives", async () => {
+  const { spawnSync } = await import("node:child_process");
+  const { mkdtempSync, readFileSync, existsSync, rmSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+  const { writeStubGrok } = await import("./harness/stub-grok.mjs");
+  const root = mkdtempSync(join(tmpdir(), "skillbook-stub-acp-"));
+  try {
+    const grok = join(writeStubGrok(root), "grok");
+    const handoff = join(root, "handoff.md");
+    const lines = [
+      { jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: 1 } },
+      { jsonrpc: "2.0", id: 2, method: "session/new", params: { cwd: root, mcpServers: [] } },
+      { jsonrpc: "2.0", method: "session/cancel", params: {} },
+      { jsonrpc: "2.0", id: 3, method: "session/set_config_option", params: { configId: "mode", value: "plan" } },
+    ];
+    const beforePrompt = spawnSync(grok, ["agent", "stdio"], {
+      input: lines.map((line) => JSON.stringify(line)).join("\n") + "\n",
+      env: { ...process.env, STUB_AGENT_HANDOFF_PATH: handoff },
+      encoding: "utf8",
+    });
+    assert.equal(beforePrompt.status, 0);
+    assert.deepEqual(beforePrompt.stdout.trim().split("\n").map((line) => JSON.parse(line)), [
+      { jsonrpc: "2.0", id: 1, result: { protocolVersion: 1, agentCapabilities: {}, authMethods: [] } },
+      { jsonrpc: "2.0", id: 2, result: { sessionId: "stub-session" } },
+      { jsonrpc: "2.0", id: 3, result: {} },
+    ]);
+    assert.equal(existsSync(handoff), false);
+
+    const prompted = spawnSync(grok, ["agent", "stdio"], {
+      input: `${JSON.stringify({ jsonrpc: "2.0", id: 4, method: "session/prompt", params: { sessionId: "stub-session", prompt: [] } })}\n`,
+      env: { ...process.env, STUB_AGENT_HANDOFF_PATH: handoff },
+      encoding: "utf8",
+    });
+    assert.deepEqual(JSON.parse(prompted.stdout), { jsonrpc: "2.0", id: 4, result: { stopReason: "end_turn" } });
+    assert.equal(readFileSync(handoff, "utf8"), "# stub agent handoff\n");
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});

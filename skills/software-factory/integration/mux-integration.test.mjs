@@ -3,8 +3,7 @@
  * Integration mux matrix — hc, Kepler, and none (#359–#365).
  */
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, test } from "node:test";
@@ -16,10 +15,11 @@ import { launchStage } from "../scripts/launch-stage.mjs";
 import { sentinelSeen, sleep, stripAnsi } from "../scripts/host-place.mjs";
 import { findHcPlaceByTitle, hcClose, hcRead } from "../scripts/host-hc.mjs";
 import { FIXTURE } from "../harness/fixture_data.mjs";
-import { FLOW_NAMES, runFlow } from "./flow_scenarios.mjs";
+import { FLOW_NAMES, flowHostKind, runFlow } from "./flow_scenarios.mjs";
 import { startThrowawayKepler } from "./kepler_lab.mjs";
 import { reachApi, readKeplerApiBase, waitForSentinel } from "../scripts/host-kepler.mjs";
-import { HC_OUTSIDE_VARS, buildStubChainEnv, parseMuxHosts, throwawayHcHome } from "./mux_hosts.mjs";
+import { buildStubChainEnv, parseMuxHosts, throwawayHcHome } from "./mux_hosts.mjs";
+import { startThrowawayHc } from "./hc_lab.mjs";
 
 const HOSTS = parseMuxHosts();
 
@@ -49,6 +49,17 @@ describe("mux integration", { concurrency: 1 }, () => {
 
   test("mux filter rejects a host it does not know", () => {
     assert.throws(() => parseMuxHosts({ MUX_HOSTS: "hc,kepelr" }), /unknown mux host "kepelr"/);
+  });
+
+  test("flows run on the real host when its lab env is set, on the fake otherwise", () => {
+    assert.equal(flowHostKind("kepler", {}), "fake");
+    assert.equal(flowHostKind("kepler", { KEPLER_SERVER_ROOT: "" }), "fake");
+    assert.equal(flowHostKind("kepler", { KEPLER_SERVER_ROOT: "/lab/kepler" }), "lab");
+    assert.equal(flowHostKind("kepler", { HC_LAB_BIN: "/lab/hc" }), "fake");
+    assert.equal(flowHostKind("hc", {}), "fake");
+    assert.equal(flowHostKind("hc", { HC_LAB_BIN: "/lab/hc" }), "lab");
+    assert.equal(flowHostKind("hc", { KEPLER_SERVER_ROOT: "/lab/kepler" }), "fake");
+    assert.equal(flowHostKind("none", { KEPLER_SERVER_ROOT: "/lab/kepler", HC_LAB_BIN: "/lab/hc" }), "none");
   });
 
   test("kepler fake: launch sees start line over /ws, not GET /terminal/buffer", async (t) => {
@@ -171,32 +182,12 @@ describe("mux integration", { concurrency: 1 }, () => {
       t.skip("HC_LAB_BIN unset — real hc probe skipped");
       return;
     }
-    const home = throwawayHcHome();
-    const { root } = home;
-    const hcDir = join(root, "hc-bin");
-    mkdirSync(hcDir);
-    symlinkSync(bin, join(hcDir, "hc"));
-    const worktreePath = join(root, "worktree");
-    mkdirSync(worktreePath);
-    const handoff = join(root, "handoff.md");
+    const handoff = join(tmpdir(), `handoff-hc-probe-${process.pid}.md`);
     const { root: stubRoot, env: chainEnv } = buildStubChainEnv({ handoffPath: handoff });
-    const env = home.isolate({ ...process.env, ...chainEnv, PATH: `${hcDir}:${chainEnv.PATH}` });
-    for (const name of HC_OUTSIDE_VARS.filter((name) => name !== "HC_SESSION")) {
-      assert.equal(env[name], undefined, `${name} must not reach the probe`);
-    }
-    const hc = (argv) => {
-      const out = spawnSync(join(hcDir, "hc"), argv, { env, cwd: root, encoding: "utf8" });
-      assert.equal(out.status, 0, `hc ${argv[0]}: ${out.stderr}`);
-      return out.stdout.trim() ? JSON.parse(out.stdout) : {};
-    };
+    const lab = startThrowawayHc(bin, { env: chainEnv });
+    const { env, hc, worktreePath } = lab;
     try {
-      // Explicit start: the core and its terminals take this env (stub agent on PATH).
-      const core = hc(["server", "start", "--json"]);
-      assert.ok(existsSync(home.socket), "the core listens inside the throwaway home");
-      assert.equal(core.live, 0, "a fresh core, not one with live terminals");
-      assert.equal(core.finished, 0);
-      const host = hc(["run", "--bg", "--json", "--name", "probe-host", "--label", "herdr.space=probe", "--", "bash"]);
-      const deps = { env: { ...env, HC_TERMINAL_ID: host.address }, worktreePath, sleepImpl: sleep };
+      const deps = { env: { ...env, HC_TERMINAL_ID: lab.hostAddress }, worktreePath, sleepImpl: sleep };
 
       const launched = await launchStage({
         stage: "dev-flow",
@@ -221,13 +212,12 @@ describe("mux integration", { concurrency: 1 }, () => {
       await hcClose(launched.terminalId, deps);
       assert.equal(await findHcPlaceByTitle({ label: launched.label, worktreePath, deps }), null);
       const listed = hc(["ls", "--all", "--json"]).terminals.map((entry) => entry.address);
-      assert.deepEqual(listed, [host.address]);
-      hc(["kill", host.address]);
+      assert.deepEqual(listed, [lab.hostAddress]);
+      hc(["kill", lab.hostAddress]);
     } finally {
-      // A started core outlives the test unless stopped; stop it before the dir goes.
-      if (existsSync(home.socket)) spawnSync(join(hcDir, "hc"), ["server", "stop", "--json"], { env, cwd: tmpdir() });
-      rmSync(root, { recursive: true, force: true });
+      lab.stop();
       rmSync(stubRoot, { recursive: true, force: true });
+      rmSync(handoff, { force: true });
     }
   });
 
@@ -260,7 +250,7 @@ describe("mux integration", { concurrency: 1 }, () => {
         if (skipUnselected(t, host)) return;
         const handoff = join(tmpdir(), `handoff-${host}-${flow}-${process.pid}.md`);
         try {
-          await runFlow(host, flow, handoff);
+          t.diagnostic(`ran on ${await runFlow(host, flow, handoff)}`);
         } finally {
           rmSync(handoff, { force: true });
         }
