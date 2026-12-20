@@ -12,6 +12,7 @@ import { openWakeSession } from "./open-wake-session.mjs";
 import { openStatusPlace } from "./open-status-place.mjs";
 import { detectHost } from "./host-place.mjs";
 import { writeFakeHc } from "../harness/fake-hc.mjs";
+import { fakeKeplerSocket } from "../harness/kepler_fake_ws.mjs";
 
 const PROVIDER = DEFAULTS.stages.DEV_FLOW.model.split("/")[0];
 const AGENT = providerAgent(PROVIDER);
@@ -183,11 +184,9 @@ test("an injected Kepler fetch stays on Kepler while HC_TERMINAL_ID is set", asy
         if (path.endsWith("/terminal/input")) {
           return { ok: true, status: 200, text: async () => "null" };
         }
-        if (path.includes("/terminal/buffer")) {
-          return { ok: true, status: 200, text: async () => JSON.stringify(`${stageSentinel("55", "dev-flow")}\n`) };
-        }
         return { ok: false, status: 500, text: async () => "" };
       },
+      WebSocketImpl: fakeKeplerSocket(() => `${stageSentinel("55", "dev-flow")}\n`),
     },
   });
   const result = await launchMain(["dev-flow", "55", "pointers"], deps);
