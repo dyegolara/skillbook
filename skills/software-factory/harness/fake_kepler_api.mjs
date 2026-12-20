@@ -137,12 +137,20 @@ export async function startFakeKeplerApi({
         if (msg?.type !== "terminal.attachView") return;
         const { requestId, terminalId, request } = msg.data ?? {};
         if (typeof requestId !== "string" || typeof terminalId !== "string") return;
-        void request;
-        send({ type: "terminal.attachView.result", data: { requestId } });
+        // The recorded shape (ADR-0028): the replayed scrollback rides inside
+        // the attach result, and that result is the end of the replay.
         const text = scrollback.get(terminalId) ?? "";
-        if (text !== "") {
-          send({ type: "terminal-output-v2", data: { terminalId, text } });
-        }
+        const throughSeq = text === "" ? 0 : 1;
+        send({
+          type: "terminal.attachView.result",
+          data: {
+            requestId,
+            attachment: {
+              binding: { terminalId, viewId: request?.viewId, nextSeq: throughSeq + 1 },
+              replay: { terminalId, fromSeq: 1, throughSeq, data: text, reset: true, truncated: false, cols: 100, rows: 30 },
+            },
+          },
+        });
       });
     },
   });

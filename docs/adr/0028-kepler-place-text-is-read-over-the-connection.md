@@ -6,11 +6,27 @@
 
 **Decision**: The Kepler adapter reads place text over `/ws`. List, start, input, close, and the session calls stay on the HTTP routes that still answer. The adapter speaks only the frames needed to obtain that text. It does not speak geometry, answering, or renew. The recorded contract is the server's route table plus one live call per operation the adapter uses. A path string missing from the bundle is not evidence that the route is gone. Recorded from the maintainer confirmation on issue #359 (2026-12-18).
 
-The wire contract is recorded on issue #359 (2026-12-18): `_hello` on connect; place text via `terminal.attachView` on the same socket; scrollback arrives as `terminal-output-v2` frames; `GET /terminal/buffer` is 404 on the current server. The fake replays that recording.
+The wire contract was first recorded on issue #359 (2026-12-18) as "scrollback arrives as `terminal-output-v2` frames". A live session on a throwaway 0.28.0 server (2026-12-20, ticket #386) showed that record was wrong, and the installed 0.27.0 build behaves the same. The corrected contract:
+
+- On connect the server sends `_hello`. The client may send its attach right away.
+- The client sends `{"type":"terminal.attachView","data":{"requestId":…,"terminalId":…,"request":{"viewId":…,"lifecycleBound":true}}}`. It sends no `claim`: a claim resizes the place to the claimed geometry and keeps it there, and the adapter speaks no geometry.
+- The server answers with one `terminal.attachView.result` frame carrying the same `requestId`. The replayed scrollback is inside it, as one string at `data.attachment.replay.data`. `replay.fromSeq` and `replay.throughSeq` give its sequence range. There are no separate replay frames. An attach failure is the same frame with `data.error`.
+- `terminal-output-v2` frames carry only live output after the replay. Their text is `data.data`, and their `fromSeq` is `replay.throughSeq + 1`. No frame carries `data.text`, `data.delta`, or `data.chunk`.
+- The replay is a bounded tail of the place, not its full history. A start line printed long before can fall out of it.
+- `GET /terminal/buffer` is 404 on both builds.
+
+**Stop rule.** The attach result for the reader's `requestId` is the end of the replayed scrollback. The reader returns the ANSI-stripped `replay.data` from that frame and closes the socket. It does not wait for later frames, and it does not poll on a clock. A result without replay text, a socket that closes before the result, or no result within the verification timeout is a hard error. The caller's sentinel wait re-attaches on each poll, so a one-shot read is enough.
+
+**A place on an empty data directory.** `POST /terminal/start {}` returns 500 there (`Provided value cannot be bound to SQLite parameter 1`): the server looks up `taskId`, and none is given. The route table has `createTask` at `POST /api/tasks`, and its body needs all four keys `name`, `prompt`, `projectId`, `worktrees`. One live call on the throwaway server confirmed the sequence the lab test uses:
+
+1. `POST /api/tasks {"name":…,"prompt":"","projectId":null,"worktrees":[]}` → 200 with the task's `id` and `folderPath`.
+2. `POST /terminal/start {"taskId":<id>,"worktreeId":"","repoId":"","label":…}` → 200 with `terminalId`. With both `worktreeId` and `repoId` empty the place opens in the task's folder. The adapter's extra `worktreePath` key is ignored.
+
+The fake replays this recording: the attach result carries the scrollback in `attachment.replay`, and nothing else is sent for the read.
 
 **Considered options**:
 
 - Move every Kepler call onto the view routes. Rejected. The HTTP calls the chain already uses still answer.
 - Keep `GET /terminal/buffer`. Rejected. The current server returns 404, and the chain never sees the start line.
 
-**Consequences**: The first real-server test is red on the place-text read and green on the HTTP calls that still answer. The fake grows a `/ws` replay for that read and stops treating a buffer GET as success.
+**Consequences**: The first real-server test is red on the place-text read and green on the HTTP calls that still answer. The fake grows a `/ws` replay for that read and stops treating a buffer GET as success. The lab test opens a place on a throwaway server with the task sequence above and reads the start line through the adapter; with the reader that waited for `terminal-output-v2` text it read nothing.
