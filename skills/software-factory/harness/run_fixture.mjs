@@ -23,7 +23,6 @@ import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { openGrillSession } from "../scripts/open-grill-session.mjs";
 import { launchStage } from "../scripts/launch-stage.mjs";
-import { sleep } from "../scripts/host-place.mjs";
 import { startFakeKeplerApi } from "./fake_kepler_api.mjs";
 import {
   FALLBACK_SCENARIO,
@@ -101,7 +100,9 @@ export async function runLaunchFixture({
           worktreePath,
           spawnImpl,
           fetchImpl,
-          sleepImpl: sleep,
+          // The fake executes the wrapper immediately; a no-op sleep keeps a
+          // broken sentinel from stalling the fixture on real poll waits.
+          sleepImpl: async () => {},
         },
       });
     } catch (cause) {
