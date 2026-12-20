@@ -141,7 +141,7 @@ describe("mux integration", { concurrency: 1 }, () => {
     const { root, env: hcHome } = throwawayHcHome();
     const handoff = join(root, "handoff.md");
     const { env: chainEnv } = buildStubChainEnv({ handoffPath: handoff });
-    const { runner } = hcRecordingFixture({ sentinel: stageSentinel(SPEC, "dev-flow"), handoffPath: handoff });
+    const { runner } = hcRecordingFixture({ env: { ...chainEnv, ...hcHome } });
     try {
       const result = await launchStage({
         stage: "dev-flow",
@@ -158,7 +158,7 @@ describe("mux integration", { concurrency: 1 }, () => {
         },
       });
       assert.equal(result.path, "hc");
-      assert.ok(existsSync(handoff));
+      assert.match(readFileSync(handoff, "utf8"), /stub agent handoff/);
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
@@ -258,19 +258,11 @@ describe("mux integration", { concurrency: 1 }, () => {
     for (const flow of FLOW_NAMES) {
       test(`flow ${flow} on ${host} (fake/lab as configured)`, async (t) => {
         if (skipUnselected(t, host)) return;
-        if (host === "hc" && flow === "statusPlace") {
-          // PATH fake hc is enough; lab optional.
-        }
         const handoff = join(tmpdir(), `handoff-${host}-${flow}-${process.pid}.md`);
-        writeFileSync(handoff, "");
         try {
           await runFlow(host, flow, handoff);
-        } catch (error) {
-          if (host === "kepler" && flow === "resume" && /session/.test(String(error?.message))) {
-            t.skip(`kepler resume needs fuller fake session anchor: ${error.message}`);
-            return;
-          }
-          throw error;
+        } finally {
+          rmSync(handoff, { force: true });
         }
       });
     }
