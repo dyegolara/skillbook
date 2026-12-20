@@ -9,12 +9,24 @@ import { writeExitStub, writeStubGrok } from "../harness/stub-grok.mjs";
 
 export const INTEGRATION_SPEC = "359";
 
-/** @returns {string[]} */
+export const ALL_MUX_HOSTS = ["hc", "kepler", "none"];
+
+/**
+ * The hosts a run covers: MUX_HOSTS (or MUX_HOST) as a comma list, any subset
+ * of ALL_MUX_HOSTS. Unset or blank means all three.
+ * @returns {string[]}
+ */
 export function parseMuxHosts(env = process.env) {
-  return (env.MUX_HOSTS ?? env.MUX_HOST ?? "hc,kepler,none")
+  const hosts = (env.MUX_HOSTS ?? env.MUX_HOST ?? "")
     .split(",")
     .map((part) => part.trim())
     .filter(Boolean);
+  for (const host of hosts) {
+    if (!ALL_MUX_HOSTS.includes(host)) {
+      throw new Error(`unknown mux host "${host}"; pick from ${ALL_MUX_HOSTS.join(", ")}`);
+    }
+  }
+  return hosts.length ? hosts : [...ALL_MUX_HOSTS];
 }
 
 /** Throwaway HOME and XDG dirs for a real hc probe. */

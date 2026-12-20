@@ -20,19 +20,37 @@ import { FLOW_NAMES, runFlow } from "./flow_scenarios.mjs";
 import { buildStubChainEnv, parseMuxHosts, throwawayHcHome } from "./mux_hosts.mjs";
 
 const HOSTS = parseMuxHosts();
+
+/** Marks the test skipped when the mux filter leaves its host out. */
+function skipUnselected(t, host) {
+  if (HOSTS.includes(host)) return false;
+  t.skip(`${host} not in the mux filter`);
+  return true;
+}
 const SPEC = "359";
 
 describe("mux integration", { concurrency: 1 }, () => {
-  test("mux filter default includes hc, kepler, and none", () => {
-    const defaults = parseMuxHosts({ MUX_HOSTS: undefined, MUX_HOST: undefined });
-    assert.deepEqual(defaults, ["hc", "kepler", "none"]);
-    for (const host of ["hc", "kepler", "none"]) {
-      assert.ok(HOSTS.includes(host), `active filter includes ${host}`);
-    }
+  test("mux filter default is hc, kepler, and none", () => {
+    assert.deepEqual(parseMuxHosts({}), ["hc", "kepler", "none"]);
+    assert.deepEqual(parseMuxHosts({ MUX_HOSTS: "" }), ["hc", "kepler", "none"]);
+    assert.deepEqual(parseMuxHosts({ MUX_HOSTS: " , " }), ["hc", "kepler", "none"]);
   });
 
-  test("kepler fake: launch sees start line over /ws, not GET /terminal/buffer", async () => {
-    if (!HOSTS.includes("kepler")) return;
+  test("mux filter accepts any subset of the hosts", () => {
+    assert.deepEqual(parseMuxHosts({ MUX_HOSTS: "hc" }), ["hc"]);
+    assert.deepEqual(parseMuxHosts({ MUX_HOSTS: "kepler" }), ["kepler"]);
+    assert.deepEqual(parseMuxHosts({ MUX_HOSTS: "none" }), ["none"]);
+    assert.deepEqual(parseMuxHosts({ MUX_HOSTS: " none, hc " }), ["none", "hc"]);
+    assert.deepEqual(parseMuxHosts({ MUX_HOST: "kepler" }), ["kepler"]);
+    assert.deepEqual(parseMuxHosts({ MUX_HOSTS: "hc", MUX_HOST: "kepler" }), ["hc"]);
+  });
+
+  test("mux filter rejects a host it does not know", () => {
+    assert.throws(() => parseMuxHosts({ MUX_HOSTS: "hc,kepelr" }), /unknown mux host "kepelr"/);
+  });
+
+  test("kepler fake: launch sees start line over /ws, not GET /terminal/buffer", async (t) => {
+    if (skipUnselected(t, "kepler")) return;
     const handoff = join(tmpdir(), `handoff-kepler-${process.pid}.md`);
     const { env } = buildStubChainEnv({ handoffPath: handoff });
     const out = await runLaunchFixture({ stage: "dev-flow", env, terminalEnv: env });
@@ -44,7 +62,7 @@ describe("mux integration", { concurrency: 1 }, () => {
   });
 
   test("KEPLER_SERVER_ROOT lab probe: version, list, 401 Origin, buffer 404", async (t) => {
-    if (!HOSTS.includes("kepler")) return;
+    if (skipUnselected(t, "kepler")) return;
     const root = process.env.KEPLER_SERVER_ROOT;
     if (!root) {
       t.skip("KEPLER_SERVER_ROOT unset — lab probe skipped");
@@ -109,8 +127,8 @@ describe("mux integration", { concurrency: 1 }, () => {
     rmSync(dataDir, { recursive: true, force: true });
   });
 
-  test("hc fake: throwaway HOME and hcRunner launch", async () => {
-    if (!HOSTS.includes("hc")) return;
+  test("hc fake: throwaway HOME and hcRunner launch", async (t) => {
+    if (skipUnselected(t, "hc")) return;
     const { root, env: hcHome } = throwawayHcHome();
     const handoff = join(root, "handoff.md");
     const { env: chainEnv } = buildStubChainEnv({ handoffPath: handoff });
@@ -138,7 +156,7 @@ describe("mux integration", { concurrency: 1 }, () => {
   });
 
   test("hc lab probe: hc ls in throwaway HOME when hc is on PATH", async (t) => {
-    if (!HOSTS.includes("hc")) return;
+    if (skipUnselected(t, "hc")) return;
     const which = spawnSync("sh", ["-c", "command -v hc"], { encoding: "utf8" });
     if ((which.status ?? 1) !== 0 || !which.stdout.trim()) {
       t.skip("hc not on PATH — lab probe skipped");
@@ -153,8 +171,8 @@ describe("mux integration", { concurrency: 1 }, () => {
     }
   });
 
-  test("none host: log contains start line; close leaves log", async () => {
-    if (!HOSTS.includes("none")) return;
+  test("none host: log contains start line; close leaves log", async (t) => {
+    if (skipUnselected(t, "none")) return;
     const handoff = join(tmpdir(), `handoff-none-${process.pid}.md`);
     const { env } = buildStubChainEnv({ handoffPath: handoff });
     const result = await launchStage({
@@ -179,7 +197,7 @@ describe("mux integration", { concurrency: 1 }, () => {
   for (const host of ["kepler", "hc", "none"]) {
     for (const flow of FLOW_NAMES) {
       test(`flow ${flow} on ${host} (fake/lab as configured)`, async (t) => {
-        if (!HOSTS.includes(host)) return;
+        if (skipUnselected(t, host)) return;
         if (host === "hc" && flow === "statusPlace") {
           // PATH fake hc is enough; lab optional.
         }
