@@ -6,7 +6,7 @@
  * It binds `127.0.0.1` on an ephemeral port and answers exactly the endpoints
  * a stage launch and a grill session touch: the terminal routes
  * (`GET /terminal/list`, `POST /terminal/start`, `POST /terminal/input`,
- * `GET /terminal/buffer`, `POST /terminal/close`) and the agent routes
+ * `POST /terminal/close`), the `/ws` view attach, and the agent routes
  * (`POST /agent/sessions`, `POST /agent/rename-session`,
  * `POST /agent/session-config-option`, `POST /agent/send-prompt`). Every
  * request is recorded, so a test can assert what the real helper sent without
@@ -16,8 +16,10 @@
  * `bash <file>` line lands in the terminal's scrollback, the fake reads the
  * temp script and the wrapper's first action — the `CHAIN-STAGE-START:`
  * sentinel line — follows it, so the helper's post-injection check passes.
- * `GET /terminal/buffer` answers with the scrollback as a bare JSON string,
- * the shape Kepler returns.
+ * The scrollback is read only over `/ws`: the attach result carries it, the
+ * shape Kepler returns (ADR-0028). Like Kepler 0.27.0 and 0.28.0, the fake has
+ * no buffer route, so `GET /terminal/buffer` falls through to the 404 every
+ * unknown route gets.
  *
  * Plain ESM per ADR-0002, zero dependencies beyond Node.
  */
@@ -42,17 +44,22 @@ function sentinelOf(input) {
 /**
  * Start the fake on loopback and resolve once it is listening.
  *
- * @param {{ terminalId?: string, sessionId?: string, anchor?: Object|null }} options
- * @returns {Promise<{ apiBase: string, calls: Array<Object>, inputs: Array<Object>, close: () => Promise<void> }>}
+ * `replayFor(scrollback)` maps a terminal's scrollback to the text the attach
+ * result replays; a test passes `() => ""` to keep the sentinel unseen.
+ *
+ * @param {{ terminalId?: string, sessionId?: string, anchor?: Object|null, replayFor?: (scrollback: string) => string }} options
+ * @returns {Promise<{ apiBase: string, calls: Array<Object>, inputs: Array<Object>, attaches: Array<string>, close: () => Promise<void> }>}
  */
 export async function startFakeKeplerApi({
   terminalId = "term-fixture",
   sessionId = "sess-fixture",
   anchor = null,
   terminalEnv = {},
+  replayFor = (scrollback) => scrollback,
 } = {}) {
   const calls = [];
   const inputs = [];
+  const attaches = [];
   const scrollback = new Map();
   let starts = 0;
 
@@ -98,11 +105,6 @@ export async function startFakeKeplerApi({
           }
           return send(null);
         }
-        if (route === "GET /terminal/buffer") {
-          response.writeHead(404, { "content-type": "application/json" });
-          response.end(JSON.stringify({ error: "Not Found" }));
-          return;
-        }
         if (route === "POST /terminal/close") return send(null);
         if (route === "POST /agent/sessions") return send({ sessionId });
         if (
@@ -137,9 +139,10 @@ export async function startFakeKeplerApi({
         if (msg?.type !== "terminal.attachView") return;
         const { requestId, terminalId, request } = msg.data ?? {};
         if (typeof requestId !== "string" || typeof terminalId !== "string") return;
+        attaches.push(terminalId);
         // The recorded shape (ADR-0028): the replayed scrollback rides inside
         // the attach result, and that result is the end of the replay.
-        const text = scrollback.get(terminalId) ?? "";
+        const text = replayFor(scrollback.get(terminalId) ?? "");
         const throughSeq = text === "" ? 0 : 1;
         send({
           type: "terminal.attachView.result",
@@ -165,6 +168,7 @@ export async function startFakeKeplerApi({
     apiBase: `http://127.0.0.1:${port}`,
     calls,
     inputs,
+    attaches,
     close: () =>
       new Promise((resolve, reject) => {
         server.close((error) => (error ? reject(error) : resolve()));

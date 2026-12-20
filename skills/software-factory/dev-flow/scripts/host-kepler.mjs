@@ -13,7 +13,6 @@ import {
   SentinelTimeoutError,
   sentinelSeen,
   sleep,
-  stripAnsi,
 } from "./host-place.mjs";
 import { readTerminalPlaceText } from "./kepler-ws-place-text.mjs";
 import {
@@ -57,50 +56,19 @@ export function keplerAdapterId(agent, consequence) {
 
 
 /**
- * Read the terminal's place text. Current Kepler returns 404 on
- * `GET /terminal/buffer`; then the adapter reads over `/ws` (ADR-0028). Older
- * fakes that still answer the buffer route keep working in unit tests. A
- * non-string body is a hard error — it must never pass as "sentinel absent".
- */
-export async function readTerminalBuffer({ apiBase, fetchImpl = fetch, terminalId, WebSocketImpl }) {
-  const url = `${apiBase}/terminal/buffer?terminalId=${encodeURIComponent(terminalId)}`;
-  let response;
-  try {
-    response = await fetchImpl(url);
-  } catch (cause) {
-    throw new ConnectionError(cause?.message ?? String(cause), { cause });
-  }
-  if (response.ok) {
-    const text = await response.text();
-    const body = text === "" ? null : JSON.parse(text);
-    if (typeof body !== "string") {
-      throw new Error(`Kepler terminal buffer for ${terminalId} was not a JSON string`);
-    }
-    return stripAnsi(body);
-  }
-  if (response.status === 404) {
-    return readTerminalPlaceText({
-      apiBase,
-      terminalId,
-      WebSocketImpl,
-      timeoutMs: VERIFY_TIMEOUT_MS,
-    });
-  }
-  throw new Error(`GET ${url} -> HTTP ${response.status}`);
-}
-
-/**
- * Poll the terminal buffer until the executed sentinel appears, then return.
+ * Poll the place text over `/ws` until the executed sentinel appears, then
+ * return it. Kepler has no buffer route on 0.27.0 or 0.28.0 (ADR-0028), so the
+ * `/ws` attach result is the only place-text read.
  * The first read is immediate; each later read follows one poll interval, up
  * to the timeout's worth of polls. A timed-out wait throws
  * `SentinelTimeoutError` — the one failure the helper's post-injection check
  * treats as a wedge.
- * Every other failure (HTTP error, connection failure, malformed body) is a
- * hard error and propagates.
+ * Every other failure (attach error, socket failure, a result with no replay
+ * text) is a hard error and propagates.
  */
 export async function waitForSentinel({
   apiBase,
-  fetchImpl = fetch,
+  WebSocketImpl,
   terminalId,
   sentinel,
   timeoutMs = VERIFY_TIMEOUT_MS,
@@ -111,8 +79,8 @@ export async function waitForSentinel({
   const polls = Math.max(1, Math.ceil(timeoutMs / pollIntervalMs));
   for (let poll = 0; poll < polls; poll += 1) {
     if (poll > 0) await sleepImpl(pollIntervalMs);
-    const buffer = await readTerminalBuffer({ apiBase, fetchImpl, terminalId });
-    if (sentinelSeen(buffer, sentinel)) return buffer;
+    const text = await readTerminalPlaceText({ apiBase, terminalId, WebSocketImpl, timeoutMs: VERIFY_TIMEOUT_MS });
+    if (sentinelSeen(text, sentinel)) return text;
   }
   throw new SentinelTimeoutError({ terminalId, sentinel, timeoutMs, relaunched });
 }
@@ -507,6 +475,7 @@ export async function launchInTerminal({
   worktreePath,
   apiBase,
   fetchImpl = fetch,
+  WebSocketImpl,
   sleepImpl = sleep,
   env = process.env,
 }) {
@@ -541,9 +510,9 @@ export async function launchInTerminal({
     ? async () => placeOf(reuseReview.terminalId)
     : async () => placeOf(await startTerminal());
   const place = await openPlace();
-  const bufferBaseline = reused
-    ? stripAnsi(await readTerminalBuffer({ apiBase, fetchImpl, terminalId: place.terminalId }))
-    : undefined;
+  const readPlaceText = (current) =>
+    readTerminalPlaceText({ apiBase, terminalId: current.terminalId, WebSocketImpl, timeoutMs: VERIFY_TIMEOUT_MS });
+  const bufferBaseline = reused ? await readPlaceText(place) : undefined;
   await inject(place);
   // The wrapper prints the sentinel immediately on execution, so a wait
   // that times out means the command never started. Closing, not
@@ -554,7 +523,7 @@ export async function launchInTerminal({
     sentinel,
     bufferBaseline,
     sleepImpl,
-    readBuffer: (current) => readTerminalBuffer({ apiBase, fetchImpl, terminalId: current.terminalId }),
+    readBuffer: readPlaceText,
     close: reused
       ? async () => {}
       : (current) =>

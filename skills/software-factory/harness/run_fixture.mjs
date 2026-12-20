@@ -66,8 +66,8 @@ export function rejectingFetch(message) {
 /**
  * Run one real stage launch against the fake API.
  *
- * @param {{ stage: string, env: Object, spec?: string, pointers?: string, ids?: Object, worktreePath?: string, fetchImpl?: typeof fetch }} options
- * @returns {Promise<{ apiBase: string, calls: Array<Object>, inputs: Array<Object>, input: string|null, script: string|null, spawnCalls: Array<Array<unknown>>, result: Object|null, error: Error|null }>}
+ * @param {{ stage: string, env: Object, spec?: string, pointers?: string, ids?: Object, worktreePath?: string, fetchImpl?: typeof fetch, replayFor?: (scrollback: string) => string }} options
+ * @returns {Promise<{ apiBase: string, calls: Array<Object>, inputs: Array<Object>, attaches: Array<string>, input: string|null, script: string|null, spawnCalls: Array<Array<unknown>>, result: Object|null, error: Error|null }>}
  */
 export async function runLaunchFixture({
   stage,
@@ -78,8 +78,9 @@ export async function runLaunchFixture({
   worktreePath = FIXTURE.worktreePath,
   fetchImpl = fetch,
   terminalEnv = env,
+  replayFor,
 }) {
-  const api = await startFakeKeplerApi({ terminalEnv });
+  const api = await startFakeKeplerApi({ terminalEnv, replayFor });
   const spawnCalls = [];
   const spawnImpl = (...args) => {
     spawnCalls.push(args);
@@ -114,6 +115,7 @@ export async function runLaunchFixture({
       apiBase: api.apiBase,
       calls: api.calls,
       inputs: api.inputs,
+      attaches: api.attaches,
       input,
       script: scriptPath === null ? null : readFileSync(scriptPath, "utf8"),
       spawnCalls,

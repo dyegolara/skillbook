@@ -13,7 +13,9 @@ The wire contract was first recorded on issue #359 (2026-12-18) as "scrollback a
 - The server answers with one `terminal.attachView.result` frame carrying the same `requestId`. The replayed scrollback is inside it, as one string at `data.attachment.replay.data`. `replay.fromSeq` and `replay.throughSeq` give its sequence range. There are no separate replay frames. An attach failure is the same frame with `data.error`.
 - `terminal-output-v2` frames carry only live output after the replay. Their text is `data.data`, and their `fromSeq` is `replay.throughSeq + 1`. No frame carries `data.text`, `data.delta`, or `data.chunk`.
 - The replay is a bounded tail of the place, not its full history. A start line printed long before can fall out of it.
-- `GET /terminal/buffer` is 404 on both builds.
+- `GET /terminal/buffer` is 404 on both builds, and neither build's route table has a buffer route.
+
+**The buffer route on 0.27.0** (ticket #387, 2026-12-20). The installed build was not started or written. A throwaway server ran from a copy of the 0.27.0 tree, with its own data directory, `HOME`, and port. On a place opened there with the task sequence below, `GET /terminal/buffer?terminalId=…` answered 404 `{"error":"Not Found"}`, and the `/ws` attach result carried the start line. So 0.27.0 does not need the buffer path. The adapter reads place text only over `/ws` (`readTerminalPlaceText`), it never sends `GET /terminal/buffer`, and a buffer 200 does not count as a read.
 
 **Stop rule.** The attach result for the reader's `requestId` is the end of the replayed scrollback. The reader returns the ANSI-stripped `replay.data` from that frame and closes the socket. It does not wait for later frames, and it does not poll on a clock. A result without replay text, a socket that closes before the result, or no result within the verification timeout is a hard error. The caller's sentinel wait re-attaches on each poll, so a one-shot read is enough.
 
@@ -28,5 +30,6 @@ The fake replays this recording: the attach result carries the scrollback in `at
 
 - Move every Kepler call onto the view routes. Rejected. The HTTP calls the chain already uses still answer.
 - Keep `GET /terminal/buffer`. Rejected. The current server returns 404, and the chain never sees the start line.
+- Try `GET /terminal/buffer` first and read over `/ws` only on a 404. Rejected (ticket #387). Neither 0.27.0 nor 0.28.0 answers the buffer route, so a 200 could only come from something other than Kepler, and it would pass the start-line check without a real read.
 
-**Consequences**: The first real-server test is red on the place-text read and green on the HTTP calls that still answer. The fake grows a `/ws` replay for that read and stops treating a buffer GET as success. The lab test opens a place on a throwaway server with the task sequence above and reads the start line through the adapter; with the reader that waited for `terminal-output-v2` text it read nothing.
+**Consequences**: The first real-server test is red on the place-text read and green on the HTTP calls that still answer. The fake grows a `/ws` replay for that read and has no buffer route: a buffer GET gets the 404 every unknown route gets. A unit test shows a buffer 200 that holds the start line does not satisfy the read. The lab test opens a place on a throwaway server with the task sequence above and reads the start line through the adapter; with the reader that waited for `terminal-output-v2` text it read nothing.

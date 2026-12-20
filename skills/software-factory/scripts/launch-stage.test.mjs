@@ -68,6 +68,7 @@ import {
   stageKey,
 } from "./env-defaults.mjs";
 import { grillPin } from "./open-grill-session.mjs";
+import { fakeKeplerSocket } from "../harness/kepler_fake_ws.mjs";
 
 // The env-defaults stage key for each launch stage. Every pin value in these
 // tests comes from the defaults module — the tests carry no pin literals.
@@ -505,14 +506,14 @@ test("a resolved, a missing and a whitespace-only provider key change nothing ab
   const inputs = [];
   const scripts = [];
   for (const env of envs) {
-    const { fetchImpl, inputs: inputBodies } = mockKeplerApi({
+    const { fetchImpl, WebSocketImpl, inputs: inputBodies } = mockKeplerApi({
       terminals: [{ worktreePath: "/work/tree", label: "Terminal 1", repoId: "r", worktreeId: "w", taskId: "t" }],
       terminalEnv: env,
     });
     const result = await main(["dev-flow", "55", "pointers"], {
       env,
       apiBase: "http://api.test",
-      fetchImpl,
+      fetchImpl, WebSocketImpl,
       worktreePath: "/work/tree",
       write: () => {},
     });
@@ -534,14 +535,14 @@ test("a resolved, a missing and a whitespace-only provider key change nothing ab
 });
 
 test("an API launch does not require the caller's API key; authentication is user-managed by Kepler", async () => {
-  const { fetchImpl } = mockKeplerApi({ terminalId: "term-auth" });
+  const { fetchImpl, WebSocketImpl } = mockKeplerApi({ terminalId: "term-auth" });
   const { spawnImpl, calls: spawnCalls } = spawnRecorder();
   const result = await main(
     ["dev-flow", "55", "pointers", "--repo-id", "r", "--worktree-id", "w", "--task-id", "t"],
     {
       env: LAUNCH_ENV,
       apiBase: "http://api.test",
-      fetchImpl,
+      fetchImpl, WebSocketImpl,
       spawnImpl,
       write: () => {},
     }
@@ -577,13 +578,13 @@ test("the injected terminal input fits the terminal's per-line buffer", async ()
   assert.ok(Buffer.byteLength(wrapper) > INJECTED_LINE_LIMIT_BYTES, "the wrapper as one line overflows the buffer");
   assert.equal(INJECTED_LINE_LIMIT_BYTES, 4096);
 
-  const { fetchImpl, inputs } = mockKeplerApi({ terminals: [] });
+  const { fetchImpl, WebSocketImpl, inputs } = mockKeplerApi({ terminals: [] });
   const result = await main(
     ["code-review-loop", "55", pointers, "--repo-id", "r", "--worktree-id", "w", "--task-id", "t"],
     {
       env: CODE_REVIEW_WRAPPER_ENV,
       apiBase: "http://api.test",
-      fetchImpl,
+      fetchImpl, WebSocketImpl,
       worktreePath: WORKTREE_PATH,
       write: () => {},
     }
@@ -1093,10 +1094,10 @@ test("each launching skill runs its helpers from an isolated installed folder", 
       const folder = join(installed, skill);
       cpSync(new URL(`../${skill}/`, import.meta.url), folder, { recursive: true });
       const { main: installedMain } = await import(pathToFileURL(join(folder, "scripts/launch-stage.mjs")));
-      const { fetchImpl, calls } = mockKeplerApi({ terminals: [] });
+      const { fetchImpl, WebSocketImpl, calls } = mockKeplerApi({ terminals: [] });
       await installedMain(
         ["dev-flow", "55", "pointers", "--repo-id", "r", "--worktree-id", "w", "--task-id", "t"],
-        { env: LAUNCH_ENV, apiBase: "http://api.test", fetchImpl, worktreePath: "/work/tree", write: () => {} }
+        { env: LAUNCH_ENV, apiBase: "http://api.test", fetchImpl, WebSocketImpl, worktreePath: "/work/tree", write: () => {} }
       );
       assert.equal(calls[0].body.worktreePath, "/work/tree");
       const wake = await import(pathToFileURL(join(folder, "scripts/open-wake-session.mjs")));
@@ -1723,13 +1724,13 @@ test("a later code-review-loop round reuses the labeled Kepler terminal instead 
       taskId: "task-55",
     },
   ];
-  const { fetchImpl, calls } = mockKeplerApi({ terminals, terminalId: "term-new" });
+  const { fetchImpl, WebSocketImpl, calls } = mockKeplerApi({ terminals, terminalId: "term-new" });
   const lines = [];
 
   const result = await main(["code-review-loop", "77", "round two pointers"], {
     env: LAUNCH_ENV,
     apiBase: "http://api.test",
-    fetchImpl,
+    fetchImpl, WebSocketImpl,
     worktreePath,
     write: (line) => lines.push(line),
   });
@@ -1793,11 +1794,11 @@ test("a later code-review-loop round starts a fresh terminal when the labeled on
       taskId: "task-55",
     },
   ];
-  const { fetchImpl, calls } = mockKeplerApi({ terminals, terminalId: "term-fresh" });
+  const { fetchImpl, WebSocketImpl, calls } = mockKeplerApi({ terminals, terminalId: "term-fresh" });
   const result = await main(["code-review-loop", "77", "round two pointers"], {
     env: LAUNCH_ENV,
     apiBase: "http://api.test",
-    fetchImpl,
+    fetchImpl, WebSocketImpl,
     worktreePath,
     write: () => {},
   });
@@ -1865,13 +1866,13 @@ test("the spec argument builds the label — never the anchor terminal's label",
       taskId: "task-55",
     },
   ];
-  const { fetchImpl, calls } = mockKeplerApi({ terminals, terminalId: "term-new" });
+  const { fetchImpl, WebSocketImpl, calls } = mockKeplerApi({ terminals, terminalId: "term-new" });
   const lines = [];
 
   const result = await main(["code-review-loop", "77", "the maintainer's pointers"], {
     env: LAUNCH_ENV,
     apiBase: "http://api.test",
-    fetchImpl,
+    fetchImpl, WebSocketImpl,
     worktreePath,
     write: (line) => lines.push(line),
   });
@@ -1910,12 +1911,12 @@ test("caller API keys never ride the API request or launched input", async () =>
     DEV_ENV_EFFORT_DEV_FLOW: "high",
     ANTHROPIC_API_KEY: "sk-ant",
   };
-  const { fetchImpl, calls } = mockKeplerApi({ terminals, terminalEnv: env });
+  const { fetchImpl, WebSocketImpl, calls } = mockKeplerApi({ terminals, terminalEnv: env });
 
   const result = await main(["dev-flow", "55", "pointers"], {
     env,
     apiBase: "http://api.test",
-    fetchImpl,
+    fetchImpl, WebSocketImpl,
     worktreePath,
     write: () => {},
   });
@@ -1943,12 +1944,12 @@ test("an alias-only caller key never rides the API request or launched input", a
   const worktreePath = "/work/tree";
   const terminals = [{ worktreePath, label: "Terminal 1", repoId: "r", worktreeId: "w", taskId: "t" }];
   const env = { ...openRouterSlotEnv("dev-flow"), [DEPRECATED_KEY_VARIABLE]: "sk-legacy" };
-  const { fetchImpl, calls, inputs } = mockKeplerApi({ terminals, terminalEnv: env });
+  const { fetchImpl, WebSocketImpl, calls, inputs } = mockKeplerApi({ terminals, terminalEnv: env });
 
   const result = await main(["dev-flow", "55", "pointers"], {
     env,
     apiBase: "http://api.test",
-    fetchImpl,
+    fetchImpl, WebSocketImpl,
     worktreePath,
     write: () => {},
   });
@@ -1967,7 +1968,7 @@ test("an API terminal with a different provider key still launches and sends no 
     DEV_ENV_PROVIDER: "anthropic",
     ANTHROPIC_API_KEY: "caller-key",
   };
-  const { fetchImpl, calls, inputs, bufferText } = mockKeplerApi({
+  const { fetchImpl, WebSocketImpl, calls, inputs, placeText } = mockKeplerApi({
     terminals: [VERIFY_TERMINAL],
     terminalEnv: { ANTHROPIC_API_KEY: "server-key" },
   });
@@ -1976,7 +1977,7 @@ test("an API terminal with a different provider key still launches and sends no 
   const result = await main(["dev-flow", "55", "pointers"], {
     env,
     apiBase: "http://api.test",
-    fetchImpl,
+    fetchImpl, WebSocketImpl,
     worktreePath: "/work/tree",
     spawnImpl,
     write: () => {},
@@ -1991,7 +1992,7 @@ test("an API terminal with a different provider key still launches and sends no 
   assert.ok(!script.includes("caller-key"));
   assert.ok(!script.includes("server-key"));
   assert.ok(!script.includes("PROVIDER-CREDENTIAL-CHECK"));
-  assert.ok(sentinelSeen(bufferText(), stageSentinel("55", "dev-flow")));
+  assert.ok(sentinelSeen(placeText(), stageSentinel("55", "dev-flow")));
   assert.equal(calls.filter((call) => call.url.endsWith("/terminal/close")).length, 0);
   assert.equal(spawnCalls.length, 0);
 });
@@ -2015,13 +2016,13 @@ test("the API path prefers the chain-labeled terminal on the worktree", async ()
       taskId: "task-other",
     },
   ];
-  const { fetchImpl, calls } = mockKeplerApi({ terminals });
+  const { fetchImpl, WebSocketImpl, calls } = mockKeplerApi({ terminals });
   const lines = [];
 
   const result = await main(["create-pr", "55", "pointers"], {
     env: LAUNCH_ENV,
     apiBase: "http://api.test",
-    fetchImpl,
+    fetchImpl, WebSocketImpl,
     worktreePath,
     write: (line) => lines.push(line),
   });
@@ -2039,7 +2040,7 @@ test("the API path prefers the chain-labeled terminal on the worktree", async ()
 });
 
 test("a reachable API with a non-chain terminal on the worktree uses it as the anchor and launches", async () => {
-  const { fetchImpl, calls } = mockKeplerApi({
+  const { fetchImpl, WebSocketImpl, calls } = mockKeplerApi({
     terminals: [{ worktreePath: "/work/tree", label: "Terminal 1", repoId: "r", worktreeId: "w", taskId: "t" }],
   });
   const { spawnImpl, calls: spawnCalls } = spawnRecorder();
@@ -2048,7 +2049,7 @@ test("a reachable API with a non-chain terminal on the worktree uses it as the a
   const result = await main(["create-pr", "55", "pointers"], {
     env: LAUNCH_ENV,
     apiBase: "http://api.test",
-    fetchImpl,
+    fetchImpl, WebSocketImpl,
     worktreePath: "/work/tree",
     spawnImpl,
     write: (line) => lines.push(line),
@@ -2062,7 +2063,7 @@ test("a reachable API with a non-chain terminal on the worktree uses it as the a
 });
 
 test("a reachable API with no anchor and no flags is a hard error — no fallback", async () => {
-  const { fetchImpl } = mockKeplerApi({
+  const { fetchImpl, WebSocketImpl } = mockKeplerApi({
     terminals: [{ worktreePath: "/elsewhere", label: "Terminal 1", repoId: "r", worktreeId: "w", taskId: "t" }],
   });
   const { spawnImpl, calls: spawnCalls } = spawnRecorder();
@@ -2071,7 +2072,7 @@ test("a reachable API with no anchor and no flags is a hard error — no fallbac
     main(["create-pr", "55", "pointers"], {
       env: LAUNCH_ENV,
       apiBase: "http://api.test",
-      fetchImpl,
+      fetchImpl, WebSocketImpl,
       worktreePath: "/work/tree",
       spawnImpl,
       write: () => {},
@@ -2082,7 +2083,7 @@ test("a reachable API with no anchor and no flags is a hard error — no fallbac
 });
 
 test("explicit id flags bootstrap a fresh run with no anchor and no list call", async () => {
-  const { fetchImpl, calls } = mockKeplerApi({
+  const { fetchImpl, WebSocketImpl, calls, placeReads } = mockKeplerApi({
     terminals: [],
     handlers: {
       list: () => {
@@ -2095,7 +2096,7 @@ test("explicit id flags bootstrap a fresh run with no anchor and no list call", 
 
   const result = await main(
     ["dev-flow", "55", "pointers", "--repo-id", "r", "--worktree-id", "w", "--task-id", "t"],
-    { env: LAUNCH_ENV, apiBase: "http://api.test", fetchImpl, worktreePath: '/work/a "quoted"\\tree', write: (line) => lines.push(line) }
+    { env: LAUNCH_ENV, apiBase: "http://api.test", fetchImpl, WebSocketImpl, worktreePath: '/work/a "quoted"\\tree', write: (line) => lines.push(line) }
   );
 
   assert.equal(result.path, "api");
@@ -2106,9 +2107,9 @@ test("explicit id flags bootstrap a fresh run with no anchor and no list call", 
     [
       "http://api.test/terminal/start",
       "http://api.test/terminal/input",
-      "http://api.test/terminal/buffer?terminalId=term-fresh",
     ]
   );
+  assert.deepEqual(placeReads, ["term-fresh"], "the start line is read over /ws");
   assert.deepEqual(calls[0].body, { repoId: "r", worktreeId: "w", taskId: "t", worktreePath: '/work/a "quoted"\\tree', label: "chain #55: dev-flow" });
 });
 
@@ -2222,13 +2223,13 @@ test("a set DEV_ENV_AGENT_<STAGE> changes nothing at the launch seam and errors 
   const slot = openRouterSlotEnv("dev-flow");
   const scripts = [];
   for (const agent of [undefined, "", "gemini", "cursor-cli"]) {
-    const { fetchImpl, inputs: inputBodies } = mockKeplerApi({
+    const { fetchImpl, WebSocketImpl, inputs: inputBodies } = mockKeplerApi({
       terminals: [{ worktreePath: "/work/tree", label: "Terminal 1", repoId: "r", worktreeId: "w", taskId: "t" }],
     });
     const result = await main(["dev-flow", "55", "pointers"], {
       env: { ...slot, DEV_ENV_AGENT_DEV_FLOW: agent },
       apiBase: "http://api.test",
-      fetchImpl,
+      fetchImpl, WebSocketImpl,
       worktreePath: "/work/tree",
       write: () => {},
     });
@@ -2331,14 +2332,14 @@ test("a missing Kepler data dir falls back to nohup with the read error's messag
 });
 
 test("an HTTP error from a reachable API is a hard error with zero spawns", async () => {
-  const { fetchImpl } = mockKeplerApi({ handlers: { list: () => errorResponse(500) } });
+  const { fetchImpl, WebSocketImpl } = mockKeplerApi({ handlers: { list: () => errorResponse(500) } });
   const { spawnImpl, calls: spawnCalls } = spawnRecorder();
 
   await assert.rejects(
     main(["dev-flow", "55", "pointers"], {
       env: LAUNCH_ENV,
       apiBase: "http://api.test",
-      fetchImpl,
+      fetchImpl, WebSocketImpl,
       spawnImpl,
       write: () => {},
     }),
@@ -2348,7 +2349,7 @@ test("an HTTP error from a reachable API is a hard error with zero spawns", asyn
 });
 
 test("an HTTP error from terminal/start is a hard error with zero spawns", async () => {
-  const { fetchImpl } = mockKeplerApi({
+  const { fetchImpl, WebSocketImpl } = mockKeplerApi({
     terminals: [{ worktreePath: process.cwd(), label: "Terminal 1", repoId: "r", worktreeId: "w", taskId: "t" }],
     handlers: { start: () => errorResponse(500) },
   });
@@ -2358,7 +2359,7 @@ test("an HTTP error from terminal/start is a hard error with zero spawns", async
     main(["dev-flow", "55", "pointers"], {
       env: LAUNCH_ENV,
       apiBase: "http://api.test",
-      fetchImpl,
+      fetchImpl, WebSocketImpl,
       spawnImpl,
       write: () => {},
     }),
@@ -2368,7 +2369,7 @@ test("an HTTP error from terminal/start is a hard error with zero spawns", async
 });
 
 test("a malformed terminal list response is a hard error with zero spawns", async () => {
-  const { fetchImpl } = mockKeplerApi({
+  const { fetchImpl, WebSocketImpl } = mockKeplerApi({
     handlers: { list: () => ({ ok: true, status: 200, text: async () => "{not json" }) },
   });
   const { spawnImpl, calls: spawnCalls } = spawnRecorder();
@@ -2377,7 +2378,7 @@ test("a malformed terminal list response is a hard error with zero spawns", asyn
     main(["dev-flow", "55", "pointers"], {
       env: LAUNCH_ENV,
       apiBase: "http://api.test",
-      fetchImpl,
+      fetchImpl, WebSocketImpl,
       spawnImpl,
       write: () => {},
     })
@@ -2387,7 +2388,7 @@ test("a malformed terminal list response is a hard error with zero spawns", asyn
 
 test("a failure after terminal/start succeeded is a hard error with zero spawns — never double-launch", async () => {
   const worktreePath = "/work/tree";
-  const { fetchImpl, calls: apiCalls } = mockKeplerApi({
+  const { fetchImpl, WebSocketImpl, calls: apiCalls } = mockKeplerApi({
     terminals: [{ worktreePath, label: "Terminal 1", repoId: "r", worktreeId: "w", taskId: "t" }],
     handlers: { input: () => errorResponse(500) },
   });
@@ -2397,7 +2398,7 @@ test("a failure after terminal/start succeeded is a hard error with zero spawns 
     main(["dev-flow", "55", "pointers"], {
       env: LAUNCH_ENV,
       apiBase: "http://api.test",
-      fetchImpl,
+      fetchImpl, WebSocketImpl,
       worktreePath,
       spawnImpl,
       write: () => {},
@@ -2410,7 +2411,7 @@ test("a failure after terminal/start succeeded is a hard error with zero spawns 
 
 test("a connection-level failure on terminal/input after start is still a hard error", async () => {
   const worktreePath = "/work/tree";
-  const { fetchImpl } = mockKeplerApi({
+  const { fetchImpl, WebSocketImpl } = mockKeplerApi({
     terminals: [{ worktreePath, label: "Terminal 1", repoId: "r", worktreeId: "w", taskId: "t" }],
     handlers: {
       input: () => {
@@ -2424,7 +2425,7 @@ test("a connection-level failure on terminal/input after start is still a hard e
     main(["dev-flow", "55", "pointers"], {
       env: LAUNCH_ENV,
       apiBase: "http://api.test",
-      fetchImpl,
+      fetchImpl, WebSocketImpl,
       worktreePath,
       spawnImpl,
       write: () => {},
@@ -2439,11 +2440,12 @@ test("a connection-level failure on terminal/input after start is still a hard e
 const VERIFY_TERMINAL = { worktreePath: "/work/tree", label: "Terminal 1", repoId: "r", worktreeId: "w", taskId: "t" };
 
 /** The `main` deps for the helper's post-injection check tests: instant polls, no real waiting. */
-function verifyDeps({ fetchImpl, spawnImpl } = {}) {
+function verifyDeps({ fetchImpl, WebSocketImpl, spawnImpl } = {}) {
   return {
     env: LAUNCH_ENV,
     apiBase: "http://api.test",
     fetchImpl,
+    WebSocketImpl,
     worktreePath: "/work/tree",
     spawnImpl,
     write: () => {},
@@ -2452,23 +2454,24 @@ function verifyDeps({ fetchImpl, spawnImpl } = {}) {
 }
 
 test("the helper's post-injection check: a sentinel present on the first poll launches with no relaunch", async () => {
-  const { fetchImpl, calls, inputs } = mockKeplerApi({ terminals: [VERIFY_TERMINAL] });
-  const result = await main(["dev-flow", "55", "pointers"], verifyDeps({ fetchImpl }));
+  const { fetchImpl, WebSocketImpl, calls, placeReads, inputs } = mockKeplerApi({ terminals: [VERIFY_TERMINAL] });
+  const result = await main(["dev-flow", "55", "pointers"], verifyDeps({ fetchImpl, WebSocketImpl }));
   assert.equal(result.path, "api");
   assert.equal(inputs().length, 1);
-  assert.equal(calls.filter((call) => call.url.includes("/terminal/buffer")).length, 1);
+  assert.deepEqual(placeReads, ["term-new"], "one /ws place-text read");
+  assert.equal(calls.some((call) => call.url.includes("/terminal/buffer")), false);
 });
 
 test("the helper's post-injection check: a wedged terminal is closed and relaunched once, and the new terminal passes verification", async () => {
-  const { fetchImpl, calls, inputs, bufferText } = mockKeplerApi({
+  const { fetchImpl, WebSocketImpl, calls, inputs, placeText } = mockKeplerApi({
     terminals: [VERIFY_TERMINAL],
     handlers: {
       // The PTY echo is present, the sentinel was never executed: a wedge
       // until the relaunched terminal's input lands.
-      buffer: () => okResponse(inputs().length >= 2 ? bufferText() : "dev-flow@host$ printf '%s\\n' ...\r\n"),
+      placeText: () => (inputs().length >= 2 ? placeText() : "dev-flow@host$ printf '%s\\n' ...\r\n"),
     },
   });
-  const result = await main(["dev-flow", "55", "pointers"], verifyDeps({ fetchImpl }));
+  const result = await main(["dev-flow", "55", "pointers"], verifyDeps({ fetchImpl, WebSocketImpl }));
 
   assert.equal(result.path, "api");
   assert.equal(result.terminalId, "term-new-2");
@@ -2488,13 +2491,13 @@ test("the helper's post-injection check: a wedged terminal is closed and relaunc
 });
 
 test("the helper's post-injection check: a second timeout after the relaunch is a hard error, never a silent pass", async () => {
-  const { fetchImpl, calls, inputs } = mockKeplerApi({
+  const { fetchImpl, WebSocketImpl, calls, inputs } = mockKeplerApi({
     terminals: [VERIFY_TERMINAL],
-    handlers: { buffer: () => okResponse("echoed, never executed\r\n") },
+    handlers: { placeText: () => "echoed, never executed\r\n" },
   });
   const { spawnImpl, calls: spawnCalls } = spawnRecorder();
   await assert.rejects(
-    main(["dev-flow", "55", "pointers"], verifyDeps({ fetchImpl, spawnImpl })),
+    main(["dev-flow", "55", "pointers"], verifyDeps({ fetchImpl, WebSocketImpl, spawnImpl })),
     (error) => {
       assert.match(error.message, /terminal term-new-2 did not show "CHAIN-STAGE-START: chain #55 dev-flow"/);
       assert.match(error.message, /after one relaunch/);
@@ -2508,15 +2511,15 @@ test("the helper's post-injection check: a second timeout after the relaunch is 
 });
 
 test("the helper's post-injection check: a close failure after a wedge is a hard error and the relaunch never starts", async () => {
-  const { fetchImpl, calls, inputs } = mockKeplerApi({
+  const { fetchImpl, WebSocketImpl, calls, inputs } = mockKeplerApi({
     terminals: [VERIFY_TERMINAL],
     handlers: {
-      buffer: () => okResponse("echoed, never executed\r\n"),
+      placeText: () => "echoed, never executed\r\n",
       close: () => errorResponse(500),
     },
   });
   const { spawnImpl, calls: spawnCalls } = spawnRecorder();
-  await assert.rejects(main(["dev-flow", "55", "pointers"], verifyDeps({ fetchImpl, spawnImpl })), /HTTP 500/);
+  await assert.rejects(main(["dev-flow", "55", "pointers"], verifyDeps({ fetchImpl, WebSocketImpl, spawnImpl })), /HTTP 500/);
   assert.equal(inputs().length, 1);
   assert.equal(calls.filter((call) => call.url.endsWith("/terminal/start")).length, 1);
   assert.equal(calls.filter((call) => call.url.endsWith("/terminal/close")).length, 1);
@@ -2525,84 +2528,103 @@ test("the helper's post-injection check: a close failure after a wedge is a hard
 
 test("the helper's post-injection check: a start failure after a wedge is a hard error, never a silent pass", async () => {
   let starts = 0;
-  const { fetchImpl, calls, inputs } = mockKeplerApi({
+  const { fetchImpl, WebSocketImpl, calls, inputs } = mockKeplerApi({
     terminals: [VERIFY_TERMINAL],
     handlers: {
-      buffer: () => okResponse("echoed, never executed\r\n"),
+      placeText: () => "echoed, never executed\r\n",
       start: () => (++starts === 1 ? okResponse({ terminalId: "term-new" }) : errorResponse(500)),
     },
   });
   const { spawnImpl, calls: spawnCalls } = spawnRecorder();
-  await assert.rejects(main(["dev-flow", "55", "pointers"], verifyDeps({ fetchImpl, spawnImpl })), /HTTP 500/);
+  await assert.rejects(main(["dev-flow", "55", "pointers"], verifyDeps({ fetchImpl, WebSocketImpl, spawnImpl })), /HTTP 500/);
   assert.equal(inputs().length, 1);
   assert.equal(starts, 2, "the relaunch start was attempted");
   assert.equal(calls.filter((call) => call.url.endsWith("/terminal/close")).length, 1);
   assert.equal(spawnCalls.length, 0);
 });
 
-test("the helper's post-injection check: the buffer poll waits for the sentinel before it declares success", async () => {
-  const { fetchImpl, inputs, bufferText } = mockKeplerApi({
+test("the helper's post-injection check: the place-text poll waits for the sentinel before it declares success", async () => {
+  const { fetchImpl, WebSocketImpl, inputs, placeText } = mockKeplerApi({
     terminals: [VERIFY_TERMINAL],
     handlers: {
-      buffer: (() => {
+      placeText: (() => {
         let reads = 0;
-        return () => (reads++ < 2 ? okResponse("") : okResponse(bufferText()));
+        return () => (reads++ < 2 ? "" : placeText());
       })(),
     },
   });
-  const result = await main(["dev-flow", "55", "pointers"], verifyDeps({ fetchImpl }));
+  const result = await main(["dev-flow", "55", "pointers"], verifyDeps({ fetchImpl, WebSocketImpl }));
   assert.equal(result.path, "api");
   assert.equal(inputs().length, 1);
 });
 
-test("the helper's post-injection check: ANSI escapes in the buffer are stripped before matching", async () => {
-  const { fetchImpl, inputs, bufferText } = mockKeplerApi({
+test("the helper's post-injection check: ANSI escapes in the place text are stripped before matching", async () => {
+  const { fetchImpl, WebSocketImpl, inputs, placeText } = mockKeplerApi({
     terminals: [VERIFY_TERMINAL],
-    handlers: { buffer: () => okResponse(`\u001b[33m${bufferText()}\u001b[0m`) },
+    handlers: { placeText: () => `\u001b[33m${placeText()}\u001b[0m` },
   });
-  const result = await main(["dev-flow", "55", "pointers"], verifyDeps({ fetchImpl }));
+  const result = await main(["dev-flow", "55", "pointers"], verifyDeps({ fetchImpl, WebSocketImpl }));
   assert.equal(result.path, "api");
   assert.equal(inputs().length, 1);
 });
 
-test("the helper's post-injection check: a buffer-read HTTP error is a hard error with no relaunch", async () => {
-  const { fetchImpl, inputs } = mockKeplerApi({
+test("the helper's post-injection check: an attach error on the place-text read is a hard error with no relaunch", async () => {
+  const { fetchImpl, WebSocketImpl, inputs } = mockKeplerApi({
     terminals: [VERIFY_TERMINAL],
-    handlers: { buffer: () => errorResponse(500) },
+    handlers: { placeText: () => ({ error: "TERMINAL_NOT_FOUND" }) },
   });
   const { spawnImpl, calls: spawnCalls } = spawnRecorder();
-  await assert.rejects(main(["dev-flow", "55", "pointers"], verifyDeps({ fetchImpl, spawnImpl })), /HTTP 500/);
+  await assert.rejects(main(["dev-flow", "55", "pointers"], verifyDeps({ fetchImpl, WebSocketImpl, spawnImpl })), /TERMINAL_NOT_FOUND/);
   assert.equal(inputs().length, 1);
   assert.equal(spawnCalls.length, 0);
 });
 
-test("the helper's post-injection check: a connection-level buffer failure is a hard error with no relaunch", async () => {
-  const { fetchImpl, inputs } = mockKeplerApi({
+test("the helper's post-injection check: a socket failure on the place-text read is a hard error with no relaunch", async () => {
+  const { fetchImpl, WebSocketImpl, inputs } = mockKeplerApi({
     terminals: [VERIFY_TERMINAL],
-    handlers: {
-      buffer: () => {
-        throw new Error("socket hang up");
-      },
-    },
+    handlers: { placeText: () => new Error("socket hang up") },
   });
   const { spawnImpl, calls: spawnCalls } = spawnRecorder();
   await assert.rejects(
-    main(["dev-flow", "55", "pointers"], verifyDeps({ fetchImpl, spawnImpl })),
-    /socket hang up/
+    main(["dev-flow", "55", "pointers"], verifyDeps({ fetchImpl, WebSocketImpl, spawnImpl })),
+    /WebSocket error connecting to ws:\/\/api\.test\/ws/
   );
   assert.equal(inputs().length, 1);
   assert.equal(spawnCalls.length, 0);
 });
 
-test("the helper's post-injection check: a malformed buffer body is a hard error with no relaunch", async () => {
-  const { fetchImpl, inputs } = mockKeplerApi({
+test("the helper's post-injection check: an attach result with no replay text is a hard error with no relaunch", async () => {
+  const { fetchImpl, WebSocketImpl, inputs } = mockKeplerApi({
     terminals: [VERIFY_TERMINAL],
-    handlers: { buffer: () => ({ ok: true, status: 200, text: async () => "{not json" }) },
+    handlers: { placeText: () => ({ attachment: { binding: {} } }) },
   });
   const { spawnImpl, calls: spawnCalls } = spawnRecorder();
-  await assert.rejects(main(["dev-flow", "55", "pointers"], verifyDeps({ fetchImpl, spawnImpl })));
+  await assert.rejects(
+    main(["dev-flow", "55", "pointers"], verifyDeps({ fetchImpl, WebSocketImpl, spawnImpl })),
+    /carried no replay text/
+  );
   assert.equal(inputs().length, 1);
   assert.equal(spawnCalls.length, 0);
+});
+
+test("a buffer HTTP 200 is not a place-text read: only the /ws attach result counts", async () => {
+  // Kepler 0.27.0 and 0.28.0 both answer 404 on the buffer route (ADR-0028).
+  // A server that answered 200 with the sentinel must still not pass the check
+  // while the place text over /ws lacks it.
+  const { fetchImpl: apiFetch, WebSocketImpl, calls, inputs, placeText } = mockKeplerApi({
+    terminals: [VERIFY_TERMINAL],
+    handlers: { placeText: () => "echoed, never executed\r\n" },
+  });
+  const fetchImpl = async (url, init = {}) =>
+    String(url).includes("/terminal/buffer")
+      ? (calls.push({ url, method: init.method ?? "GET" }), okResponse(placeText()))
+      : apiFetch(url, init);
+  await assert.rejects(
+    main(["dev-flow", "55", "pointers"], verifyDeps({ fetchImpl, WebSocketImpl })),
+    /did not show "CHAIN-STAGE-START: chain #55 dev-flow"/
+  );
+  assert.equal(inputs().length, 2, "the launch relaunched once, then gave up");
+  assert.equal(calls.filter((call) => String(call.url).includes("/terminal/buffer")).length, 0, "the buffer route is never read");
 });
 
 // --- the data dir ---
@@ -2956,6 +2978,7 @@ function errorResponse(status) {
 function mockKeplerApi({ terminals, terminalId = "term-new", terminalEnv = LAUNCH_ENV, handlers = {} }) {
   const calls = [];
   const inputBodies = [];
+  const placeReads = [];
   let buffer = "";
   let starts = 0;
   const fetchImpl = async (url, init = {}) => {
@@ -2984,12 +3007,14 @@ function mockKeplerApi({ terminals, terminalId = "term-new", terminalEnv = LAUNC
       if (sentinel) buffer += `\r\n${sentinel}\r\n`;
       return handlers.input ? handlers.input(call) : okResponse(null);
     }
-    if (method === "GET" && url.includes("/terminal/buffer")) {
-      return handlers.buffer ? handlers.buffer(call) : okResponse(buffer);
-    }
     throw new Error(`unexpected ${method} ${url}`);
   };
-  return { fetchImpl, calls, inputs: () => inputBodies, bufferText: () => buffer };
+  // Place text is read over /ws only: the attach result carries the scrollback.
+  const WebSocketImpl = fakeKeplerSocket((id) => {
+    placeReads.push(id);
+    return handlers.placeText ? handlers.placeText(id) : buffer;
+  });
+  return { fetchImpl, WebSocketImpl, calls, placeReads, inputs: () => inputBodies, placeText: () => buffer };
 }
 
 function spawnRecorder() {
