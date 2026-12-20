@@ -1,6 +1,6 @@
 ---
 name: code-review-loop
-description: "Software-factory chain stage: two-axis code review of the integration branch against the merge-base with origin/main, written to an untracked local report, then routed — normal findings to dev-flow, a clean review to create-pr, decision-forcing findings to grill-with-spec, which pauses the chain on the maintainer. Use for /code-review-loop or any independent review that must pick the next stage."
+description: "Software-factory chain stage: two-axis code review of the integration branch (full diff on round 1, delta plus findings ledger on later rounds), written to an untracked local report, then routed — normal findings to dev-flow, a clean review to create-pr, decision-forcing findings to grill-with-spec, which pauses the chain on the maintainer. Use for /code-review-loop or any independent review that must pick the next stage."
 disable-model-invocation: true
 license: MIT
 metadata:
@@ -55,6 +55,12 @@ lists the open, fixed, and dropped findings from every earlier round. When the
 reviewer conversation is gone, the next round starts a fresh coordinator that
 reads the earlier `.scratch/software-factory/review-*.md` reports and says so.
 
+**Review rounds converge**
+([ADR-0024](../../../docs/adr/0024-reuse-one-reviewer-conversation-across-review-rounds.md)):
+There is no round cap. When the same finding stays open for three consecutive
+rounds with no progress on the branch, stop and report the stall to the
+maintainer instead of routing to `dev-flow` again.
+
 ## Process
 
 ### 1. Pin the fixed point
@@ -76,7 +82,27 @@ before spawning reviewers.
 
 ### 2. Review
 
-Call the Skill tool for `code-review` with the fixed point. It runs the
+**Scope by round.** Round 1 is the first `code-review-loop` report for this
+spec on this integration branch (no earlier `.scratch/software-factory/review-*.md`
+for this spec here, or the coordinator treats this run as round 1). Round 1
+reviews the **whole branch** against the fixed point:
+
+```bash
+git diff <fixed-point>...HEAD
+```
+
+From round 2 on, read the previous round's report and take its **last reviewed
+HEAD** — the `HEAD` commit SHA it recorded. The coordinator must (a) check
+whether each **open** finding from that report is fixed on the current branch,
+and (b) review the **delta since the last reviewed HEAD**:
+
+```bash
+git diff <last-reviewed-head>...HEAD
+```
+
+Pass the diff command and scope from this step to `code-review`.
+
+Call the Skill tool for `code-review` with that scope. It runs the
 Standards and Spec axes as parallel sub-agents — fresh context every round —
 and reports them side by side. Keep the axes separate: do not merge or rerank
 their findings before the coordinator aggregates them. The coordinator drops
@@ -84,13 +110,22 @@ findings that repeat its ledger and does not re-raise findings it closed or
 the maintainer decided. It checks that earlier findings are fixed on the
 branch before opening new ones.
 
+**Follow-ups in unchanged code.** When an axis surfaces a finding whose cited
+location did not change in the delta since the last reviewed HEAD, record it in
+the report as a **follow-up**, not a normal finding. File it as a separate
+GitHub issue labelled `follow-up`; do not publish it as a fix ticket or route
+it to `dev-flow`. correctness, security, or data-loss defects still classify and route as normal
+findings even when the code did not change this round.
+
 ### 3. Write the review report
 
 Write the aggregated report to an untracked local markdown file in the shared
 worktree, for example `.scratch/software-factory/review-<spec>-<short-sha>.md`
 (create the parent directory; never `git add` the file and never commit it).
-The report is the durable artifact every later stage reads. Include the fixed
-point, the diff command, every finding labelled `Standards` or `Spec`, and a
+The report is the durable artifact every later stage reads. Include the round
+number, the fixed point, the **last reviewed HEAD** at the end of this round
+(the current `HEAD` SHA), the diff command used this round, every finding
+labelled `Standards` or `Spec`, any follow-ups filed (issue numbers), and a
 ledger section listing open, fixed, and dropped findings from every earlier
 round of this spec on this integration branch. When this round started in a
 fresh coordinator because the reviewer conversation was gone, say so and cite
@@ -107,11 +142,13 @@ the other findings.
 
 ### 4. Route
 
-Classify the findings, then take exactly one route:
+Classify the findings, then take exactly one route. Follow-ups and the
+three-round stall rule above are handled in this stage — they do not route to
+`dev-flow`.
 
 - **Normal findings** — the fix is obvious and derivable from the code, the
-  task or the spec. Route to `dev-flow`, which publishes them as fix tickets
-  and hands off to implement-spec.
+  task or the spec, and the finding is not a follow-up. Route to `dev-flow`,
+  which publishes them as fix tickets and hands off to implement-spec.
 - **Clean review** — no findings on either axis. Route to `create-pr`, which
   ships the verified branch.
 - **Decision-forcing findings** — the fix is not obvious, or the needed

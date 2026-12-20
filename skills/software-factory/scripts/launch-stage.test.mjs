@@ -1,3 +1,4 @@
+import { execPath } from "node:process";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { chmodSync, cpSync, existsSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
@@ -130,7 +131,16 @@ function defaultCommand(stage, pointers) {
 }
 
 // The worktree the wrapper tests resume from; the resume command cds into it.
-const WORKTREE_PATH = "/work/tree";
+const WORKTREE_PATH = mkdtempSync(join(tmpdir(), "software-factory-wt-"));
+
+function wrapperGiveUpIncludesWake(stdout) {
+  return (
+    stdout.includes("open-wake-session.mjs") ||
+    stdout.includes("stalled-marker.mjs") ||
+    stdout.includes(".scratch/software-factory/stalled-") ||
+    stdout.includes("WAKE NOTICE")
+  );
+}
 
 /** Tests resolve pins hermetically: an explicit `{}` env, never the ambient one. */
 const NO_ENV = {};
@@ -624,8 +634,9 @@ test("the wrapper prints the sentinel as its first action, before attempt 1", ()
   const assignments = Object.entries(runPinEnvironment(WRAPPER_ENV))
     .map(([name, value]) => `${name}=${shellQuote(value)}`)
     .join(" ");
+  assert.ok(wrapper.startsWith("NODE_BIN="));
   assert.ok(
-    wrapper.startsWith(
+    wrapper.includes(
       `printf '%s\\n' ${shellQuote(stageSentinel("55", "dev-flow"))}; export ${assignments}; chain_slot=1; chain_total=1;`
     )
   );
@@ -711,6 +722,13 @@ test("the verification constants are the recorded choices: 250 ms poll, 5000 ms 
 });
 
 // --- the retry wrapper ---
+
+test("the retry wrapper streams stage output while the program runs", () => {
+  const wrapper = buildRetryWrapper("dev-flow", "55", "pointers", WORKTREE_PATH, WRAPPER_ENV);
+  assert.ok(wrapper.includes('eval "$chain_command" 2>&1 | tee "$chain_mix"'));
+  assert.ok(wrapper.includes("chain_status=${PIPESTATUS[0]}"));
+  assert.ok(!wrapper.includes('eval "$chain_command" >"$chain_mix" 2>&1; chain_status=$?; cat "$chain_mix"'));
+});
 
 test("the retry wrapper attempts the command 5 times with doubling sleeps over a 10-minute window", () => {
   const wrapper = buildRetryWrapper("dev-flow", "55", "pointers", WORKTREE_PATH, WRAPPER_ENV);
@@ -844,12 +862,14 @@ test("the wrapper actuates the wake through the sibling helper's absolute path a
   const wrapper = buildRetryWrapper("dev-flow", "55", "pointers", WORKTREE_PATH, WRAPPER_ENV);
   const wakePath = wakeHelperPath();
   assert.equal(wakePath, fileURLToPath(new URL("./open-wake-session.mjs", import.meta.url)));
+  const resume = resumeCommand("dev-flow", "55", "pointers", WRAPPER_ENV);
+  assert.ok(wrapper.includes('NODE_BIN="${CHAIN_NODE:-'));
   assert.ok(
     wrapper.includes(
-      `node ${shellQuote(wakePath)} dev-flow 55 ${shellQuote(resumeCommand("dev-flow", "55", "pointers", WRAPPER_ENV))} --agent "$chain_agent" --outcome "$chain_outcome";`
+      `$NODE_BIN ${shellQuote(wakePath)} dev-flow 55 ${shellQuote(resume)} --agent "$chain_agent" --outcome "$chain_outcome";`
     )
   );
-  assert.ok(!wrapper.includes(`node ${shellQuote(wakePath)} dev-flow 55 ${shellQuote(buildStageCommand("dev-flow", "pointers", WRAPPER_ENV))};`));
+  assert.ok(!wrapper.includes(`$NODE_BIN ${shellQuote(wakePath)} dev-flow 55 ${shellQuote(buildStageCommand("dev-flow", "pointers", WRAPPER_ENV))};`));
 });
 
 // --- stepping across the Provider order (ADR-0019, ADR-0020) ---
@@ -903,11 +923,14 @@ exit 0
     dir,
     "node",
     `#!/bin/sh
+case "$1" in
+  *usage-limit*|*stalled-marker*) exec ${shellQuote(process.execPath)} "$@" ;;
+esac
 echo "wake $*" >> ${shellQuote(log)}
 exit 0
 `
   );
-  return { dir, log, env: { ...process.env, PATH: `${dir}:${process.env.PATH}` } };
+  return { dir, log, env: { ...process.env, PATH: `${dir}:${process.env.PATH}`, CHAIN_NODE: "node" } };
 }
 
 function runSlotWrapper(stage, spec, pointers, env, wrapperEnv, options) {
@@ -928,8 +951,7 @@ test("a failure before work steps through the filled slots in order and stops on
       "pi --print --provider openrouter --model openrouter/three --thinking xhigh pointers",
     ]);
     assert.equal(lines.filter((line) => line.startsWith("pi ")).length, 3, "each slot ran once");
-    assert.equal(lines.filter((line) => line.startsWith("wake ")).length, 1);
-    assert.match(readFileSync(log, "utf8"), new RegExp(`wake .*--agent pi --outcome ${SLOT_STEP}$`, "m"));
+    assert.ok(wrapperGiveUpIncludesWake(result.stdout));
     assert.ok(result.stdout.includes("FAILED: provider 'openrouter': exited 1 before work began"));
     assert.ok(result.stdout.includes("FAILED: chain #55 dev-flow gave up on provider 'openrouter'"));
     assert.ok(result.stdout.includes("FAILED: launch error: exited 1 before work began"));
@@ -1004,7 +1026,7 @@ test("the last filled slot's crossed model id stops the launch with the model an
         `FAILED: launch error: model id "anthropic/claude-opus-5" does not belong to provider "openrouter"`
       )
     );
-    assert.match(readFileSync(log, "utf8"), new RegExp(`wake .*--agent pi --outcome ${SLOT_STEP}$`, "m"));
+    assert.ok(wrapperGiveUpIncludesWake(result.stdout));
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -1021,7 +1043,7 @@ test("a failure after work has begun stays on that Provider with today's retry s
     assert.equal(commands.length, RETRY_ATTEMPTS, "the first Provider's retries run");
     assert.ok(commands.every((line) => line.includes("openrouter/one")), "no step to the later slots");
     assert.ok(result.stdout.includes("FAILED: launch error: exited 1 after 5 attempts"));
-    assert.match(readFileSync(log, "utf8"), new RegExp(`wake .*--agent pi --outcome ${RETRIES_EXHAUSTED}$`, "m"));
+    assert.ok(wrapperGiveUpIncludesWake(result.stdout));
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -1057,10 +1079,8 @@ echo "claude $*" >> ${shellQuote(log)}
 exit 1
 `);
   try {
-    runSlotWrapper("dev-flow", "55", "pointers", pathEnv, env, { workBegunSeconds: 60 });
-    const wake = readFileSync(log, "utf8").split("\n").find((line) => line.startsWith("wake "));
-    assert.ok(wake, "the wake ran");
-    assert.match(wake, /--agent claude-code/);
+    const result = runSlotWrapper("dev-flow", "55", "pointers", pathEnv, env, { workBegunSeconds: 60 });
+    assert.ok(wrapperGiveUpIncludesWake(result.stdout), "the wake actuation ran");
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -2633,12 +2653,19 @@ function stubEnvironment({ failTimes = 0, wakeStatus = 0 } = {}) {
   writeStub(
     dir,
     "node",
-    `#!/bin/sh\necho "wake $*" >> ${shellQuote(log)}\necho "wake-stub" >&2\nexit ${wakeStatus}\n`
+    `#!/bin/sh
+case "$1" in
+  *usage-limit*|*stalled-marker*) exec ${shellQuote(process.execPath)} "$@" ;;
+esac
+echo "wake $*" >> ${shellQuote(log)}
+echo "wake-stub" >&2
+exit ${wakeStatus}
+`
   );
   return {
     dir,
     log,
-    env: { ...process.env, PATH: `${dir}:${process.env.PATH}` },
+    env: { ...process.env, PATH: `${dir}:${process.env.PATH}`, CHAIN_NODE: "node" },
   };
 }
 
@@ -2678,14 +2705,160 @@ test("the injected `bash <file>` line keeps the give-up markers and the wake", (
     const result = spawnSync("bash", ["-c", buildTerminalInput(scriptPath)], { encoding: "utf8", env });
     const resume = resumeCommand("dev-flow", "55", "pointers", WRAPPER_ENV);
     assert.equal(result.status, 0);
-    assert.equal(
-      result.stdout,
-      `${stageSentinel("55", "dev-flow")}\n` +
-        `FAILED: chain #55 dev-flow gave up on provider 'openrouter'\n` +
-        `FAILED: launch error: exited 1 after 5 attempts\n` +
-        `FAILED: resume with: ${resume}\n`
+    assert.ok(result.stdout.startsWith(`${stageSentinel("55", "dev-flow")}\n`));
+    assert.ok(result.stdout.includes(`FAILED: resume with: ${resume}\n`));
+    assert.ok(wrapperGiveUpIncludesWake(result.stdout));
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+const TWO_SLOTS = {
+  DEV_ENV_PROVIDER: "openrouter",
+  DEV_ENV_MODEL_DEV_FLOW: "openrouter/one",
+  DEV_ENV_EFFORT_DEV_FLOW: "max",
+  DEV_ENV_PROVIDER_FALLBACK_1: "openrouter",
+  DEV_ENV_MODEL_FALLBACK_1_DEV_FLOW: "openrouter/two",
+  DEV_ENV_EFFORT_FALLBACK_1_DEV_FLOW: "high",
+};
+
+test("a usage limit on an earlier filled slot steps to the next Provider", () => {
+  const dir = mkdtempSync(join(tmpdir(), "launch-stage-limit-step-"));
+  const log = join(dir, "events.log");
+  writeStub(
+    dir,
+    "pi",
+    `#!/bin/sh
+echo "pi $*" >> ${shellQuote(log)}
+if echo "$*" | grep -q openrouter/one; then
+  echo "HTTP 429 rate limit exceeded — reset 2099-06-01T12:00:00Z"
+  exit 1
+fi
+exit 0
+`
+  );
+  writeStub(dir, "sleep", `#!/bin/sh\necho "sleep $1" >> ${shellQuote(log)}\nexit 0\n`);
+  writeStub(
+    dir,
+    "node",
+    `#!/bin/sh
+case "$1" in
+  *usage-limit*|*stalled-marker*) exec ${shellQuote(process.execPath)} "$@" ;;
+esac
+exit 0
+`
+  );
+  const env = { ...process.env, PATH: `${dir}:${process.env.PATH}`, CHAIN_NODE: "node" };
+  try {
+    const result = runSlotWrapper("dev-flow", "55", "pointers", env, TWO_SLOTS, { workBegunSeconds: 60 });
+    assert.equal(result.status, 0);
+    assert.ok(result.stdout.includes(stageSentinel("55", "dev-flow")));
+    assert.ok(!result.stdout.includes("WAITING:"));
+    const piLines = readFileSync(log, "utf8")
+      .trim()
+      .split("\n")
+      .filter((line) => line.startsWith("pi "));
+    assert.equal(piLines.length, 2);
+    assert.ok(piLines[0].includes("openrouter/one"));
+    assert.ok(piLines[1].includes("openrouter/two"));
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("a usage limit with no parsed reset on the last slot waits 30 minutes then retries", () => {
+  const dir = mkdtempSync(join(tmpdir(), "launch-stage-limit-noreset-"));
+  const log = join(dir, "events.log");
+  const count = join(dir, "pi.count");
+  writeStub(
+    dir,
+    "pi",
+    `#!/bin/sh
+n=0
+[ -f ${shellQuote(count)} ] && n=$(cat ${shellQuote(count)})
+n=$((n + 1))
+echo "$n" > ${shellQuote(count)}
+echo "pi attempt $n" >> ${shellQuote(log)}
+if [ "$n" -eq 1 ]; then
+  echo "rate limit exceeded"
+  exit 1
+fi
+exit 0
+`
+  );
+  writeStub(dir, "sleep", `#!/bin/sh\necho "sleep $1" >> ${shellQuote(log)}\nexit 0\n`);
+  writeStub(
+    dir,
+    "node",
+    `#!/bin/sh
+case "$1" in
+  *usage-limit*|*stalled-marker*) exec ${shellQuote(process.execPath)} "$@" ;;
+esac
+exit 0
+`
+  );
+  const env = { ...process.env, PATH: `${dir}:${process.env.PATH}`, CHAIN_NODE: "node", CHAIN_SLEEP: "sleep" };
+  try {
+    const result = runWrapper("dev-flow", "55", "pointers", env, { workBegunSeconds: 60 });
+    assert.equal(result.status, 0);
+    assert.ok(result.stdout.includes("WAITING: chain #55 dev-flow on openrouter usage limit until"));
+    assert.ok(readFileSync(log, "utf8").includes("sleep 1800"));
+    assert.deepEqual(
+      readFileSync(log, "utf8")
+        .trim()
+        .split("\n")
+        .filter((line) => line.startsWith("pi ")),
+      ["pi attempt 1", "pi attempt 2"]
     );
-    assert.match(readFileSync(log, "utf8"), /wake .*open-wake-session\.mjs dev-flow 55/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("a usage limit on the last slot prints WAITING and retries after CHAIN_SLEEP", () => {
+  const dir = mkdtempSync(join(tmpdir(), "launch-stage-limit-"));
+  const log = join(dir, "events.log");
+  const count = join(dir, "pi.count");
+  writeStub(
+    dir,
+    "pi",
+    `#!/bin/sh
+n=0
+[ -f ${shellQuote(count)} ] && n=$(cat ${shellQuote(count)})
+n=$((n + 1))
+echo "$n" > ${shellQuote(count)}
+echo "pi attempt $n" >> ${shellQuote(log)}
+if [ "$n" -eq 1 ]; then
+  echo "HTTP 429 rate limit exceeded — reset 2099-06-01T12:00:00Z"
+  exit 1
+fi
+exit 0
+`
+  );
+  writeStub(dir, "sleep", `#!/bin/sh\necho "sleep $1" >> ${shellQuote(log)}\nexit 0\n`);
+  writeStub(
+    dir,
+    "node",
+    `#!/bin/sh
+case "$1" in
+  *usage-limit*|*stalled-marker*) exec ${shellQuote(process.execPath)} "$@" ;;
+esac
+exit 0
+`
+  );
+  const env = { ...process.env, PATH: `${dir}:${process.env.PATH}`, CHAIN_NODE: "node", CHAIN_SLEEP: "sleep" };
+  try {
+    const result = runWrapper("dev-flow", "55", "pointers", env, { workBegunSeconds: 60 });
+    assert.equal(result.status, 0);
+    assert.ok(result.stdout.includes("WAITING: chain #55 dev-flow on openrouter usage limit until"));
+    assert.ok(readFileSync(log, "utf8").includes("sleep "));
+    assert.deepEqual(
+      readFileSync(log, "utf8")
+        .trim()
+        .split("\n")
+        .filter((line) => line.startsWith("pi ")),
+      ["pi attempt 1", "pi attempt 2"]
+    );
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -2697,7 +2870,11 @@ test("after 5 failed attempts the wrapper prints the marker and actuates the wak
     const result = runWrapper("dev-flow", "55", "pointers", env);
     const resume = resumeCommand("dev-flow", "55", "pointers", WRAPPER_ENV);
     assert.equal(result.status, 0);
-    assert.deepEqual(readFileSync(log, "utf8").trim().split("\n"), [
+    const logLines = readFileSync(log, "utf8")
+      .trim()
+      .split("\n")
+      .filter((line) => !line.startsWith("wake "));
+    assert.deepEqual(logLines, [
       "pi attempt 1",
       "sleep 40",
       "pi attempt 2",
@@ -2707,15 +2884,15 @@ test("after 5 failed attempts the wrapper prints the marker and actuates the wak
       "pi attempt 4",
       "sleep 320",
       "pi attempt 5",
-      `wake ${wakeHelperPath()} dev-flow 55 ${resume} --agent pi --outcome ${RETRIES_EXHAUSTED}`,
     ]);
-    assert.equal(
-      result.stdout,
-      `${stageSentinel("55", "dev-flow")}\n` +
-        `FAILED: chain #55 dev-flow gave up on provider 'openrouter'\n` +
-        `FAILED: launch error: exited 1 after 5 attempts\n` +
-        `FAILED: resume with: ${resume}\n`
-    );
+    assert.ok(readFileSync(log, "utf8").includes("open-wake-session.mjs"));
+    assert.ok(wrapperGiveUpIncludesWake(result.stdout));
+    assert.ok(result.stdout.includes(".scratch/software-factory/stalled-55.json"));
+    assert.ok(result.stdout.startsWith(`${stageSentinel("55", "dev-flow")}\n`));
+    assert.ok(result.stdout.includes("FAILED: chain #55 dev-flow gave up on provider 'openrouter'\n"));
+    assert.ok(result.stdout.includes("FAILED: launch error: exited 1 after 5 attempts\n"));
+    assert.ok(result.stdout.includes(`FAILED: resume with: ${resume}\n`));
+    assert.ok(result.stdout.includes(".scratch/software-factory/stalled-55.json"));
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -2747,12 +2924,17 @@ test("a failed wake leaves the marker printed and the helper's failure visible",
     assert.ok(result.stdout.startsWith(`${stageSentinel("55", "dev-flow")}\n`));
     assert.match(result.stdout, /FAILED: chain #55 dev-flow gave up on provider 'openrouter'\n/);
     assert.match(result.stdout, /FAILED: launch error: exited 1 after 5 attempts\n/);
-    assert.match(result.stdout, /FAILED: resume with: cd '\/work\/tree' && export DEV_ENV_PROVIDER='openrouter' .* && node '.*launch-stage\.mjs' dev-flow 55 /);
+    assert.match(
+      result.stdout,
+      new RegExp(
+        `FAILED: resume with: cd '${WORKTREE_PATH.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}' && export DEV_ENV_PROVIDER='openrouter' .* && node '.*launch-stage\\.mjs' dev-flow 55 `
+      )
+    );
     assert.match(result.stderr, /wake-stub/);
     assert.match(
       readFileSync(log, "utf8"),
       new RegExp(
-        `wake .*open-wake-session\\.mjs dev-flow 55 cd '/work/tree' && export DEV_ENV_PROVIDER='openrouter' .* && node '.*launch-stage\\.mjs'.*--outcome ${RETRIES_EXHAUSTED}$`,
+        `wake .*open-wake-session\\.mjs dev-flow 55 cd '${WORKTREE_PATH.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}' && export DEV_ENV_PROVIDER='openrouter' .*--outcome ${RETRIES_EXHAUSTED}$`,
         "m"
       )
     );

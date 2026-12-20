@@ -17,3 +17,10 @@
 Amended 2026-12-08, after the review of `9d1de83`: the historical sentence in ADR-0006 stays. It is edited so that it cites this ADR as the current rule for the wake's agent. The 2026-12-07 amendment stays. Neither sentence is deleted. The extra spaces before "It pins" are a typo, not a second rule. The edited historical sentence reads: «It creates an opencode session on the task (ADR-0016 is the current rule for the wake's agent), labels it `chain #<spec>: wake — <stage>` (spec and stage are explicit arguments, never parsed from another label), and sends the wake prompt» — the wake-prompt and pinning sentences that follow are unchanged.
 
 Amended 2026-12-08, with ADR-0019: the wake still opens on the program the stage was running, and it still sends no model and no effort. That program is the Agent of the Provider slot the stage was on when it gave up. `DEV_ENV_AGENT_<STAGE>` is not read. The sentences above stay as the history of the earlier rule.
+
+Amended 2026-12-19, spec #367: on an hc host, `open-wake-session.mjs` starts the
+giving-up slot's Agent interactively with the wake prompt on the argv (never
+print mode with an empty prompt), so the notice stays open in Herdr. Kepler hosts
+keep the session API path above. The hc grill conversation starts the first
+filled Provider slot's Agent interactively with that slot's grill model and
+effort when present (`open-grill-session.mjs` via `host-hc.mjs`).

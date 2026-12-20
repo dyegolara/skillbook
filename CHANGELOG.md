@@ -1,5 +1,17 @@
 # Changelog
 
+## 3.3.0
+
+- **Chain unstick** (#367): finished hc places with a bare shell free their name
+  before a later stage launch (ADR-0025); decision-forcing grill routes deliver
+  into a live grill agent or free a bare-shell holder; provider usage limits step
+  to the next filled Provider slot or wait with a `WAITING:` line instead of
+  exhausting retries; hc grill and wake start interactively with the prompt on
+  the argv; give-ups and hard `name_taken` writes
+  `.scratch/software-factory/stalled-<spec>.json`; later `code-review-loop`
+  rounds review the delta since the last reviewed HEAD and file unchanged-code
+  nits as `follow-up` issues (ADR-0024). Closes #358.
+
 ## 3.1.0
 
 - **Ponytail load** (#347, #346): `dev-flow` reads `PONYTAIL_SKILL_PATH` and

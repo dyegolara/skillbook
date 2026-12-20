@@ -84,7 +84,11 @@
  *      reuse the labeled reviewer place on hc and Kepler; handoff rules and
  *      code-review-loop prose document the ADR-0022 exception; forbidden
  *      running-conversation regressions stay enforced.
- *  16. create-pr finish body (#356): every step-5 path that finishes the PR
+ *  16. review convergence (spec #367, ADR-0024): round 1 reviews the whole
+ *      branch; later rounds review the delta since the last reviewed HEAD and
+ *      the findings ledger; follow-ups and the three-round stall rule stay in
+ *      code-review-loop, the pack README, and ADR-0024.
+ *  17. create-pr finish body (#356): every step-5 path that finishes the PR
  *      applies the written body with `gh pr edit … --body-file`; draft runs
  *      that edit before `gh pr ready`; the ready path must not skip the edit.
  */
@@ -129,6 +133,8 @@ export const PACKAGED_HELPERS = [
   "open-wake-session.mjs",
   "env-defaults.mjs",
   "agent-commands.mjs",
+  "usage-limit.mjs",
+  "stalled-marker.mjs",
 ];
 const ADR_FILE = "docs/adr/0006-chain-skills-cross-model-handoffs.md";
 const PACK_README_FILE = "skills/software-factory/README.md";
@@ -482,6 +488,7 @@ export function verifySoftwareFactoryPack(packDir) {
   checkRunningConversationFlow(problems, packDir);
   checkPonytailProse(problems, packDir, repoRoot);
   checkReviewReuseProse(problems, packDir, repoRoot);
+  checkReviewConvergenceProse(problems, packDir, repoRoot);
   checkShortcutDebtProse(problems, packDir);
   checkCreatePrHandoff(problems, packDir);
   checkCreatePrFinishBody(problems, packDir);
@@ -1202,11 +1209,39 @@ const REVIEW_REUSE_REQUIRED = {
     "reviewer conversation is gone",
     "review-*.md",
     "host-none.mjs",
+    "last reviewed HEAD",
+    "labelled `follow-up`",
+    "Round 1",
   ],
   README: [
     REVIEW_REUSE_ADR,
     "existing reviewer coordinator",
     "delivers into the existing reviewer",
+  ],
+};
+
+const REVIEW_CONVERGENCE_ADR = REVIEW_REUSE_ADR;
+
+const REVIEW_CONVERGENCE_REQUIRED = {
+  "code-review-loop": [
+    "whole branch",
+    "last reviewed HEAD",
+    "delta since the last reviewed HEAD",
+    "follow-up",
+    "correctness, security, or data-loss",
+    "three consecutive rounds",
+  ],
+  README: [
+    "last reviewed HEAD",
+    "delta since",
+    "follow-up",
+    "three consecutive rounds",
+  ],
+  ADR: [
+    "Review convergence",
+    "last reviewed HEAD",
+    "follow-up",
+    "three consecutive rounds",
   ],
 };
 
@@ -1236,6 +1271,41 @@ function checkReviewReuseProse(problems, packDir, repoRoot) {
   const adrPath = join(repoRoot, "docs", "adr", REVIEW_REUSE_ADR);
   if (!existsSync(adrPath)) {
     problems.push(`docs/adr/${REVIEW_REUSE_ADR}: missing`);
+  }
+}
+
+function checkReviewConvergenceProse(problems, packDir, repoRoot) {
+  const reviewLabel = "skills/software-factory/code-review-loop/SKILL.md";
+  const reviewFile = join(packDir, "code-review-loop", "SKILL.md");
+  if (existsSync(reviewFile)) {
+    const text = readFileSync(reviewFile, "utf8");
+    const normalized = text.replace(/\s+/g, " ");
+    for (const phrase of REVIEW_CONVERGENCE_REQUIRED["code-review-loop"]) {
+      if (!normalized.includes(phrase.replace(/\s+/g, " "))) {
+        problems.push(`${reviewLabel}: review convergence prose omits "${phrase}"`);
+      }
+    }
+  }
+  const readmeLabel = PACK_README_FILE;
+  const readmePath = join(packDir, "README.md");
+  const readme = existsSync(readmePath) ? readFileSync(readmePath, "utf8") : "";
+  if (readme !== "") {
+    const normalized = readme.replace(/\s+/g, " ");
+    for (const phrase of REVIEW_CONVERGENCE_REQUIRED.README) {
+      if (!normalized.includes(phrase.replace(/\s+/g, " "))) {
+        problems.push(`${readmeLabel}: review convergence prose omits "${phrase}"`);
+      }
+    }
+  }
+  const adrPath = join(repoRoot, "docs", "adr", REVIEW_CONVERGENCE_ADR);
+  if (existsSync(adrPath)) {
+    const text = readFileSync(adrPath, "utf8");
+    const normalized = text.replace(/\s+/g, " ");
+    for (const phrase of REVIEW_CONVERGENCE_REQUIRED.ADR) {
+      if (!normalized.includes(phrase.replace(/\s+/g, " "))) {
+        problems.push(`docs/adr/${REVIEW_CONVERGENCE_ADR}: review convergence prose omits "${phrase}"`);
+      }
+    }
   }
 }
 

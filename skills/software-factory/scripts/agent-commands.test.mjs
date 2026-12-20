@@ -4,6 +4,7 @@ import {
   AGENTS,
   AGENT_COMMANDS,
   buildAgentCommand,
+  buildAgentCommandInteractive,
 } from "./agent-commands.mjs";
 import {
   providerAgent,
@@ -286,5 +287,17 @@ test("every stage's resolved pins compose into its Provider's Agent command", ()
     const expectedModel = agent === "opencode" ? `${formatModel}#${resolveEffort(stage, {})}` : formatModel;
     assert.equal(argv[modelIndex + 1], expectedModel, stage);
     assert.equal(argv.at(-1), "p", stage);
+  }
+});
+
+test("every agent has an interactive emission without print-mode flags", () => {
+  const pin = { provider: "opencode-go", model: "opencode-go/glm-5.3", effort: "max", pointers: "p" };
+  for (const agent of AGENTS) {
+    const argv = buildAgentCommandInteractive(agent, pin);
+    assert.equal(argv.at(-1), "p", agent);
+    assert.equal(argv.includes("--print"), false, agent);
+    assert.equal(argv.includes("-p"), false, agent);
+    assert.equal(argv.includes("-q"), false, agent);
+    assert.ok(argv.length >= 2, agent);
   }
 });

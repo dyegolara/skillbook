@@ -50,6 +50,20 @@ slot's own `DEV_ENV_MODEL[_FALLBACK_N]_<STAGE>` and
 `DEV_ENV_EFFORT[_FALLBACK_N]_<STAGE>`; when the slot omits one, the launch
 passes no flag and the program uses its own default.
 
+`code-review-loop` review scope ([ADR-0024](../../docs/adr/0024-reuse-one-reviewer-conversation-across-review-rounds.md)):
+
+- **Round 1** — whole branch diff against the merge-base with the PR base (or
+  `origin/main`).
+- **Round 2 and later** — check each open finding from the previous report;
+  review only the delta since that report's **last reviewed HEAD**. The
+  persistent reviewer carries the findings ledger; axis sub-agents start fresh
+  each round.
+- **Follow-ups** — a new finding in unchanged code is filed as an issue labelled
+  `follow-up`, not a fix ticket, unless it is a correctness, security, or
+  data-loss defect.
+- **Stall** — no round cap; three consecutive rounds with the same open
+  finding and no branch progress stop and report the stall.
+
 Routes out of `code-review-loop`:
 
 | Finding | Next stage |
