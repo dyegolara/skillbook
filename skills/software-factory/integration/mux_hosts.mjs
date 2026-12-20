@@ -17,18 +17,44 @@ export function parseMuxHosts(env = process.env) {
     .filter(Boolean);
 }
 
-/** Throwaway HOME and XDG dirs for a real hc probe. */
+/** The hc session name inside a throwaway home. Short, so the socket path fits. */
+export const HC_PROBE_SESSION = "probe";
+
+/**
+ * Inherited variables that would point hc at a core outside the throwaway
+ * home: an explicit socket, the hosting terminal and its socket, a session,
+ * and the runtime and bus dirs a systemd user start reads.
+ */
+export const HC_OUTSIDE_VARS = Object.freeze([
+  "HC_SOCKET",
+  "HC_SESSION",
+  "HC_SCOPE",
+  "HC_TERMINAL_ID",
+  "HC_TERMINAL_SOCKET",
+  "XDG_RUNTIME_DIR",
+  "DBUS_SESSION_BUS_ADDRESS",
+]);
+
+/**
+ * Throwaway HOME and XDG dirs for a real hc probe (ADR-0029). `isolate(base)`
+ * drops `HC_OUTSIDE_VARS` from `base` and lays the throwaway home over it.
+ * `socket` is where the throwaway core listens.
+ */
 export function throwawayHcHome() {
   const root = mkdtempSync(join(tmpdir(), "skillbook-hc-probe-"));
-  return {
-    root,
-    env: {
-      HOME: root,
-      XDG_CONFIG_HOME: join(root, ".config"),
-      XDG_STATE_HOME: join(root, ".local", "state"),
-      XDG_DATA_HOME: join(root, ".local", "share"),
-    },
+  const env = {
+    HOME: root,
+    XDG_CONFIG_HOME: join(root, ".config"),
+    XDG_STATE_HOME: join(root, ".local", "state"),
+    XDG_DATA_HOME: join(root, ".local", "share"),
   };
+  const isolate = (base = process.env) => {
+    const out = { ...base };
+    for (const name of HC_OUTSIDE_VARS) delete out[name];
+    return { ...out, ...env, HC_SESSION: HC_PROBE_SESSION };
+  };
+  const socket = join(env.XDG_STATE_HOME, "herdr-core", HC_PROBE_SESSION, `${HC_PROBE_SESSION}.sock`);
+  return { root, env, isolate, socket };
 }
 
 /**
