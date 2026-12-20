@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * stub-grok.mjs — PATH stub for the xai slot's `grok` binary (ADR-0026).
+ * stub-grok.mjs — PATH stub for the xai slot's `grok` binary (ADR-0027).
  * Exits 0 and writes the handoff path from STUB_AGENT_HANDOFF_PATH when set.
  */
 import { chmodSync, mkdirSync, writeFileSync } from "node:fs";

@@ -58,7 +58,7 @@ export function keplerAdapterId(agent, consequence) {
 
 /**
  * Read the terminal's place text. Current Kepler returns 404 on
- * `GET /terminal/buffer`; then the adapter reads over `/ws` (ADR-0027). Older
+ * `GET /terminal/buffer`; then the adapter reads over `/ws` (ADR-0028). Older
  * fakes that still answer the buffer route keep working in unit tests. A
  * non-string body is a hard error — it must never pass as "sentinel absent".
  */

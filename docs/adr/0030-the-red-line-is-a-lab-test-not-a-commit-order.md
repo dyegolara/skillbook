@@ -1,4 +1,4 @@
-# ADR 0029: The red line is a lab test, not a commit order
+# ADR 0030: The red line is a lab test, not a commit order
 
 **Status**: Accepted
 
@@ -13,4 +13,4 @@
 - Keep the commit and drop the requirement. Rejected. The adapter would ship with no run against a real server.
 - Keep the commit and add the two assertions with no merge condition. Rejected. GitHub skips the lab test, so a pull request could merge with the test never run.
 
-**Consequences**: The suite needs a way to open a place on a throwaway server whose data directory starts empty. `POST /terminal/start` returns 500 there until a task exists. How the test creates that task is an open gap for the implementer, recorded from the route table plus one live call, as ADR 0027 requires for every operation. If the read over `/ws` returns no text on the real server, the adapter is fixed until the lab test is green. Git history is not evidence for this requirement, and a later review does not ask for a red commit.
+**Consequences**: The suite needs a way to open a place on a throwaway server whose data directory starts empty. `POST /terminal/start` returns 500 there until a task exists. How the test creates that task is an open gap for the implementer, recorded from the route table plus one live call, as ADR 0028 requires for every operation. If the read over `/ws` returns no text on the real server, the adapter is fixed until the lab test is green. Git history is not evidence for this requirement, and a later review does not ask for a red commit.

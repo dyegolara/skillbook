@@ -1,6 +1,6 @@
 /**
  * kepler-ws-place-text.mjs — read terminal place text over Kepler's /ws view attach.
- * Speaks only attach + terminal-output-v2 (ADR-0027). No geometry, answering, or renew.
+ * Speaks only attach + terminal-output-v2 (ADR-0028). No geometry, answering, or renew.
  */
 import { randomUUID } from "node:crypto";
 import { stripAnsi } from "./host-place.mjs";

@@ -1,4 +1,4 @@
-# ADR 0028: Lab probes use a throwaway server
+# ADR 0029: Lab probes use a throwaway server
 
 **Status**: Accepted
 

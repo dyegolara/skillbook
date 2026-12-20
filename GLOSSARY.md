@@ -50,7 +50,7 @@ _Avoid_: session, terminal, tab
 
 **Stub agent**:
 A local program the suite launches in place of a model. It prints, writes
-a handoff file, and exits. It is not a provider (ADR-0026).
+a handoff file, and exits. It is not a provider (ADR-0027).
 _Avoid_: fake provider, mock agent
 
 **Effort**:

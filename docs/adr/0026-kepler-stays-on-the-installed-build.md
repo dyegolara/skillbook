@@ -1,4 +1,4 @@
-# ADR 0025: Kepler stays on the build the client installs
+# ADR 0026: Kepler stays on the build the client installs
 
 **Status**: Accepted
 

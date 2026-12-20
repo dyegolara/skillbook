@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * smoke-real-grok.mjs — one real Grok Build invocation for a person (ADR-0026).
+ * smoke-real-grok.mjs — one real Grok Build invocation for a person (ADR-0027).
  * Not part of npm test, test:integration, or CI.
  */
 import { spawnSync } from "node:child_process";

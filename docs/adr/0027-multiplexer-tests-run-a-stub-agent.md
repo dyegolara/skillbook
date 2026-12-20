@@ -1,4 +1,4 @@
-# ADR 0026: Multiplexer tests run a stub agent
+# ADR 0027: Multiplexer tests run a stub agent
 
 **Status**: Accepted
 
