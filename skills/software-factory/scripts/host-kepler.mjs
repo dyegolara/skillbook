@@ -84,7 +84,6 @@ export async function readTerminalBuffer({ apiBase, fetchImpl = fetch, terminalI
       terminalId,
       WebSocketImpl,
       timeoutMs: VERIFY_TIMEOUT_MS,
-      pollIntervalMs: VERIFY_POLL_INTERVAL_MS,
     });
   }
   throw new Error(`GET ${url} -> HTTP ${response.status}`);

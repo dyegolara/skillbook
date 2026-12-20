@@ -1,6 +1,11 @@
 /**
  * kepler-ws-place-text.mjs — read terminal place text over Kepler's /ws view attach.
- * Speaks only attach + terminal-output-v2 (ADR-0028). No geometry, answering, or renew.
+ * Speaks only `terminal.attachView` (ADR-0028). No geometry, answering, or renew.
+ *
+ * The server answers the attach with one `terminal.attachView.result` frame
+ * whose `attachment.replay.data` holds the replayed scrollback. That frame is
+ * the end of the replay, so the read stops on it: live `terminal-output-v2`
+ * frames that follow are not part of the read.
  */
 import { randomUUID } from "node:crypto";
 import { stripAnsi } from "./host-place.mjs";
@@ -23,15 +28,13 @@ function parseMessage(data) {
 }
 
 /**
- * @param {{ apiBase: string, terminalId: string, WebSocketImpl?: typeof WebSocket, timeoutMs?: number, sleepImpl?: (ms: number) => Promise<void>, pollIntervalMs?: number }} options
+ * @param {{ apiBase: string, terminalId: string, WebSocketImpl?: typeof WebSocket, timeoutMs?: number }} options
  */
 export async function readTerminalPlaceText({
   apiBase,
   terminalId,
   WebSocketImpl = globalThis.WebSocket,
   timeoutMs = 5_000,
-  sleepImpl = (ms) => new Promise((r) => setTimeout(r, ms)),
-  pollIntervalMs = 50,
 }) {
   if (!WebSocketImpl) {
     throw new Error("WebSocket is not available in this runtime");
@@ -40,92 +43,49 @@ export async function readTerminalPlaceText({
   const requestId = randomUUID();
   const viewId = `skillbook-view-${randomUUID()}`;
 
-  let scrollback = "";
-  let attachError = null;
-  let attachDone = false;
-
-  await new Promise((resolve, reject) => {
+  const replay = await new Promise((resolve, reject) => {
     const ws = new WebSocketImpl(wsUrl);
-    const deadline = Date.now() + timeoutMs;
-    const fail = (error) => {
+    let settled = false;
+    const settle = (fn, value) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
       try {
         ws.close();
       } catch {}
-      reject(error);
+      fn(value);
     };
+    // A guard for a server that never answers, not a poll: the attach result ends the read.
+    const timer = setTimeout(
+      () => settle(reject, new Error(`Timed out reading place text for terminal ${terminalId} within ${timeoutMs}ms`)),
+      timeoutMs
+    );
 
     ws.addEventListener("open", () => {
       ws.send(
         JSON.stringify({
           type: "terminal.attachView",
-          data: {
-            requestId,
-            terminalId,
-            request: {
-              viewId,
-              lifecycleBound: true,
-              claim: { cols: 80, rows: 24, ifVacant: true },
-            },
-          },
+          data: { requestId, terminalId, request: { viewId, lifecycleBound: true } },
         })
       );
     });
 
     ws.addEventListener("message", (event) => {
       const msg = parseMessage(event.data);
-      if (!msg || typeof msg.type !== "string") return;
-
-      if (msg.type === "terminal.attachView.result" || msg.type === "terminal.view.result") {
-        const payload = msg.data ?? msg;
-        if (payload.requestId === requestId) {
-          if (payload.error) attachError = new Error(String(payload.error));
-          attachDone = true;
-        }
-        return;
+      if (msg?.type !== "terminal.attachView.result" || msg.data?.requestId !== requestId) return;
+      if (msg.data.error) return settle(reject, new Error(String(msg.data.error)));
+      const data = msg.data.attachment?.replay?.data;
+      if (typeof data !== "string") {
+        return settle(reject, new Error(`Kepler attach result for ${terminalId} carried no replay text`));
       }
-
-      if (msg.type === "terminal-output-v2") {
-        const data = msg.data ?? {};
-        if (data.terminalId !== undefined && data.terminalId !== terminalId) return;
-        const chunk =
-          typeof data.text === "string"
-            ? data.text
-            : typeof data.delta === "string"
-              ? data.delta
-              : typeof data.chunk === "string"
-                ? data.chunk
-                : "";
-        if (chunk) scrollback += chunk;
-      }
+      settle(resolve, data);
     });
 
-    ws.addEventListener("error", () => fail(new Error(`WebSocket error connecting to ${wsUrl}`)));
-
-    (async () => {
-      while (Date.now() < deadline) {
-        if (attachError) {
-          fail(attachError);
-          return;
-        }
-        if (attachDone) {
-          try {
-            ws.close();
-          } catch {}
-          resolve();
-          return;
-        }
-        await sleepImpl(pollIntervalMs);
-      }
-      if (attachDone) {
-        try {
-          ws.close();
-        } catch {}
-        resolve();
-        return;
-      }
-      fail(new Error(`Timed out reading place text for terminal ${terminalId} within ${timeoutMs}ms`));
-    })().catch(fail);
+    ws.addEventListener("error", () => settle(reject, new Error(`WebSocket error connecting to ${wsUrl}`)));
+    ws.addEventListener("close", () =>
+      settle(reject, new Error(`WebSocket closed before the attach result for terminal ${terminalId}`))
+    );
   });
 
-  return stripAnsi(scrollback);
+  return stripAnsi(replay);
 }

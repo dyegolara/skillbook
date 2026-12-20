@@ -3,9 +3,8 @@
  * Integration mux matrix — hc, Kepler, and none (#359–#365).
  */
 import assert from "node:assert/strict";
-import { spawn, spawnSync } from "node:child_process";
-import { createInterface } from "node:readline";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, test } from "node:test";
@@ -18,6 +17,8 @@ import { sentinelSeen, sleep, stripAnsi } from "../scripts/host-place.mjs";
 import { findHcPlaceByTitle, hcClose, hcRead } from "../scripts/host-hc.mjs";
 import { FIXTURE } from "../harness/fixture_data.mjs";
 import { FLOW_NAMES, runFlow } from "./flow_scenarios.mjs";
+import { startThrowawayKepler } from "./kepler_lab.mjs";
+import { reachApi, readKeplerApiBase, waitForSentinel } from "../scripts/host-kepler.mjs";
 import { HC_OUTSIDE_VARS, buildStubChainEnv, parseMuxHosts, throwawayHcHome } from "./mux_hosts.mjs";
 
 const HOSTS = parseMuxHosts();
@@ -62,70 +63,77 @@ describe("mux integration", { concurrency: 1 }, () => {
     assert.ok(existsSync(handoff));
   });
 
-  test("KEPLER_SERVER_ROOT lab probe: version, list, 401 Origin, buffer 404", async (t) => {
+  test("KEPLER_SERVER_ROOT lab test: start line read over /ws on a throwaway place", async (t) => {
     if (skipUnselected(t, "kepler")) return;
     const root = process.env.KEPLER_SERVER_ROOT;
     if (!root) {
-      t.skip("KEPLER_SERVER_ROOT unset — lab probe skipped");
+      t.skip("KEPLER_SERVER_ROOT unset — lab test skipped");
       return;
     }
-    const node = join(root, "bin/node");
-    const dataDir = mkdtempSync(join(tmpdir(), "skillbook-kepler-probe-"));
-    const child = spawn(
-      node,
-      [
-        join(root, "server/index.js"),
-        "--host",
-        "127.0.0.1",
-        "--port",
-        "0",
-        "--data-dir",
-        dataDir,
-        "--isolated",
-        "--json-ready",
-        "--static-dir",
-        join(root, "ui"),
-      ],
-      { stdio: ["ignore", "pipe", "pipe"] }
-    );
-    child.stderr.on("data", () => {});
-    await new Promise((resolve, reject) => {
-      const timer = setTimeout(() => reject(new Error("KEPLER_READY timeout")), 60_000);
-      const rl = createInterface({ input: child.stdout });
-      let settled = false;
-      const finish = (err) => {
-        if (settled) return;
-        settled = true;
-        clearTimeout(timer);
-        rl.close();
-        try {
-          child.kill("SIGTERM");
-        } catch {}
-        err ? reject(err) : resolve();
-      };
-      child.on("exit", (code) => finish(new Error(`server exited ${code} before KEPLER_READY`)));
-      rl.on("line", (line) => {
-        if (!line.startsWith("KEPLER_READY ")) return;
-        void (async () => {
-          try {
-            const parsed = JSON.parse(line.slice("KEPLER_READY ".length));
-            const version = readFileSync(join(root, "VERSION"), "utf8").trim();
-            assert.match(version, /^\d+\.\d+\.\d+/);
-            const apiBase = `http://${parsed.host}:${parsed.port}`;
-            assert.equal((await fetch(`${apiBase}/terminal/list`)).status, 200);
-            assert.equal(
-              (await fetch(`${apiBase}/terminal/list`, { headers: { Origin: "https://evil.example" } })).status,
-              401
-            );
-            assert.equal((await fetch(`${apiBase}/terminal/buffer?terminalId=unused`)).status, 404);
-            finish(null);
-          } catch (e) {
-            finish(e);
-          }
-        })();
+    const version = readFileSync(join(root, "VERSION"), "utf8").trim();
+    assert.match(version, /^\d+\.\d+\.\d+/);
+    t.diagnostic(`lab tree VERSION ${version}`);
+    const lab = await startThrowawayKepler(root);
+    let apiBase;
+    let terminalId;
+    try {
+      // The adapter finds the server through the throwaway data directory only.
+      apiBase = readKeplerApiBase({ dataDir: lab.dataDir });
+      assert.equal(apiBase, `http://${lab.ready.host}:${lab.ready.port}`);
+      const post = (path, body) =>
+        fetch(`${apiBase}${path}`, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify(body),
+        });
+
+      assert.equal((await fetch(`${apiBase}/terminal/list`)).status, 200);
+      const foreign = await fetch(`${apiBase}/terminal/list`, { headers: { Origin: "https://evil.example" } });
+      assert.equal(foreign.status, 401);
+      t.diagnostic("GET /terminal/list -> 200; with a foreign Origin -> 401");
+
+      // An empty data directory has no task, so a place needs one first (ADR-0028).
+      const task = await post("/api/tasks", { name: "skillbook lab", prompt: "", projectId: null, worktrees: [] });
+      assert.equal(task.status, 200);
+      const { id: taskId, folderPath } = await task.json();
+      t.diagnostic("POST /api/tasks -> 200");
+
+      const reached = await reachApi({
+        dataDir: lab.dataDir,
+        worktreePath: folderPath,
+        flags: { taskId, worktreeId: "", repoId: "" },
       });
-    });
-    rmSync(dataDir, { recursive: true, force: true });
+      assert.equal(reached.ok, true);
+      const started = await post("/terminal/start", {
+        ...reached.ids,
+        worktreePath: folderPath,
+        label: `chain #${SPEC}: lab`,
+      });
+      assert.equal(started.status, 200);
+      ({ terminalId } = await started.json());
+      assert.ok(terminalId);
+      t.diagnostic("POST /terminal/start on the task -> 200");
+
+      const sentinel = stageSentinel(SPEC, "dev-flow");
+      assert.equal((await post("/terminal/input", { terminalId, input: `echo '${sentinel}'\r` })).status, 200);
+
+      const buffer = await fetch(`${apiBase}/terminal/buffer?terminalId=${encodeURIComponent(terminalId)}`);
+      assert.equal(buffer.status, 404);
+      t.diagnostic("GET /terminal/buffer on the place -> 404");
+
+      const text = await waitForSentinel({ apiBase, terminalId, sentinel, timeoutMs: 15_000 });
+      assert.ok(sentinelSeen(text, sentinel));
+      t.diagnostic(`/ws read on the place returned ${text.length} chars holding the start line "${sentinel}"`);
+    } finally {
+      if (terminalId) {
+        await fetch(`${apiBase}/terminal/close`, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ terminalId }),
+        }).catch(() => {});
+      }
+      await lab.stop();
+    }
   });
 
   test("hc fake: throwaway HOME and hcRunner launch", async (t) => {
