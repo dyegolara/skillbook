@@ -669,6 +669,20 @@ test("sentinelSeenSince ignores a sentinel that was already in the scrollback", 
   assert.equal(sentinelSeenSince(`${prior}injecting\n${sentinel}\n`, sentinel, prior), true);
 });
 
+test("sentinelSeenSince reads a Kepler screen replay: colored prompt, blank rows padding the screen", () => {
+  // Kepler 0.28.0 replays the screen over /ws padded with blank rows to its
+  // height, so a later read is not a byte prefix extension of an earlier one.
+  const sentinel = stageSentinel("77", "code-review-loop");
+  const prompt = "\u001b[32muser@host\u001b[0m:~/task$ ";
+  const pad = "\r\n".repeat(20);
+  const prior = `${prompt}bash '/tmp/a/launch.sh'\r\n${sentinel}\r\n${prompt}${pad}`;
+  const again = `${prompt}bash '/tmp/a/launch.sh'\r\n${sentinel}\r\n${prompt}${"\r\n".repeat(18)}`;
+  const next = `${prompt}bash '/tmp/a/launch.sh'\r\n${sentinel}\r\n${prompt}bash '/tmp/b/launch.sh'\r\n${sentinel}\r\n${prompt}${pad}`;
+  assert.equal(sentinelSeenSince(again, sentinel, prior), false);
+  assert.equal(sentinelSeenSince(next, sentinel, prior), true);
+  assert.equal(sentinelSeenSince(stripAnsi(next), sentinel, prior), true);
+});
+
 test("a reused hc reviewer place does not confirm until this injection prints the sentinel", async () => {
   const worktreePath = "/work/tree";
   const label = "chain #77: code-review-loop";

@@ -17,7 +17,14 @@
 
 Before choosing this depth, the throwaway env was checked by hand: hc 0.1.23 with only these variables put its socket, lock, and log under the throwaway state dir, and reported a core with no terminals whose id file was new in that dir. The operator's core was not run against. The full depth was kept because nothing in it reaches outside the throwaway home.
 
-**Considered options**:
+**Flows on the real host** (ticket #393, 2026-12-20). The flow scenarios use the same setup as the probes. With `KEPLER_SERVER_ROOT` set, each flow starts its own throwaway server, creates a task with the sequence in ADR-0028, and hands the adapter that data directory and the task's id and folder. With `HC_LAB_BIN` set, each flow starts its own throwaway core with the probe's isolated env and host terminal. Otherwise the flow runs on the fake. The stub agent's `PATH` and handoff variable go into the server's or the core's env, so every place it opens runs the stub. Two findings from the first lab run:
+
+- The server refuses an agent launch whose env names its install tree (`Agent launch still references replaceable installation files (env KEPLER_SERVER_ROOT)`). The throwaway server's env drops `KEPLER_SERVER_ROOT`.
+- An agent adapter finds its agent's home through that agent's own variable (`GROK_HOME`, `CLAUDE_CONFIG_DIR`, and the others the server honors). Without one, it falls back to the login home from the password database, not `HOME`. A throwaway server without those variables listed the operator's own grok sessions. With `GROK_HOME` set, the server created a `hooks` directory there, so it writes into whatever agent home it resolves. The throwaway server sets each of these variables to a directory under its temp root.
+
+The Kepler status place stays stubbed on the lab server too. `kepler-status.sh` reads the default data directory under `HOME`, and a fresh chain there needs a session whose task has a repo and a worktree.
+
+
 
 - Probe the server already running for the operator. Rejected. The test would read and write that server's data.
 - Send `server.token` on every request. Rejected. The chain does not send it. Loopback is the grant the chain uses.

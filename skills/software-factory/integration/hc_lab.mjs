@@ -1,0 +1,55 @@
+/**
+ * hc_lab.mjs — a throwaway hc core from the binary in HC_LAB_BIN (ADR-0029).
+ * The core runs in a throwaway HOME with its own HC_SESSION and none of the
+ * variables that point at the operator's core. `stop` stops that core, then
+ * removes the home, on failure too.
+ */
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { existsSync, mkdirSync, rmSync, symlinkSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { HC_OUTSIDE_VARS, throwawayHcHome } from "./mux_hosts.mjs";
+
+/**
+ * @param {string} bin the hc binary
+ * @param {{ env?: Object }} [options] extra variables for the core, and so for
+ *   every place it opens (the stub agent's `PATH` travels this way)
+ * @returns {{ root: string, env: Object, socket: string, worktreePath: string, hostAddress: string, hc: (argv: string[]) => Object, stop: () => void }}
+ */
+export function startThrowawayHc(bin, { env: extra = {} } = {}) {
+  const home = throwawayHcHome();
+  const { root } = home;
+  const hcDir = join(root, "hc-bin");
+  mkdirSync(hcDir);
+  symlinkSync(bin, join(hcDir, "hc"));
+  const worktreePath = join(root, "worktree");
+  mkdirSync(worktreePath);
+  const env = home.isolate({ ...process.env, ...extra, PATH: `${hcDir}:${extra.PATH ?? process.env.PATH}` });
+  for (const name of HC_OUTSIDE_VARS.filter((name) => name !== "HC_SESSION")) {
+    assert.equal(env[name], undefined, `${name} must not reach the throwaway core`);
+  }
+  const hc = (argv) => {
+    const out = spawnSync(join(hcDir, "hc"), argv, { env, cwd: root, encoding: "utf8" });
+    assert.equal(out.status, 0, `hc ${argv[0]}: ${out.stderr}`);
+    return out.stdout.trim() ? JSON.parse(out.stdout) : {};
+  };
+  const stop = () => {
+    // A started core outlives the test unless stopped; stop it before the dir goes.
+    if (existsSync(home.socket)) spawnSync(join(hcDir, "hc"), ["server", "stop", "--json"], { env, cwd: tmpdir() });
+    rmSync(root, { recursive: true, force: true });
+  };
+  try {
+    // Explicit start: the core and its terminals take this env (stub agent on PATH).
+    const core = hc(["server", "start", "--json"]);
+    assert.ok(existsSync(home.socket), "the core listens inside the throwaway home");
+    assert.equal(core.live, 0, "a fresh core, not one with live terminals");
+    assert.equal(core.finished, 0);
+    // The host terminal the chain runs in: detection and the space copy read it.
+    const host = hc(["run", "--bg", "--json", "--name", "probe-host", "--label", "herdr.space=probe", "--", "bash"]);
+    return { root, env, socket: home.socket, worktreePath, hostAddress: host.address, hc, stop };
+  } catch (error) {
+    stop();
+    throw error;
+  }
+}

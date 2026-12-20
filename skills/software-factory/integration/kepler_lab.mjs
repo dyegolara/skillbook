@@ -4,6 +4,11 @@
  * root; `stop` kills the server and every process that names that root in its
  * argv or environment (the place runtimes and their shells' children outlive
  * the server), then removes the root.
+ *
+ * The agent adapters find each agent's home through its own variable and fall
+ * back to the login home from the password database, not `HOME`: an adapter
+ * left unpointed reads the operator's agent sessions and can write into
+ * that home. Every agent-home variable the server honors points into the root.
  */
 import { spawn, spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
@@ -13,6 +18,17 @@ import { createInterface } from "node:readline";
 import { sleep } from "../scripts/host-place.mjs";
 
 const READY_TIMEOUT_MS = 60_000;
+
+/** The agent-home variables the server reads, one directory each under `home`. */
+const AGENT_HOME_VARS = Object.freeze([
+  "CLAUDE_CONFIG_DIR",
+  "CODEX_HOME",
+  "COPILOT_HOME",
+  "CURSOR_CONFIG_DIR",
+  "GEMINI_HOME",
+  "GROK_HOME",
+  "PI_CODING_AGENT_DIR",
+]);
 
 /** Pids whose argv or environment names `root` (Linux /proc; empty elsewhere). */
 function processesUnder(root) {
@@ -33,15 +49,26 @@ function processesUnder(root) {
 
 /**
  * @param {string} serverRoot the lab tree
- * @returns {Promise<{ dataDir: string, ready: { host: string, port: number }, stop: () => Promise<void> }>}
+ * @param {{ env?: Object }} [options] extra variables for the server, and so for
+ *   every place it opens (a flow passes the stub agent's `PATH` this way)
+ * @returns {Promise<{ root: string, dataDir: string, ready: { host: string, port: number }, stop: () => Promise<void> }>}
  */
-export async function startThrowawayKepler(serverRoot) {
+export async function startThrowawayKepler(serverRoot, { env = {} } = {}) {
   const root = mkdtempSync(join(tmpdir(), "skillbook-kepler-lab-"));
   const dataDir = join(root, "data");
   const home = join(root, "home");
-  for (const dir of [home, join(home, ".config"), join(home, ".local", "state"), join(home, ".local", "share")]) {
+  const agentHomes = Object.fromEntries(AGENT_HOME_VARS.map((name) => [name, join(home, "agents", name.toLowerCase())]));
+  for (const dir of [
+    home,
+    join(home, ".config"),
+    join(home, ".local", "state"),
+    join(home, ".local", "share"),
+    ...Object.values(agentHomes),
+  ]) {
     mkdirSync(dir, { recursive: true });
   }
+  // The server refuses an agent launch whose env names its install tree.
+  const { KEPLER_SERVER_ROOT: _tree, ...inherited } = { ...process.env, ...env };
   const child = spawn(
     join(serverRoot, "bin/node"),
     [
@@ -59,7 +86,8 @@ export async function startThrowawayKepler(serverRoot) {
       // The server unpacks its place runtime under $HOME; a throwaway HOME keeps
       // it out of the operator's home.
       env: {
-        ...process.env,
+        ...inherited,
+        ...agentHomes,
         HOME: home,
         XDG_CONFIG_HOME: join(home, ".config"),
         XDG_STATE_HOME: join(home, ".local", "state"),
@@ -104,7 +132,7 @@ export async function startThrowawayKepler(serverRoot) {
         resolve({ host, port });
       });
     });
-    return { dataDir, ready, stop };
+    return { root, dataDir, ready, stop };
   } catch (error) {
     await stop();
     throw error;

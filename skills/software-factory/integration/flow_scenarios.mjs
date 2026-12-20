@@ -1,5 +1,5 @@
 /**
- * flow_scenarios.mjs — observable chain paths for mux integration (#364, #392).
+ * flow_scenarios.mjs — observable chain paths for mux integration (#364, #392, #393).
  *
  * Every flow asserts what an observer sees, read back through the host's own
  * read (Kepler `/ws` place text, `hc read`/`hc get`, the no-host log): the
@@ -9,7 +9,7 @@
  */
 import assert from "node:assert/strict";
 import { spawn as nodeSpawn, spawnSync } from "node:child_process";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { launchStage, stageLabel, stageSentinel } from "../scripts/launch-stage.mjs";
 import { openGrillSession } from "../scripts/open-grill-session.mjs";
 import { openStatusPlace } from "../scripts/open-status-place.mjs";
@@ -18,8 +18,10 @@ import { providerAgent } from "../scripts/env-defaults.mjs";
 import { startFakeKeplerApi } from "../harness/fake_kepler_api.mjs";
 import { sentinelSeen, sleep, stripAnsi } from "../scripts/host-place.mjs";
 import { findHcPlaceByTitle, hcClose, hcGetTerminal, hcRead } from "../scripts/host-hc.mjs";
-import { waitForSentinel } from "../scripts/host-kepler.mjs";
+import { readKeplerApiBase, requestJson, waitForSentinel } from "../scripts/host-kepler.mjs";
 import { INTEGRATION_SPEC, buildStubChainEnv, firstMinuteSlotEnv } from "./mux_hosts.mjs";
+import { startThrowawayHc } from "./hc_lab.mjs";
+import { startThrowawayKepler } from "./kepler_lab.mjs";
 import { FIXTURE } from "../harness/fixture_data.mjs";
 
 export const FLOW_NAMES = Object.freeze([
@@ -170,53 +172,127 @@ export function hcRecordingFixture({ env = {}, space = "sp0123456789abcdef012345
   return { calls, runner };
 }
 
+/** `fake`, `lab` (the real host from its lab env, ADR-0029), or `none`. */
+export function flowHostKind(host, env = process.env) {
+  if (host === "none") return "none";
+  const labVar = host === "kepler" ? "KEPLER_SERVER_ROOT" : "HC_LAB_BIN";
+  return env[labVar] ? "lab" : "fake";
+}
+
 /**
- * One host's observer: the deps the chain helpers take on that host, plus
- * the reads an outside observer makes there — the place text, the place
- * label, and the close result.
+ * The host a flow runs on: the deps the chain helpers take there, the task
+ * flags and worktree they act on, plus the reads an outside observer makes —
+ * the place text, the place label, and the close result. `agentRuns` says
+ * whether a wake or a grill runs the stub agent, so the handoff is a witness
+ * there too; `listsPlaces` says whether the host lists the places it opens.
+ * `stop` tears the host down.
  */
-function hostObserver(host, { env, api }) {
-  const write = (line) => lines.push(line);
+async function startFlowHost(host, { env }) {
+  const kind = flowHostKind(host);
   const lines = [];
+  const write = (line) => lines.push(line);
   const base = { env, worktreePath: FIXTURE.worktreePath, sleepImpl: sleep, write };
+  const noSpawn = () => ({ unref() {} });
 
   if (host === "kepler") {
-    const deps = {
-      ...base,
-      apiBase: api.apiBase,
-      statusSpawn: () => ({ status: 0, stdout: "", stderr: "" }),
-      spawnImpl: () => ({ unref() {} }),
-    };
+    let lab = null;
+    let apiBase;
+    let flags = FIXTURE.ids;
+    let worktreePath = FIXTURE.worktreePath;
+    let deps;
+    let fake = null;
+    if (kind === "lab") {
+      // A throwaway server; the places it opens inherit `env` (the stub agent on PATH).
+      lab = await startThrowawayKepler(process.env.KEPLER_SERVER_ROOT, { env });
+      try {
+        apiBase = readKeplerApiBase({ dataDir: lab.dataDir });
+        // An empty data directory has no task, so a place needs one first (ADR-0028).
+        const task = await requestJson(fetch, `${apiBase}/api/tasks`, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ name: `skillbook flow #${INTEGRATION_SPEC}`, prompt: "", projectId: null, worktrees: [] }),
+        });
+        flags = { taskId: task.id, worktreeId: "", repoId: "" };
+        worktreePath = task.folderPath;
+      } catch (error) {
+        await lab.stop();
+        throw error;
+      }
+      // The adapter finds the server through the throwaway data directory only.
+      deps = { ...base, worktreePath, dataDir: lab.dataDir };
+    } else {
+      fake = await startFakeKeplerApi({
+        terminalEnv: env,
+        anchor: { ...FIXTURE.ids, label: stageLabel(INTEGRATION_SPEC, "dev-flow") },
+      });
+      apiBase = fake.apiBase;
+      deps = { ...base, apiBase };
+    }
+    // The status script reads the operator's default data directory under HOME,
+    // so it stays stubbed on the lab server too: the label is the witness.
+    deps = { ...deps, statusSpawn: () => ({ status: 0, stdout: "", stderr: "" }), spawnImpl: noSpawn };
+    const getJson = (path) => requestJson(fetch, `${apiBase}${path}`);
     return {
+      kind,
       deps,
+      flags,
+      worktreePath,
       lines,
+      agentRuns: kind === "lab",
+      listsPlaces: kind === "lab",
       startLine: (result, sentinel) =>
-        waitForSentinel({ apiBase: api.apiBase, terminalId: result.terminalId, sentinel, timeoutMs: OBSERVE_TIMEOUT_MS }),
-      // The fake does not list the places it opens, so the label is the one the helper reports.
-      placeLabel: async (result) => result.label,
+        waitForSentinel({ apiBase, terminalId: result.terminalId, sentinel, timeoutMs: OBSERVE_TIMEOUT_MS }),
+      async placeLabel(result) {
+        // The fake does not list the places it opens, so there the label is the one the helper reports.
+        if (kind !== "lab") return result.label;
+        if (result.sessionId) {
+          return (await getJson("/agent/sessions")).find((entry) => entry.id === result.sessionId)?.label;
+        }
+        return (await getJson("/terminal/list")).find((entry) => entry.id === result.terminalId)?.label;
+      },
       async close(result) {
-        const response = await fetch(`${api.apiBase}/terminal/close`, {
+        const response = await fetch(`${apiBase}/terminal/close`, {
           method: "POST",
           headers: { "content-type": "application/json" },
           body: JSON.stringify({ terminalId: result.terminalId }),
         });
-        return { ok: response.status === 200, status: response.status };
+        if (kind !== "lab") return { ok: response.status === 200, status: response.status };
+        const left = (await getJson("/terminal/list")).find(
+          (entry) => entry.id === result.terminalId && !entry.exited && !entry.closing
+        );
+        return { ok: response.status === 200 && !left, status: response.status, left: Boolean(left) };
+      },
+      stop: async () => {
+        await fake?.close();
+        await lab?.stop();
       },
     };
   }
 
   if (host === "hc") {
-    const fixture = hcRecordingFixture({ env });
-    const deps = {
-      ...base,
-      env: { ...env, HC_TERMINAL_ID: "t-host" },
-      hcRunner: fixture.runner,
-      keplerReadable: async () => false,
-      spawnImpl: () => ({ unref() {} }),
-    };
+    let deps;
+    let lab = null;
+    if (kind === "lab") {
+      // A throwaway core; the places it opens inherit `env` (the stub agent on PATH).
+      lab = startThrowawayHc(process.env.HC_LAB_BIN, { env });
+      deps = {
+        ...base,
+        env: { ...lab.env, HC_TERMINAL_ID: lab.hostAddress },
+        worktreePath: lab.worktreePath,
+      };
+    } else {
+      const fixture = hcRecordingFixture({ env });
+      deps = { ...base, env: { ...env, HC_TERMINAL_ID: "t-host" }, hcRunner: fixture.runner };
+    }
+    deps = { ...deps, keplerReadable: async () => false, spawnImpl: noSpawn };
     return {
+      kind,
       deps,
+      flags: FIXTURE.ids,
+      worktreePath: deps.worktreePath,
       lines,
+      agentRuns: kind === "lab",
+      listsPlaces: true,
       startLine: (result, sentinel) =>
         eventually(async () => {
           const text = stripAnsi(await hcRead(result.terminalId, deps));
@@ -225,9 +301,10 @@ function hostObserver(host, { env, api }) {
       placeLabel: async (result) => (await hcGetTerminal(result.terminalId ?? result.placeId, deps)).terminal?.labels?.title,
       async close(result) {
         await hcClose(result.terminalId, deps);
-        const left = await findHcPlaceByTitle({ label: result.label, worktreePath: FIXTURE.worktreePath, deps });
+        const left = await findHcPlaceByTitle({ label: result.label, worktreePath: deps.worktreePath, deps });
         return { ok: left === null };
       },
+      stop: async () => lab?.stop(),
     };
   }
 
@@ -243,8 +320,13 @@ function hostObserver(host, { env, api }) {
   };
   const deps = { ...base, keplerReadable: async () => false, spawnImpl };
   return {
+    kind,
     deps,
+    flags: FIXTURE.ids,
+    worktreePath: FIXTURE.worktreePath,
     lines,
+    agentRuns: false,
+    listsPlaces: false,
     startLine: (result, sentinel) =>
       eventually(() => {
         const text = readFileSync(result.log, "utf8");
@@ -265,6 +347,7 @@ function hostObserver(host, { env, api }) {
       ]).finally(() => clearTimeout(timer));
       return { ok: code === 0, code };
     },
+    stop: async () => {},
   };
 }
 
@@ -280,7 +363,7 @@ async function launchAndWitness(observer, stage, handoffPath) {
     stage,
     spec,
     pointers: FIXTURE.pointers,
-    flags: FIXTURE.ids,
+    flags: observer.flags,
     deps: observer.deps,
   });
   const sentinel = stageSentinel(spec, stage);
@@ -293,20 +376,23 @@ async function launchAndWitness(observer, stage, handoffPath) {
 }
 
 /**
- * Run one named flow on a host (`kepler` | `hc` | `none`). Uses fakes for kepler/hc on GitHub.
+ * Run one named flow on a host (`kepler` | `hc` | `none`): on the real host
+ * when its lab env is set (`KEPLER_SERVER_ROOT`, `HC_LAB_BIN`), on the fake
+ * otherwise (ADR-0027, ADR-0029). Returns the host kind it ran on.
  */
 export async function runFlow(host, flowName, handoffPath) {
   assert.ok(FLOW_NAMES.includes(flowName), `unknown flow ${flowName}`);
   const spec = INTEGRATION_SPEC;
-  const { env } = flowName === "firstMinuteSlot" ? firstMinuteSlotEnv(handoffPath) : buildStubChainEnv({ handoffPath });
-  const api =
-    host === "kepler"
-      ? await startFakeKeplerApi({
-          terminalEnv: env,
-          anchor: { ...FIXTURE.ids, label: stageLabel(spec, "dev-flow") },
-        })
-      : null;
-  const observer = hostObserver(host, { env, api });
+  const { root, env } =
+    flowName === "firstMinuteSlot" ? firstMinuteSlotEnv(handoffPath) : buildStubChainEnv({ handoffPath });
+  const observer = await startFlowHost(host, { env });
+  /** A wake or grill that runs the stub agent: its prompt reaches the agent, which writes the handoff. */
+  const agentWitness = async (open) => {
+    writeFileSync(handoffPath, "");
+    const result = await open();
+    if (observer.agentRuns) await handoffWritten(handoffPath);
+    return result;
+  };
 
   try {
     switch (flowName) {
@@ -322,7 +408,7 @@ export async function runFlow(host, flowName, handoffPath) {
         // A later review round goes back into the reviewer's place where the host lists it.
         const first = await launchAndWitness(observer, "code-review-loop", handoffPath);
         const again = await launchAndWitness(observer, "code-review-loop", handoffPath);
-        if (host === "hc") {
+        if (observer.listsPlaces) {
           assert.equal(again.reused, true);
           assert.equal(again.terminalId, first.terminalId);
         }
@@ -343,15 +429,17 @@ export async function runFlow(host, flowName, handoffPath) {
       case "wake": {
         await launchAndWitness(observer, "dev-flow", handoffPath);
         const resumeCommand = "resume-command-fixture";
-        const wake = await openWakeSession({
-          stage: "dev-flow",
-          spec,
-          resumeCommand,
-          agent: providerAgent("xai"),
-          route: "slotStep",
-          flags: FIXTURE.ids,
-          deps: observer.deps,
-        });
+        const wake = await agentWitness(() =>
+          openWakeSession({
+            stage: "dev-flow",
+            spec,
+            resumeCommand,
+            agent: providerAgent("xai"),
+            route: "slotStep",
+            flags: observer.flags,
+            deps: observer.deps,
+          })
+        );
         if (host === "none") {
           // No place to label: the observer sees the resume command printed.
           assert.equal(wake.path, "fallback");
@@ -364,12 +452,14 @@ export async function runFlow(host, flowName, handoffPath) {
       }
       case "grillPlace": {
         await launchAndWitness(observer, "code-review-loop", handoffPath);
-        const grill = await openGrillSession({
-          spec,
-          prompt: FIXTURE.reEntryPrompt,
-          flags: FIXTURE.ids,
-          deps: observer.deps,
-        });
+        const grill = await agentWitness(() =>
+          openGrillSession({
+            spec,
+            prompt: FIXTURE.reEntryPrompt,
+            flags: observer.flags,
+            deps: observer.deps,
+          })
+        );
         assert.equal(await observer.placeLabel(grill), stageLabel(spec, "grill-with-spec"));
         if (host === "kepler") assert.ok(grill.sessionId);
         if (host === "none") {
@@ -395,7 +485,9 @@ export async function runFlow(host, flowName, handoffPath) {
       default:
         throw new Error(`unhandled flow ${flowName}`);
     }
+    return observer.kind;
   } finally {
-    await api?.close();
+    await observer.stop();
+    rmSync(root, { recursive: true, force: true });
   }
 }
