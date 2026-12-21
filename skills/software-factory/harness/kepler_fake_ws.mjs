@@ -87,6 +87,8 @@ export function attachKeplerFakeWebSocket(server, hooks) {
   server.on("upgrade", (request, socket) => {
     sockets.add(socket);
     socket.on("close", () => sockets.delete(socket));
+    // A client may drop its socket without waiting for an answer; that never stops a server.
+    socket.on("error", () => {});
     try {
       const url = new URL(request.url ?? "/", "http://127.0.0.1");
       if (url.pathname !== "/ws") {
