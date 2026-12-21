@@ -37,11 +37,12 @@ export function sentinelSeen(buffer, sentinel) {
  * line. Every launch types a fresh script path, so the typed line is unique to
  * the launch, however the screen scrolled or the prompt was redrawn. A screen
  * that does not show the typed line proves nothing, so it does not count. The
- * comparison ignores whitespace because a long typed line wraps across rows.
+ * comparison ignores whitespace because a long typed line wraps across rows, and
+ * drops the character bash repeats after a bare carriage return at the wrap.
  */
 export function sentinelSeenAfter(buffer, sentinel, injectedLine) {
   const typed = injectedLine.replace(/\s/g, "");
-  const lines = stripAnsi(buffer).split("\n");
+  const lines = stripAnsi(buffer).replace(/(\S)\r\1/g, "$1").split("\n");
   let above = "";
   const typedRow = lines.findIndex((line) => (above += line.replace(/\s/g, "")).includes(typed));
   return typedRow >= 0 && sentinelSeen(lines.slice(typedRow + 1).join("\n"), sentinel);

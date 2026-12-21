@@ -166,8 +166,8 @@ context is not independent.
   read is a hard error with no relaunch: an attach error, a result without
   replay text, a socket that fails or closes before the result, or no
   result within the verification timeout. A reused reviewer terminal
-  (ADR-0024) is the exception to the close: only text newer than the read
-  taken before the injection counts, and a wedge keeps the terminal open
+  (ADR-0024) is the exception to the close: only a sentinel below the line
+  this launch typed counts (ADR-0028), and a wedge keeps the terminal open
   and injects the same input into it once more, so the closed-terminal
   guarantee does not cover it. The wake gap is filled (#93): a new
   sibling helper,

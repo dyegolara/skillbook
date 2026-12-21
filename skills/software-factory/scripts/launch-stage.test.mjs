@@ -705,6 +705,10 @@ const REUSED_SCREENS = {
     prior: screen(...OLD_ROUND, "$ "),
     after: (line, ...started) => screen(...OLD_ROUND, `$ ${line.slice(0, 12)}`, line.slice(12), ...started),
   },
+  "a raw bash echo that repeats the character at the wrap": {
+    prior: screen(...OLD_ROUND, "$ "),
+    after: (line, ...started) => screen(...OLD_ROUND, `$ ${line.slice(0, 12)}\r${line.slice(11)}`, ...started),
+  },
 };
 
 /** Launch a later review round into the reused place whose screen `after` draws. */
