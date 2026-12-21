@@ -134,7 +134,8 @@ context is not independent.
   and (ii) are filled (#95, orchestrator steer): the
   execution-verification signal is the wrapper sentinel — the wrapper
   prints `CHAIN-STAGE-START: chain #<spec> <stage>` as its first action
-  (before attempt 1), and the helper polls
+  (before attempt 1), and the helper polls (as decided then; the read is
+  superseded by the 2026-12-21 amendment below)
   `GET /terminal/buffer?terminalId=…`, parsing the bare JSON string and
   stripping ANSI escapes, every 250 ms until the sentinel appears on its
   own line or a 5000 ms timeout elapses (the PTY echoes the injected
@@ -149,7 +150,21 @@ context is not independent.
   run a second stage command in a closed terminal. Any
   verification failure that is not a wedge — a buffer-read HTTP error, a
   connection failure to a reachable API, a malformed buffer body — is a
-  hard error, not a silent pass. The wake gap is filled (#93): a new
+  hard error, not a silent pass. Amended 2026-12-21, spec #359 (ticket
+  #403): on Kepler the place text is read over the `/ws` connection, not
+  `GET /terminal/buffer`, which answers 404 (ADR-0028 is the current rule
+  for the read). Each poll attaches to the terminal with
+  `terminal.attachView` and takes the replayed scrollback from the one
+  result frame, ANSI escapes stripped. The standalone-line match, the
+  250 ms interval, the 5000 ms timeout and the one relaunch stand. Only a
+  sentinel wait that runs out while the reads succeed is a wedge. A failed
+  read is a hard error with no relaunch: an attach error, a result without
+  replay text, a socket that fails or closes before the result, or no
+  result within the verification timeout. A reused reviewer terminal
+  (ADR-0024) is the exception to the close: only text newer than the read
+  taken before the injection counts, and a wedge keeps the terminal open
+  and injects the same input into it once more, so the closed-terminal
+  guarantee does not cover it. The wake gap is filled (#93): a new
   sibling helper,
   `open-wake-session.mjs`, packaged byte-identically beside
   `launch-stage.mjs` in every launching skill, actuated by the wrapper
