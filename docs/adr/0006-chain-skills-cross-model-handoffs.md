@@ -169,7 +169,9 @@ context is not independent.
   (ADR-0024) is the exception to the close: only a sentinel below the line
   this launch typed counts (ADR-0028), and a wedge keeps the terminal open
   and injects the same input into it once more, so the closed-terminal
-  guarantee does not cover it. The wake gap is filled (#93): a new
+  guarantee does not cover it. After the sentinel the wrapper waits one
+  second before attempt 1, so the stage's output cannot push the sentinel out
+  of the read between two polls (ADR-0028, ticket #398). The wake gap is filled (#93): a new
   sibling helper,
   `open-wake-session.mjs`, packaged byte-identically beside
   `launch-stage.mjs` in every launching skill, actuated by the wrapper

@@ -170,6 +170,17 @@ export const VERIFY_TIMEOUT_MS = 5000;
 export const VERIFY_MAX_RELAUNCHES = 1;
 
 /**
+ * How long the wrapper waits, silent, between the start line and the first
+ * command. A read may show only the screen, so a stage that fills it at once
+ * would scroll the start line away between two polls and be relaunched while
+ * it runs. The hold outlasts one poll interval and the reads on either side of
+ * it. Whole seconds, because POSIX `sleep` takes no fraction. The wrapper is
+ * the same on every host, so the no-host log, which keeps the start line, gets
+ * the hold too. `CHAIN_SLEEP` replaces the `sleep` command.
+ */
+export const START_LINE_HOLD_SECONDS = 1;
+
+/**
  * The `chain #<spec> <stage>` core, built by the two emitted shapes that use
  * it: the sentinel (`CHAIN-STAGE-START: chain #N S`) and the FAILED marker
  * (`FAILED: chain #N S gave up after N attempts`).
@@ -253,7 +264,8 @@ export function buildResumeCommand({ stage, spec, pointers, worktreePath, env = 
 
 /**
  * The retry wrapper injected into the stage terminal (ADR-0019, ADR-0020): the
- * sentinel's line before the first attempt, then the filled slots in order.
+ * sentinel's line and its hold (`START_LINE_HOLD_SECONDS`) before the first
+ * attempt, then the filled slots in order.
  * Each slot runs up to `RETRY_ATTEMPTS` times with the doubling backoff. A
  * program that exits non-zero inside its first `workBegunSeconds` of life
  * failed before the stage began its work: the wrapper steps to the next
@@ -309,6 +321,8 @@ export function buildRetryWrapper(
   return (
     `NODE_BIN=\${CHAIN_NODE:-${shellQuote(execPath)}}; ` +
     `printf '%s\\n' ${shellQuote(sentinel)}; ` +
+    // Nothing prints between the start line and the end of the hold.
+    `\${CHAIN_SLEEP:-sleep} ${START_LINE_HOLD_SECONDS}; ` +
     `${assignments ? `export ${assignments}; ` : ""}` +
     `chain_slot=1; chain_total=${slots.length}; chain_outcome=0; chain_status=1; chain_reason=''; ` +
     // The wrapper's outcome codes, named once so the comparisons read.
