@@ -30,8 +30,9 @@ import {
   runLaunchFixture,
 } from "./harness/run_fixture.mjs";
 import { startFakeKeplerApi, statusSpawnOn } from "./harness/fake_kepler_api.mjs";
-import { isolateEnv, ownTempRoot } from "./harness/isolated_env.mjs";
+import { isolateEnv, killProcessesUnder, ownTempRoot, processesUnder } from "./harness/isolated_env.mjs";
 import { writeExitStub, writeStubGrok } from "./harness/stub-grok.mjs";
+import { sleep } from "./scripts/host-place.mjs";
 import { openStatusPlace } from "./scripts/open-status-place.mjs";
 import { decodeOneFrame, encodeTextFrame } from "./harness/kepler_fake_ws.mjs";
 
@@ -487,4 +488,44 @@ test("the Kepler status place lists a failed stage it reads over /ws", async () 
     await api.close();
     rmSync(root, { recursive: true, force: true });
   }
+});
+
+/**
+ * A fake whose status pass never ends: its reader prints a line, then stays
+ * alive. Resolves once the reader runs; `root` names every process of the pass.
+ */
+async function startEndlessPass(t, options) {
+  const root = mkdtempSync(join(tmpdir(), "skillbook-endless-"));
+  const started = join(root, "started");
+  const api = await startFakeKeplerApi({ execute: true, terminalEnv: { STARTED: started }, ...options });
+  t.after(async () => {
+    killProcessesUnder(root);
+    await api.close().catch(() => {}); // The test may have closed it.
+    rmSync(root, { recursive: true, force: true });
+  });
+  const reader = `bash -c 'echo text; touch "$STARTED"; exec sleep 300'`;
+  await fetch(`${api.apiBase}/terminal/input`, {
+    method: "POST",
+    body: JSON.stringify({ terminalId: "t-status", input: `while true; do\n  text=$(${reader} & wait)\n  sleep 30\ndone\n` }),
+  });
+  await until(() => existsSync(started));
+  assert.ok(existsSync(started), "the pass got as far as its reader");
+  return { api, root };
+}
+
+/** Wait until `probe` holds, for at most 10 s; the caller asserts the outcome. */
+async function until(probe) {
+  for (const deadline = Date.now() + 10_000; !probe() && Date.now() < deadline; ) await sleep(50);
+}
+
+test("closing the Kepler fake ends a status pass that never ends, and its reader", { timeout: 30_000 }, async (t) => {
+  const { api, root } = await startEndlessPass(t);
+  await api.close();
+  assert.deepEqual(processesUnder(root), []);
+});
+
+test("a status pass that never ends is ended at its time limit", { timeout: 30_000 }, async (t) => {
+  const { root } = await startEndlessPass(t, { passTimeoutMs: 1_000 });
+  await until(() => processesUnder(root).length === 0);
+  assert.deepEqual(processesUnder(root), []);
 });
