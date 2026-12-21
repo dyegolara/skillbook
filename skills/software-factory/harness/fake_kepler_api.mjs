@@ -21,7 +21,9 @@
  * prompt likewise runs the session's agent over ACP (the `grok` adapter is the
  * one the suite's stub agent speaks).
  * The scrollback is read only over `/ws`: the attach result carries it, the
- * shape Kepler returns (ADR-0028). Like Kepler 0.27.0 and 0.28.0, the fake has
+ * shape Kepler returns (ADR-0028), as one padded 30-row screen (`screenReplay`).
+ * An attach to a terminal that was never opened, or was closed, gets the
+ * server's `data.error` result. Like Kepler 0.27.0 and 0.28.0, the fake has
  * no buffer route, so `GET /terminal/buffer` falls through to the 404 every
  * unknown route gets.
  *
@@ -39,6 +41,34 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { isolateEnv } from "./isolated_env.mjs";
 import { attachKeplerFakeWebSocket } from "./kepler_fake_ws.mjs";
+import { stripAnsi } from "../scripts/host-place.mjs";
+
+const SCREEN = Object.freeze({ cols: 100, rows: 30 });
+
+/**
+ * The text an attach replays: the last 30 lines, blank rows up to the screen's
+ * height, then the cursor position, in the bytes a 0.28.0 server sends.
+ *
+ * The bound is stricter than that server, which also replays thousands of lines
+ * above the screen. The fake drops them so a test can show a start line that is
+ * no longer in the replay. A line counts as one row however wide it is: the
+ * server replays a wrapped line whole, but pads less after it.
+ */
+function screenReplay(text) {
+  const lines = text.split(/\r?\n/).slice(-SCREEN.rows);
+  const padding = "\r\n".repeat(SCREEN.rows - lines.length);
+  const column = Math.min(stripAnsi(lines.at(-1)).length + 1, SCREEN.cols);
+  return `${lines.join("\r\n")}${padding}\u001b[${lines.length};${column}H\u001b[0m`;
+}
+
+/** The `data.error` a 0.28.0 server answers an attach to a missing terminal with. */
+function terminalNotFound(terminalId) {
+  return `KEPLER_TYPED_ERROR:${JSON.stringify({
+    code: "TERMINAL_NOT_FOUND",
+    message: "No terminal: this terminal no longer exists.",
+    data: { terminalId },
+  })}`;
+}
 
 /** The script file an injected `bash '<path>'` line names, shell-unquoted, or null. */
 export function injectedScriptPath(input) {
@@ -131,7 +161,7 @@ function runAcpTurn(adapterId, { cwd, prompt }, env) {
  * Start the fake on loopback and resolve once it is listening.
  *
  * `replayFor(scrollback)` maps a terminal's scrollback to the text the attach
- * result replays; a test passes `() => ""` to keep the sentinel unseen.
+ * result replays on its screen; a test passes `() => ""` to keep the sentinel unseen.
  * `execute` runs injected scripts and prompted agents with `terminalEnv`.
  *
  * @param {{ terminalId?: string, sessionId?: string, anchor?: Object|null, terminalEnv?: Object, execute?: boolean, replayFor?: (scrollback: string) => string }} options
@@ -246,6 +276,10 @@ export async function startFakeKeplerApi({
         attaches.push(terminalId);
         // The recorded shape (ADR-0028): the replayed scrollback rides inside
         // the attach result, and that result is the end of the replay.
+        if (![anchor, ...terminals].some((entry) => entry?.id === terminalId)) {
+          send({ type: "terminal.attachView.result", data: { requestId, error: terminalNotFound(terminalId) } });
+          return;
+        }
         const text = replayFor(scrollback.get(terminalId) ?? "");
         const throughSeq = text === "" ? 0 : 1;
         send({
@@ -254,7 +288,7 @@ export async function startFakeKeplerApi({
             requestId,
             attachment: {
               binding: { terminalId, viewId: request?.viewId, nextSeq: throughSeq + 1 },
-              replay: { terminalId, fromSeq: 1, throughSeq, data: text, reset: true, truncated: false, cols: 100, rows: 30 },
+              replay: { terminalId, fromSeq: 1, throughSeq, data: screenReplay(text), reset: true, truncated: false, ...SCREEN },
             },
           },
         });
