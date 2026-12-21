@@ -3,7 +3,17 @@
  * Integration mux matrix — hc, Kepler, and none (#359–#365).
  */
 import assert from "node:assert/strict";
-import { existsSync, readFileSync, rmSync } from "node:fs";
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import http from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, test } from "node:test";
@@ -13,10 +23,12 @@ import { launchStage, stageSentinel } from "../scripts/launch-stage.mjs";
 import { sentinelSeen, sleep, stripAnsi } from "../scripts/host-place.mjs";
 import { findHcPlaceByTitle, hcClose, hcRead } from "../scripts/host-hc.mjs";
 import { FIXTURE } from "../harness/fixture_data.mjs";
-import { FLOW_NAMES, flowHostKind, hcRecordingFixture, runFlow } from "./flow_scenarios.mjs";
+import { FLOW_NAMES, flowHostKind, hcRecordingFixture, runFlow, startFlowHost } from "./flow_scenarios.mjs";
 import { closeKeplerTerminal, createKeplerTask, startThrowawayKepler } from "./kepler_lab.mjs";
 import { reachApi, readKeplerApiBase, waitForSentinel } from "../scripts/host-kepler.mjs";
-import { INTEGRATION_SPEC, buildStubChainEnv, parseMuxHosts, throwawayHcHome } from "./mux_hosts.mjs";
+import { providerAgent } from "../scripts/env-defaults.mjs";
+import { openWakeSession } from "../scripts/open-wake-session.mjs";
+import { ALL_MUX_HOSTS, INTEGRATION_SPEC, buildStubChainEnv, parseMuxHosts, throwawayHcHome } from "./mux_hosts.mjs";
 import { startThrowawayHc } from "./hc_lab.mjs";
 
 const HOSTS = parseMuxHosts();
@@ -26,6 +38,77 @@ function skipUnselected(t, host) {
   if (HOSTS.includes(host)) return false;
   t.skip(`${host} not in the mux filter`);
   return true;
+}
+
+/** What an environment must never carry into a harness process: the operator's hc core and bus. */
+const OPERATOR_VARS = Object.freeze({
+  HC_SOCKET: "/operator/hc.sock",
+  HC_SESSION: "operator",
+  HC_SCOPE: "operator",
+  HC_TERMINAL_ID: "t-operator",
+  HC_TERMINAL_SOCKET: "/operator/terminal.sock",
+  XDG_RUNTIME_DIR: "/operator/run",
+  DBUS_SESSION_BUS_ADDRESS: "unix:path=/operator/bus",
+});
+
+function writeExecutable(path, body) {
+  writeFileSync(path, body);
+  chmodSync(path, 0o755);
+}
+
+/**
+ * Stand in for an operator who runs the suite inside a live hc terminal with
+ * Kepler installed: this process gets their variables, a HOME that names a
+ * recording Kepler, and a recording `hc` and agents first on PATH. `hits`
+ * returns every call that reached one of them. Undone when the test ends.
+ */
+async function asOperator(t) {
+  const root = mkdtempSync(join(tmpdir(), "skillbook-operator-"));
+  const log = join(root, "hits.log");
+  const requests = [];
+  const kepler = http.createServer((request, response) => {
+    requests.push(`kepler ${request.method} ${request.url}`);
+    response.writeHead(500).end();
+  });
+  await new Promise((resolve) => kepler.listen(0, "127.0.0.1", resolve));
+  const home = join(root, "home");
+  const data = join(home, ".kepler-server", "data");
+  const bin = join(root, "bin");
+  for (const dir of [data, bin]) mkdirSync(dir, { recursive: true });
+  writeFileSync(join(data, "server.host"), "127.0.0.1");
+  writeFileSync(join(data, "server.port"), String(kepler.address().port));
+  for (const name of ["hc", "claude", "codex", "opencode", "pi", "grok"]) {
+    writeExecutable(join(bin, name), `#!/bin/sh\necho "${name} $*" >> '${log}'\necho '{}'\n`);
+  }
+  const saved = { ...process.env };
+  Object.assign(process.env, OPERATOR_VARS, { HOME: home, PATH: `${bin}:${process.env.PATH}` });
+  for (const name of ["XDG_CONFIG_HOME", "XDG_STATE_HOME", "XDG_DATA_HOME"]) process.env[name] = join(home, name);
+  t.after(async () => {
+    for (const name of Object.keys(process.env)) if (!(name in saved)) delete process.env[name];
+    Object.assign(process.env, saved);
+    kepler.closeAllConnections?.();
+    await new Promise((resolve) => kepler.close(resolve));
+    rmSync(root, { recursive: true, force: true });
+  });
+  return {
+    root,
+    home,
+    hits: () => [...(existsSync(log) ? readFileSync(log, "utf8").trim().split("\n") : []), ...requests],
+  };
+}
+
+/** Assert that `env` (a `NAME=value` dump) is cut off from the operator. */
+function assertIsolated(dump, operatorHome, what) {
+  const env = Object.fromEntries(
+    dump.split("\n").filter((line) => line.includes("=")).map((line) => [line.slice(0, line.indexOf("=")), line.slice(line.indexOf("=") + 1)])
+  );
+  for (const name of Object.keys(OPERATOR_VARS)) assert.equal(env[name], undefined, `${what}: ${name} leaked`);
+  assert.ok(env.HOME, `${what}: HOME is set, so nothing falls back to the login home`);
+  assert.notEqual(env.HOME, operatorHome, `${what}: HOME is the operator's`);
+  assert.ok(env.HOME.startsWith(tmpdir()), `${what}: HOME ${env.HOME} is not throwaway`);
+  assert.equal(env.XDG_CONFIG_HOME, join(env.HOME, ".config"), what);
+  assert.equal(env.XDG_STATE_HOME, join(env.HOME, ".local", "state"), what);
+  assert.equal(env.XDG_DATA_HOME, join(env.HOME, ".local", "share"), what);
 }
 
 describe("mux integration", { concurrency: 1 }, () => {
@@ -224,6 +307,82 @@ describe("mux integration", { concurrency: 1 }, () => {
     const log = readFileSync(result.log, "utf8");
     assert.match(log, new RegExp(stageSentinel(INTEGRATION_SPEC, "dev-flow")));
     assert.ok(existsSync(handoff));
+  });
+
+  for (const host of ALL_MUX_HOSTS) {
+    test(`a failing stub agent on ${host} reaches no operator hc, Kepler, or agent`, async (t) => {
+      if (skipUnselected(t, host)) return;
+      if (flowHostKind(host) === "lab") {
+        t.skip(`${host} is a lab here; this test covers the fake`);
+        return;
+      }
+      const operator = await asOperator(t);
+      const dumps = join(operator.root, "dumps");
+      const worktreePath = join(operator.root, "worktree");
+      for (const dir of [dumps, worktreePath]) mkdirSync(dir);
+      const { root, env, grokBin } = buildStubChainEnv();
+      t.after(() => rmSync(root, { recursive: true, force: true }));
+      // Before any launch: without a HOME here, the stage would read the login home.
+      assert.ok(host !== "none" || env.HOME, "the no-host stage env carries a HOME");
+      writeExecutable(join(grokBin, "grok"), `#!/bin/sh\nenv > '${dumps}'/$$\nexit 1\n`);
+
+      const observer = await startFlowHost(host, { env });
+      // The give-up path writes its stalled marker in the worktree.
+      const deps = { ...observer.deps, worktreePath };
+      try {
+        const launched = await launchStage({
+          stage: "dev-flow",
+          spec: INTEGRATION_SPEC,
+          pointers: FIXTURE.pointers,
+          flags: observer.flags,
+          deps,
+        });
+        if (host === "none") await observer.close(launched);
+        const text = stripAnsi(await observer.placeText(launched));
+        assert.deepEqual(operator.hits(), []);
+        assert.match(text, /FAILED: chain #359 dev-flow gave up/);
+        // The wake helper ran, found no host, and printed its fallback.
+        assert.match(text, /open-wake-session: no multiplexer is hosting this conversation/);
+        assert.equal(readdirSync(dumps).length, 1, "the stub agent ran once, for the stage");
+
+        // A place opened on the agent itself: Kepler's ACP turn, hc's program launch.
+        if (host !== "none") {
+          await openWakeSession({
+            stage: "dev-flow",
+            spec: INTEGRATION_SPEC,
+            resumeCommand: "resume-command-fixture",
+            agent: providerAgent("xai"),
+            route: "slotStep",
+            flags: observer.flags,
+            deps,
+          });
+          assert.equal(readdirSync(dumps).length, 2, "the stub agent ran for the wake");
+        }
+        for (const name of readdirSync(dumps)) assertIsolated(readFileSync(join(dumps, name), "utf8"), operator.home, host);
+        assert.deepEqual(operator.hits(), []);
+      } finally {
+        await observer.stop();
+      }
+    });
+  }
+
+  test("the throwaway Kepler server env is cut off from the operator", async (t) => {
+    if (skipUnselected(t, "kepler")) return;
+    const operator = await asOperator(t);
+    // A server tree whose `bin/node` dumps its env and reports ready.
+    const tree = join(operator.root, "tree");
+    const dump = join(operator.root, "server.env");
+    mkdirSync(join(tree, "bin"), { recursive: true });
+    writeExecutable(
+      join(tree, "bin", "node"),
+      `#!/bin/sh\nenv > '${dump}'\necho 'KEPLER_READY {"host":"127.0.0.1","port":1}'\nexec sleep 60\n`
+    );
+    const lab = await startThrowawayKepler(tree);
+    try {
+      assertIsolated(readFileSync(dump, "utf8"), operator.home, "kepler lab");
+    } finally {
+      await lab.stop();
+    }
   });
 
   for (const host of ["kepler", "hc", "none"]) {

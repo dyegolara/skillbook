@@ -16,6 +16,7 @@ import { openStatusPlace } from "../scripts/open-status-place.mjs";
 import { openWakeSession, wakeLabel } from "../scripts/open-wake-session.mjs";
 import { providerAgent } from "../scripts/env-defaults.mjs";
 import { injectedScriptPath, runInjectedScript, startFakeKeplerApi, statusSpawnOn } from "../harness/fake_kepler_api.mjs";
+import { isolateEnv } from "../harness/isolated_env.mjs";
 import { sentinelSeen, sleep, stripAnsi } from "../scripts/host-place.mjs";
 import { findHcPlaceByTitle, hcClose, hcGetTerminal, hcRead } from "../scripts/host-hc.mjs";
 import { readKeplerApiBase, requestJson, waitForSentinel } from "../scripts/host-kepler.mjs";
@@ -69,7 +70,7 @@ const SHELLS = new Set(["bash", "sh", "zsh"]);
  * a map: `run` opens one, `ls`/`get` list it with its title label, `send`
  * types into it, `read` returns its text, `kill`/`rm` finish and remove it.
  * A sent `bash '<script>'` line runs the script with `env` (the core's
- * environment), so the wrapper prints the start line and the stub agent on
+ * environment, isolated from the operator's), so the wrapper prints the start line and the stub agent on
  * `PATH` writes the handoff file — the fixture never writes either itself. A
  * place opened on a program other than a bare shell runs that program the
  * same way, so a wake or grill's agent writes the handoff too.
@@ -120,7 +121,7 @@ export function hcRecordingFixture({ env = {}, space = "sp0123456789abcdef012345
       let text = "";
       if (program.length > 0 && !SHELLS.has(String(program[0]))) {
         const ran = spawnSync(program[0], program.slice(1), {
-          env: { ...process.env, ...env },
+          env: isolateEnv({ ...process.env, ...env }),
           encoding: "utf8",
           timeout: 120_000,
         });
@@ -186,7 +187,7 @@ export function flowHostKind(host, env = process.env) {
  * runs what a place would run — so every witness is the same on fake and lab.
  * `stop` tears the host down.
  */
-async function startFlowHost(host, { env }) {
+export async function startFlowHost(host, { env }) {
   const kind = flowHostKind(host);
   const lines = [];
   const write = (line) => lines.push(line);

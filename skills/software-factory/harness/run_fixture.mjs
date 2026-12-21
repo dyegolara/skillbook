@@ -4,7 +4,8 @@
  * loopback fake Kepler API with a controlled environment.
  *
  * `runLaunchFixture` calls the launch helper's public `launchStage` seam with
- * an explicit `deps.env` (never the ambient environment), the fake API's
+ * an explicit `deps.env` (never the ambient environment, and isolated from the
+ * operator's hosts by `isolateEnv`), the fake API's
  * `apiBase` and a recording `spawnImpl` — so the terminal command's pins are
  * observed in the fake's captured `/terminal/input` body and the temp script
  * it names, and a silent `nohup` fallback (which would run a real CLI) cannot
@@ -23,6 +24,7 @@ import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { openGrillSession } from "../scripts/open-grill-session.mjs";
 import { launchStage } from "../scripts/launch-stage.mjs";
+import { isolateEnv } from "./isolated_env.mjs";
 import { startFakeKeplerApi } from "./fake_kepler_api.mjs";
 import {
   FALLBACK_SCENARIO,
@@ -98,7 +100,7 @@ export async function runLaunchFixture({
         flags: ids,
         deps: {
           apiBase: api.apiBase,
-          env,
+          env: isolateEnv(env),
           worktreePath,
           spawnImpl,
           fetchImpl,
@@ -148,7 +150,7 @@ export async function runGrillFixture({
       spec,
       prompt,
       flags: ids,
-      deps: { apiBase: api.apiBase, env, worktreePath, write: (line) => lines.push(line) },
+      deps: { apiBase: api.apiBase, env: isolateEnv(env), worktreePath, write: (line) => lines.push(line) },
     });
     return { apiBase: api.apiBase, calls: api.calls, lines, result };
   } finally {

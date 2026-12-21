@@ -9,6 +9,7 @@ import { test } from "node:test";
 import { execFile } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { startFakeKeplerApi } from "../harness/fake_kepler_api.mjs";
+import { isolateEnv } from "../harness/isolated_env.mjs";
 import { fakeKeplerSocket } from "../harness/kepler_fake_ws.mjs";
 import { readTerminalPlaceText } from "./kepler-ws-place-text.mjs";
 
@@ -103,7 +104,7 @@ test("run directly, the reader prints the place text for the status loop", async
     });
     const script = fileURLToPath(new URL("./kepler-ws-place-text.mjs", import.meta.url));
     const result = await new Promise((resolve) => {
-      execFile(process.execPath, [script, api.apiBase, "t-cli"], (error, stdout, stderr) =>
+      execFile(process.execPath, [script, api.apiBase, "t-cli"], { env: isolateEnv(process.env) }, (error, stdout, stderr) =>
         resolve({ code: error?.code ?? 0, stdout, stderr })
       );
     });

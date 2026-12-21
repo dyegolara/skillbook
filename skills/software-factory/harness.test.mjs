@@ -30,6 +30,7 @@ import {
   runLaunchFixture,
 } from "./harness/run_fixture.mjs";
 import { startFakeKeplerApi, statusSpawnOn } from "./harness/fake_kepler_api.mjs";
+import { isolateEnv } from "./harness/isolated_env.mjs";
 import { writeExitStub, writeStubGrok } from "./harness/stub-grok.mjs";
 import { openStatusPlace } from "./scripts/open-status-place.mjs";
 import { decodeOneFrame, encodeTextFrame } from "./harness/kepler_fake_ws.mjs";
@@ -376,7 +377,7 @@ test("stub grok answers Kepler's ACP launch and writes the handoff when the prom
     ];
     const beforePrompt = spawnSync(grok, ["agent", "stdio"], {
       input: lines.map((line) => JSON.stringify(line)).join("\n") + "\n",
-      env: { ...process.env, STUB_AGENT_HANDOFF_PATH: handoff },
+      env: isolateEnv({ ...process.env, STUB_AGENT_HANDOFF_PATH: handoff }),
       encoding: "utf8",
     });
     assert.equal(beforePrompt.status, 0);
@@ -389,7 +390,7 @@ test("stub grok answers Kepler's ACP launch and writes the handoff when the prom
 
     const prompted = spawnSync(grok, ["agent", "stdio"], {
       input: `${JSON.stringify({ jsonrpc: "2.0", id: 4, method: "session/prompt", params: { sessionId: "stub-session", prompt: [] } })}\n`,
-      env: { ...process.env, STUB_AGENT_HANDOFF_PATH: handoff },
+      env: isolateEnv({ ...process.env, STUB_AGENT_HANDOFF_PATH: handoff }),
       encoding: "utf8",
     });
     assert.deepEqual(JSON.parse(prompted.stdout), { jsonrpc: "2.0", id: 4, result: { stopReason: "end_turn" } });
@@ -418,6 +419,20 @@ test("the fake /ws codec consumes a control frame instead of stalling the text b
   assert.equal(second.payload.toString("utf8"), "after");
 });
 
+test("the status spawn is cut off from the operator's hc core and home", async () => {
+  const api = await startFakeKeplerApi();
+  try {
+    const { ids, worktreePath } = FIXTURE;
+    const run = statusSpawnOn({ apiBase: api.apiBase, ids, worktreePath });
+    const outside = { HC_TERMINAL_ID: "t-operator", HC_TERMINAL_SOCKET: "/operator.sock", XDG_STATE_HOME: "/operator/state" };
+    const print = 'echo "${HC_TERMINAL_ID-unset} ${HC_TERMINAL_SOCKET-unset}"; echo "${XDG_STATE_HOME#"$HOME"}"';
+    const out = await run("bash", ["-c", print], { env: { ...process.env, ...outside } });
+    assert.equal(out.stdout, "unset unset\n/.local/state\n");
+  } finally {
+    await api.close();
+  }
+});
+
 test("the Kepler status place lists a failed stage it reads over /ws", async () => {
   const root = mkdtempSync(join(tmpdir(), "skillbook-status-"));
   const api = await startFakeKeplerApi();
@@ -442,7 +457,7 @@ test("the Kepler status place lists a failed stage it reads over /ws", async () 
     const loop = api.inputs.find((entry) => entry.terminalId === status.id).input;
     const bin = writeExitStub(root, "gh", 0);
     const child = spawn("bash", ["-c", `sleep() { exit 0; }\ncd() { :; }\n${loop}`], {
-      env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, TERM: "dumb" },
+      env: isolateEnv({ ...process.env, PATH: `${bin}:${process.env.PATH}`, TERM: "dumb" }),
       stdio: ["ignore", "pipe", "ignore"],
     });
     let output = "";

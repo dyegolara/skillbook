@@ -5,6 +5,7 @@ import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DEFAULTS, LAUNCH_STAGES, PROVIDER_KEY_VARS } from "../scripts/env-defaults.mjs";
+import { homeVars, isolateEnv } from "../harness/isolated_env.mjs";
 import { writeExitStub, writeStubGrok } from "../harness/stub-grok.mjs";
 
 export const INTEGRATION_SPEC = "359";
@@ -33,38 +34,14 @@ export function parseMuxHosts(env = process.env) {
 export const HC_PROBE_SESSION = "probe";
 
 /**
- * Inherited variables that would point hc at a core outside the throwaway
- * home: an explicit socket, the hosting terminal and its socket, a session,
- * and the runtime and bus dirs a systemd user start reads.
- */
-export const HC_OUTSIDE_VARS = Object.freeze([
-  "HC_SOCKET",
-  "HC_SESSION",
-  "HC_SCOPE",
-  "HC_TERMINAL_ID",
-  "HC_TERMINAL_SOCKET",
-  "XDG_RUNTIME_DIR",
-  "DBUS_SESSION_BUS_ADDRESS",
-]);
-
-/**
  * Throwaway HOME and XDG dirs for a real hc probe (ADR-0029). `isolate(base)`
  * drops `HC_OUTSIDE_VARS` from `base` and lays the throwaway home over it.
  * `socket` is where the throwaway core listens.
  */
 export function throwawayHcHome() {
   const root = mkdtempSync(join(tmpdir(), "skillbook-hc-probe-"));
-  const env = {
-    HOME: root,
-    XDG_CONFIG_HOME: join(root, ".config"),
-    XDG_STATE_HOME: join(root, ".local", "state"),
-    XDG_DATA_HOME: join(root, ".local", "share"),
-  };
-  const isolate = (base = process.env) => {
-    const out = { ...base };
-    for (const name of HC_OUTSIDE_VARS) delete out[name];
-    return { ...out, ...env, HC_SESSION: HC_PROBE_SESSION };
-  };
+  const env = homeVars(root);
+  const isolate = (base = process.env) => ({ ...isolateEnv(base, root), HC_SESSION: HC_PROBE_SESSION });
   const socket = join(env.XDG_STATE_HOME, "herdr-core", HC_PROBE_SESSION, `${HC_PROBE_SESSION}.sock`);
   return { root, env, isolate, socket };
 }
@@ -83,13 +60,14 @@ export const STUB_MODELS = Object.freeze({
 const STUB_KEY = "integration-stub-key";
 
 /**
- * xai-only slot env plus stub agents on PATH. Returns cleanup via the temp root.
+ * xai-only slot env plus stub agents on PATH, isolated from the operator's
+ * hosts (`isolateEnv`). Returns cleanup via the temp root.
  */
 export function buildStubChainEnv({ handoffPath } = {}) {
   const root = mkdtempSync(join(tmpdir(), "skillbook-mux-stub-"));
   const grokBin = writeStubGrok(root);
   const piBin = writeExitStub(root, "pi", 1);
-  const env = {
+  const env = isolateEnv({
     DEV_ENV_PROVIDER: "xai",
     DEV_ENV_MODEL_GRILL: STUB_MODELS.xai,
     DEV_ENV_EFFORT_GRILL: DEFAULTS.stages.GRILL.effort,
@@ -97,7 +75,7 @@ export function buildStubChainEnv({ handoffPath } = {}) {
     [PROVIDER_KEY_VARS.openrouter]: STUB_KEY,
     STUB_AGENT_HANDOFF_PATH: handoffPath,
     PATH: `${grokBin}:${piBin}:${process.env.PATH}`,
-  };
+  });
   for (const key of Object.values(LAUNCH_STAGES)) {
     env[`DEV_ENV_MODEL_${key}`] = STUB_MODELS.xai;
     env[`DEV_ENV_EFFORT_${key}`] = DEFAULTS.stages[key].effort;

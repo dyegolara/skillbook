@@ -37,6 +37,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { spawn, spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { isolateEnv } from "./isolated_env.mjs";
 import { attachKeplerFakeWebSocket } from "./kepler_fake_ws.mjs";
 
 /** The script file an injected `bash '<path>'` line names, shell-unquoted, or null. */
@@ -47,12 +48,12 @@ export function injectedScriptPath(input) {
 
 /**
  * Run an injected launch script with `env` laid over this process's
- * environment, as a place's shell would, and return its output with the
- * terminal's CRLF line ends.
+ * environment and the operator's hosts stripped (`isolateEnv`), as a place's
+ * shell would, and return its output with the terminal's CRLF line ends.
  */
 export function runInjectedScript(scriptPath, env) {
   const ran = spawnSync("bash", [scriptPath], {
-    env: { ...process.env, ...env },
+    env: isolateEnv({ ...process.env, ...env }),
     encoding: "utf8",
     timeout: 120_000,
   });
@@ -81,7 +82,7 @@ export function statusSpawnOn({ apiBase, ids, worktreePath }) {
       });
       const { sessionId } = await response.json();
       const child = spawn(command, args, {
-        env: { ...process.env, ...options.env, HOME: home, WORKTREE: worktreePath, KEPLER_SESSION_ID: sessionId },
+        env: isolateEnv({ ...process.env, ...options.env, WORKTREE: worktreePath, KEPLER_SESSION_ID: sessionId }, home),
         stdio: ["ignore", "pipe", "pipe"],
       });
       let stdout = "";
@@ -119,7 +120,7 @@ function runAcpTurn(adapterId, { cwd, prompt }, env) {
     { jsonrpc: "2.0", id: 3, method: "session/prompt", params: { sessionId: "acp", prompt: [{ type: "text", text: prompt }] } },
   ];
   spawnSync(argv[0], argv.slice(1), {
-    env: { ...process.env, ...env },
+    env: isolateEnv({ ...process.env, ...env }),
     input: lines.map((line) => JSON.stringify(line)).join("\n") + "\n",
     encoding: "utf8",
     timeout: 120_000,

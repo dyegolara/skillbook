@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
+import { isolateEnv } from "../harness/isolated_env.mjs";
 import {
   BABYSIT_PR_MARKER,
   MERGEABILITY_RETRY_DELAYS_MS,
@@ -982,13 +983,13 @@ if (args[0] === "pr" && args[1] === "view") {
     const script = join(dirname(fileURLToPath(import.meta.url)), "pr-status.mjs");
     const result = spawnSync(process.execPath, [script, "dyegolara/example", "42"], {
       encoding: "utf8",
-      env: {
+      env: isolateEnv({
         ...process.env,
         PATH: `${dir}:${process.env.PATH}`,
         PR_STATUS_PR_FILE: prFile,
         PR_STATUS_VERSIONS_FILE: versionsFile,
         PR_STATUS_COMMENTS_FILE: commentsFile,
-      },
+      }),
     });
     assert.equal(result.status, 0, result.stdout + result.stderr);
     const output = JSON.parse(result.stdout);
