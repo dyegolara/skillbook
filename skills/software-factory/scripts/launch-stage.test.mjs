@@ -6,6 +6,7 @@ import { spawnSync } from "node:child_process";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { isolateEnv } from "../harness/isolated_env.mjs";
 import {
   CHAIN_OUTCOMES,
   GIVE_UP_ROUTES,
@@ -960,7 +961,7 @@ echo "wake $*" >> ${shellQuote(log)}
 exit 0
 `
   );
-  return { dir, log, env: { ...process.env, PATH: `${dir}:${process.env.PATH}`, CHAIN_NODE: "node" } };
+  return { dir, log, env: isolateEnv({ ...process.env, PATH: `${dir}:${process.env.PATH}`, CHAIN_NODE: "node" }) };
 }
 
 function runSlotWrapper(stage, spec, pointers, env, wrapperEnv, options) {
@@ -1149,11 +1150,11 @@ test("direct helper entrypoints execute when invoked through symlinked skill ins
     symlinkSync(fileURLToPath(new URL("./launch-stage.mjs", import.meta.url)), launchLink);
     symlinkSync(fileURLToPath(new URL("./open-wake-session.mjs", import.meta.url)), wakeLink);
 
-    const launch = spawnSync(process.execPath, [launchLink], { encoding: "utf8" });
+    const launch = spawnSync(process.execPath, [launchLink], { encoding: "utf8", env: isolateEnv(process.env) });
     assert.equal(launch.status, 1);
     assert.match(launch.stderr, /usage: launch-stage\.mjs/);
 
-    const wake = spawnSync(process.execPath, [wakeLink], { encoding: "utf8" });
+    const wake = spawnSync(process.execPath, [wakeLink], { encoding: "utf8", env: isolateEnv(process.env) });
     assert.equal(wake.status, 1);
     assert.match(wake.stderr, /open-wake-session: usage:/);
   } finally {
@@ -1168,7 +1169,7 @@ test("the shared fresh/re-entry status request encodes all required fields safel
   const worktreePath = '/work/a "quoted"\\tree';
   const result = spawnSync("bash", ["-c", command], {
     encoding: "utf8",
-    env: { ...process.env, REPO_ID: "r", WORKTREE_ID: "w", TASK_ID: "t", WORKTREE: worktreePath, SPEC: "55" },
+    env: isolateEnv({ ...process.env, REPO_ID: "r", WORKTREE_ID: "w", TASK_ID: "t", WORKTREE: worktreePath, SPEC: "55" }),
   });
   assert.equal(result.status, 0, result.stderr);
   assert.deepEqual(JSON.parse(result.stdout), {
@@ -1214,13 +1215,13 @@ test("the status loop passes worktree values as quoted shell assignments", () =>
   ].join("\n");
   const result = spawnSync("bash", ["-c", render], {
     encoding: "utf8",
-    env: {
+    env: isolateEnv({
       ...process.env,
       WORKTREE: worktreePath,
       API: "http://api.test",
       SPEC: "55",
       LOOP_BODY: 'printf "%s" "$WORKTREE"; break',
-    },
+    }),
   });
   assert.equal(result.status, 0, result.stderr);
   assert.equal(result.stdout, worktreePath);
@@ -1232,7 +1233,7 @@ test("the Kepler status script exits before CHAIN-IDS when this conversation has
   try {
     const result = spawnSync("bash", [fileURLToPath(new URL("./kepler-status.sh", import.meta.url))], {
       encoding: "utf8",
-      env: { PATH: process.env.PATH, HOME: home, SPEC: "55", TMPDIR: home },
+      env: isolateEnv({ PATH: process.env.PATH, SPEC: "55", TMPDIR: home }, home),
     });
     assert.notEqual(result.status, 0);
     assert.match(result.stderr, /no KEPLER_SESSION_ID/);
@@ -1728,6 +1729,7 @@ test("the session routes' shared CLI boot reports a hard error through failureLi
   ]) {
     const result = spawnSync(process.execPath, [fileURLToPath(new URL(`./${helper}`, import.meta.url))], {
       encoding: "utf8",
+      env: isolateEnv(process.env),
     });
     assert.equal(result.status, 1);
     assert.match(result.stderr, new RegExp(`^${toolName}: usage: ${toolName}\\.mjs`));
@@ -2718,7 +2720,7 @@ exit ${wakeStatus}
   return {
     dir,
     log,
-    env: { ...process.env, PATH: `${dir}:${process.env.PATH}`, CHAIN_NODE: "node" },
+    env: isolateEnv({ ...process.env, PATH: `${dir}:${process.env.PATH}`, CHAIN_NODE: "node" }),
   };
 }
 
@@ -2801,7 +2803,7 @@ esac
 exit 0
 `
   );
-  const env = { ...process.env, PATH: `${dir}:${process.env.PATH}`, CHAIN_NODE: "node" };
+  const env = isolateEnv({ ...process.env, PATH: `${dir}:${process.env.PATH}`, CHAIN_NODE: "node" });
   try {
     const result = runSlotWrapper("dev-flow", "55", "pointers", env, TWO_SLOTS, { workBegunSeconds: 60 });
     assert.equal(result.status, 0);
@@ -2850,7 +2852,7 @@ esac
 exit 0
 `
   );
-  const env = { ...process.env, PATH: `${dir}:${process.env.PATH}`, CHAIN_NODE: "node", CHAIN_SLEEP: "sleep" };
+  const env = isolateEnv({ ...process.env, PATH: `${dir}:${process.env.PATH}`, CHAIN_NODE: "node", CHAIN_SLEEP: "sleep" });
   try {
     const result = runWrapper("dev-flow", "55", "pointers", env, { workBegunSeconds: 60 });
     assert.equal(result.status, 0);
@@ -2899,7 +2901,7 @@ esac
 exit 0
 `
   );
-  const env = { ...process.env, PATH: `${dir}:${process.env.PATH}`, CHAIN_NODE: "node", CHAIN_SLEEP: "sleep" };
+  const env = isolateEnv({ ...process.env, PATH: `${dir}:${process.env.PATH}`, CHAIN_NODE: "node", CHAIN_SLEEP: "sleep" });
   try {
     const result = runWrapper("dev-flow", "55", "pointers", env, { workBegunSeconds: 60 });
     assert.equal(result.status, 0);
@@ -3115,7 +3117,7 @@ test("without CHAIN_NODE the wrapper runs its helpers on this Node binary", () =
       "dev-flow",
       "55",
       "pointers",
-      { ...inherited, PATH: `${dir}:/usr/bin:/bin` },
+      isolateEnv({ ...inherited, PATH: `${dir}:/usr/bin:/bin` }),
       { DEV_ENV_PROVIDER: "openrouter", DEV_ENV_MODEL_DEV_FLOW: "openrouter/one" },
       { workBegunSeconds: 60 }
     );

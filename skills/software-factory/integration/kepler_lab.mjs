@@ -15,6 +15,7 @@ import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
+import { isolateEnv } from "../harness/isolated_env.mjs";
 import { sleep } from "../scripts/host-place.mjs";
 import { requestJson } from "../scripts/host-kepler.mjs";
 
@@ -59,15 +60,7 @@ export async function startThrowawayKepler(serverRoot, { env = {} } = {}) {
   const dataDir = join(root, "data");
   const home = join(root, "home");
   const agentHomes = Object.fromEntries(AGENT_HOME_VARS.map((name) => [name, join(home, "agents", name.toLowerCase())]));
-  for (const dir of [
-    home,
-    join(home, ".config"),
-    join(home, ".local", "state"),
-    join(home, ".local", "share"),
-    ...Object.values(agentHomes),
-  ]) {
-    mkdirSync(dir, { recursive: true });
-  }
+  for (const dir of Object.values(agentHomes)) mkdirSync(dir, { recursive: true });
   // The server refuses an agent launch whose env names its install tree.
   const { KEPLER_SERVER_ROOT: _tree, ...inherited } = { ...process.env, ...env };
   const child = spawn(
@@ -86,14 +79,7 @@ export async function startThrowawayKepler(serverRoot, { env = {} } = {}) {
     {
       // The server unpacks its place runtime under $HOME; a throwaway HOME keeps
       // it out of the operator's home.
-      env: {
-        ...inherited,
-        ...agentHomes,
-        HOME: home,
-        XDG_CONFIG_HOME: join(home, ".config"),
-        XDG_STATE_HOME: join(home, ".local", "state"),
-        XDG_DATA_HOME: join(home, ".local", "share"),
-      },
+      env: isolateEnv({ ...inherited, ...agentHomes }, home),
       stdio: ["ignore", "pipe", "pipe"],
     }
   );

@@ -11,6 +11,7 @@ import { openGrillSession } from "./open-grill-session.mjs";
 import { openWakeSession } from "./open-wake-session.mjs";
 import { openStatusPlace } from "./open-status-place.mjs";
 import { detectHost } from "./host-place.mjs";
+import { isolateEnv } from "../harness/isolated_env.mjs";
 import { writeFakeHc } from "../harness/fake-hc.mjs";
 import { fakeKeplerSocket } from "../harness/kepler_fake_ws.mjs";
 
@@ -305,11 +306,8 @@ test("a PATH fake hc answers the adapter without a live multiplexer", () => {
       encoding: "utf8",
       cwd: new URL("../../../", import.meta.url).pathname,
       env: {
-        ...slotEnv(),
-        PATH: `${bin}:${process.env.PATH}`,
+        ...isolateEnv({ ...slotEnv(), PATH: `${bin}:${process.env.PATH}`, FAKE_HC_LOG: log }, dir),
         HC_TERMINAL_ID: "t-host",
-        FAKE_HC_LOG: log,
-        HOME: dir,
       },
     });
     assert.equal(result.status, 0, result.stderr);

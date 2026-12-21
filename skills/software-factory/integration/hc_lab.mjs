@@ -9,7 +9,8 @@ import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, rmSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { HC_OUTSIDE_VARS, throwawayHcHome } from "./mux_hosts.mjs";
+import { HC_OUTSIDE_VARS } from "../harness/isolated_env.mjs";
+import { throwawayHcHome } from "./mux_hosts.mjs";
 
 /**
  * @param {string} bin the hc binary
