@@ -45,6 +45,8 @@ if [ -z "$EXISTING" ]; then
       '{repoId: $repoId, worktreeId: $worktreeId, taskId: $taskId, worktreePath: $worktreePath, label: $terminalLabel}')" \
     | jq -r .terminalId)
 
+  # The places are read at the same time: each read ends by its own timeout, so
+  # any number of silent places holds a pass up for one timeout, not one each.
   LOOP=$(cat <<'LOOP_BODY'
 while true; do
   clear
@@ -62,17 +64,21 @@ while true; do
   curl -s "$API/terminal/list" | grep -o '"label":"chain[^"]*"'
   echo
   echo "-- failed stages:"
-  failed=0
-  while IFS=$'\t' read -r tid tlabel; do
-    [ -z "$tid" ] && continue
-    text=$(node "$PLACE_TEXT" "$API" "$tid" 2>/dev/null)
-    if printf '%s\n' "$text" | grep -Eq "(^|[^'])FAILED: chain #$SPEC "; then
-      echo "  $tlabel"
-      failed=1
-    fi
-  done < <(curl -s "$API/terminal/list" | jq -r --arg wt "$WORKTREE" --arg status "chain #$SPEC: status" \
-    '.[] | select(.worktreePath == $wt and (.label | startswith("chain #")) and .label != $status) | "\(.id)\t\(.label)"')
-  [ "$failed" -eq 0 ] && echo "  (none)"
+  stages=$(
+    while IFS=$'\t' read -r tid tlabel; do
+      [ -z "$tid" ] && continue
+      {
+        if text=$(node "$PLACE_TEXT" "$API" "$tid" 2>/dev/null); then
+          printf '%s\n' "$text" | grep -Eq "(^|[^'])FAILED: chain #$SPEC " && echo "  $tlabel"
+        else
+          echo "  $tlabel (unreadable)"
+        fi
+      } </dev/null &
+    done < <(curl -s "$API/terminal/list" | jq -r --arg wt "$WORKTREE" --arg status "chain #$SPEC: status" \
+      '.[] | select(.worktreePath == $wt and (.label | startswith("chain #")) and .label != $status) | "\(.id)\t\(.label)"')
+    wait
+  )
+  if [ -n "$stages" ]; then printf '%s\n' "$stages" | sort; else echo "  (none)"; fi
   sleep 30
 done
 LOOP_BODY

@@ -286,7 +286,7 @@ describe("mux integration", { concurrency: 1 }, () => {
     }
   });
 
-  test("none host: log contains start line; close leaves log", async (t) => {
+  test("none host: log contains start line", async (t) => {
     if (skipUnselected(t, "none")) return;
     const handoff = join(tmpdir(), `handoff-none-${process.pid}.md`);
     const { env } = buildStubChainEnv({ handoffPath: handoff });
@@ -337,7 +337,7 @@ describe("mux integration", { concurrency: 1 }, () => {
           flags: observer.flags,
           deps,
         });
-        if (host === "none") await observer.close(launched);
+        if (host === "none") await observer.stageExit(launched);
         const text = stripAnsi(await observer.placeText(launched));
         assert.deepEqual(operator.hits(), []);
         assert.match(text, /FAILED: chain #359 dev-flow gave up/);

@@ -23,7 +23,7 @@ import { readKeplerApiBase, requestJson, waitForSentinel } from "../scripts/host
 import { readTerminalPlaceText } from "../scripts/kepler-ws-place-text.mjs";
 import { INTEGRATION_SPEC, buildStubChainEnv, firstMinuteSlotEnv } from "./mux_hosts.mjs";
 import { startThrowawayHc } from "./hc_lab.mjs";
-import { closeKeplerTerminal, createKeplerTask, startThrowawayKepler } from "./kepler_lab.mjs";
+import { createKeplerTask, startThrowawayKepler } from "./kepler_lab.mjs";
 import { FIXTURE } from "../harness/fixture_data.mjs";
 
 export const FLOW_NAMES = Object.freeze([
@@ -248,12 +248,31 @@ export async function startFlowHost(host, { env }) {
         }
         return (await getJson("/terminal/list")).find((entry) => entry.id === result.terminalId)?.label;
       },
-      async close(result) {
-        const response = await closeKeplerTerminal(apiBase, result.terminalId);
-        const left = (await getJson("/terminal/list")).find(
-          (entry) => entry.id === result.terminalId && !entry.exited && !entry.closing
-        );
-        return { ok: response.status === 200 && !left, status: response.status, left: Boolean(left) };
+      // The first place never gets its input, so the chain closes it and opens another.
+      stallFirstLaunch() {
+        let stalledId = null;
+        let relaunched = false;
+        const isOpen = async (id) =>
+          (await getJson("/terminal/list")).some((entry) => entry.id === id && !entry.exited && !entry.closing);
+        const fetchImpl = async (url, options) => {
+          if (!String(url).endsWith("/terminal/input")) return fetch(url, options);
+          if (stalledId !== null) {
+            relaunched = true;
+            return fetch(url, options);
+          }
+          stalledId = JSON.parse(options.body).terminalId;
+          assert.ok(await isOpen(stalledId), "the stalled place is open before the chain closes it");
+          return new Response("null");
+        };
+        return {
+          deps: { ...deps, fetchImpl, sleepImpl: (ms) => sleep(relaunched ? ms : 0) },
+          async assertClosed(result) {
+            assert.ok(relaunched, "the chain relaunched after the stall");
+            assert.notEqual(result.terminalId, stalledId);
+            assert.equal(await isOpen(stalledId), false, "the chain closed the stalled place");
+            assert.equal(await isOpen(result.terminalId), true, "the relaunched place stays open");
+          },
+        };
       },
       stop: async () => {
         await fake?.close();
@@ -325,19 +344,47 @@ export async function startFlowHost(host, { env }) {
       }, `start line "${sentinel}" in ${result.log}`),
     placeText: async (result) => readFileSync(result.log, "utf8"),
     placeLabel: async (result) => result.label,
-    // There is no place id to close: close is the detached stage finishing.
-    async close(result) {
+    // The first stage never starts, so the chain closes its place and starts
+    // another. The stalled one leaves a line, so a close that drops the log shows.
+    stallFirstLaunch() {
+      const stalledLine = "stalled before the start line";
+      let stalledLog = null;
+      let relaunched = false;
+      return {
+        deps: {
+          ...deps,
+          sleepImpl: (ms) => sleep(relaunched ? ms : 0),
+          spawnImpl: (command, args, options) => {
+            if (stalledLog !== null) {
+              relaunched = true;
+              return spawnImpl(command, args, options);
+            }
+            stalledLog = options.logPath;
+            writeFileSync(stalledLog, `${stalledLine}\n`);
+            return { unref() {} };
+          },
+        },
+        async assertClosed(result) {
+          assert.ok(relaunched, "the chain relaunched after the stall");
+          assert.equal(result.log, stalledLog);
+          const text = stripAnsi(readFileSync(stalledLog, "utf8"));
+          assert.ok(text.includes(stalledLine), "close left the log in place");
+          assert.ok(sentinelSeen(text, stageSentinel(INTEGRATION_SPEC, "dev-flow")), "the log holds the start line");
+        },
+      };
+    },
+    /** Wait for the detached stage to finish; resolves its exit code. */
+    async stageExit(result) {
       const exited = exits.get(result.log);
       assert.ok(exited, "the no-host launch spawned the stage");
       // The timer also keeps the loop alive: the detached child is unref'd.
       let timer;
-      const code = await Promise.race([
+      return Promise.race([
         exited,
         new Promise((_, reject) => {
           timer = setTimeout(() => reject(new Error("the no-host stage did not finish")), OBSERVE_TIMEOUT_MS);
         }),
       ]).finally(() => clearTimeout(timer));
-      return { ok: code === 0, code };
     },
     stop: async () => {},
   };
@@ -478,14 +525,18 @@ export async function runFlow(host, flowName, handoffPath) {
         await launchAndWitness(observer, "babysit-pr", handoffPath);
         break;
       case "close": {
-        const launched = await launchAndWitness(observer, "dev-flow", handoffPath);
-        const closed = await observer.close(launched);
-        assert.equal(closed.ok, true, `close result ${JSON.stringify(closed)}`);
-        if (host === "none") {
-          // Close leaves the log in place, still holding the start line.
-          const sentinel = stageSentinel(spec, "dev-flow");
-          assert.ok(sentinelSeen(stripAnsi(readFileSync(launched.log, "utf8")), sentinel));
+        if (host === "hc") {
+          const launched = await launchAndWitness(observer, "dev-flow", handoffPath);
+          const closed = await observer.close(launched);
+          assert.equal(closed.ok, true, `close result ${JSON.stringify(closed)}`);
+          break;
         }
+        // The chain closes a place itself when the start line never shows. A
+        // failed close rejects the launch, so a launch that returns is the success result.
+        const stall = observer.stallFirstLaunch();
+        const launched = await launchAndWitness({ ...observer, deps: stall.deps }, "dev-flow", handoffPath);
+        await stall.assertClosed(launched);
+        if (host === "none") assert.equal(await observer.stageExit(launched), 0);
         break;
       }
       default:

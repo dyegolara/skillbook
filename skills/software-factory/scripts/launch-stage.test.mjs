@@ -1437,6 +1437,73 @@ jq -r "$filter" "$STUB_DIR/issues.json"`);
   }
 });
 
+/**
+ * The failed-stages lines from one pass of the status loop. `places` maps each
+ * chain place's label to the body of the reader that stands in for `node`; all
+ * of them can use `$STUB_DIR`.
+ */
+function failedStages(places) {
+  const home = mkdtempSync(join(tmpdir(), "kepler-status-failed-"));
+  try {
+    const stub = (name, body) => writeFileSync(join(home, name), `#!/usr/bin/env bash\n${body}\n`, { mode: 0o755 });
+    stub("gh", "echo '[]'");
+    stub("curl", `case "$*" in
+  *terminal/input*) printf '%s' "\${@: -1}" > "$STUB_DIR/input.json" ;;
+  *terminal/list*) cat "$STUB_DIR/list.json" ;;
+  *agent/sessions*) printf '[{"worktreePath":"%s","id":"s","repoId":"r","worktreeId":"w","taskId":"t"}]' "$WORKTREE" ;;
+  *terminal/start*) echo '{"terminalId":"term"}' ;;
+esac`);
+    const cases = Object.values(places).map((body, i) => `  t${i}) ${body} ;;`);
+    stub("node", `case "$3" in\n${cases.join("\n")}\nesac`);
+    writeFileSync(join(home, "list.json"), JSON.stringify(
+      Object.keys(places).map((label, i) => ({ id: `t${i}`, worktreePath: home, label, exited: false }))
+    ));
+    const env = isolateEnv({
+      ...process.env,
+      PATH: `${home}:${process.env.PATH}`,
+      STUB_DIR: home,
+      SPEC: "55",
+      WORKTREE: home,
+      KEPLER_SESSION_ID: "s",
+    }, home);
+    const opened = spawnSync("bash", [fileURLToPath(new URL("./kepler-status.sh", import.meta.url))], { encoding: "utf8", env });
+    assert.equal(opened.status, 0, opened.stderr);
+    const { input } = JSON.parse(readFileSync(join(home, "input.json"), "utf8"));
+    const pass = spawnSync("bash", ["-c", `sleep() { exit 0; }\n${input}`], { encoding: "utf8", env });
+    return /-- failed stages:\n([\s\S]*)$/.exec(pass.stdout)?.[1];
+  } finally {
+    rmSync(home, { recursive: true, force: true });
+  }
+}
+
+test("the status loop shows a place it cannot read as unreadable, not as a chain with no failed stage", () => {
+  assert.equal(
+    failedStages({
+      "chain #55: babysit-pr": "echo 'still working'",
+      "chain #55: code-review-loop": "echo 'Timed out reading place text' >&2; exit 1",
+      "chain #55: dev-flow": "echo 'FAILED: chain #55 dev-flow gave up'",
+    }),
+    "  chain #55: code-review-loop (unreadable)\n  chain #55: dev-flow\n"
+  );
+  assert.equal(failedStages({ "chain #55: dev-flow": "echo 'still working'" }), "  (none)\n");
+  assert.equal(failedStages({}), "  (none)\n");
+});
+
+test("the status loop reads its places at the same time, so several silent ones cost one timeout", () => {
+  // Each read answers only once all three have started, and gives up after 5 s.
+  const together = `touch "$STUB_DIR/started-$3"
+    for _ in $(seq 50); do
+      set -- "$STUB_DIR"/started-*
+      [ $# -eq 3 ] && { echo 'FAILED: chain #55 read together'; exit 0; }
+      sleep 0.1
+    done
+    exit 1`;
+  assert.equal(
+    failedStages({ "chain #55: a": together, "chain #55: b": together, "chain #55: c": together }),
+    "  chain #55: a\n  chain #55: b\n  chain #55: c\n"
+  );
+});
+
 test("the Kepler status script exits before CHAIN-IDS when this conversation has no id triple", () => {
   const home = mkdtempSync(join(tmpdir(), "kepler-status-home-"));
   try {
