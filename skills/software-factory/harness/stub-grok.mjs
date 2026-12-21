@@ -1,7 +1,12 @@
 #!/usr/bin/env node
 /**
  * stub-grok.mjs — PATH stub for the xai slot's `grok` binary (ADR-0027).
- * Exits 0 and writes the handoff path from STUB_AGENT_HANDOFF_PATH when set.
+ * Exits 0 and writes the handoff path from STUB_AGENT_HANDOFF_PATH when set:
+ * a heading, then what it was given (its arguments, or the ACP prompt's text),
+ * so a test can see that a prompt reached the agent.
+ *
+ * The stub has no file extension, so Node 18 loads it as CommonJS: it uses
+ * `require`.
  *
  * Kepler's grok adapter runs `grok agent stdio` and speaks ACP (JSON-RPC, one
  * message per line). In that mode the stub answers `initialize` and
@@ -20,11 +25,11 @@ export function writeStubGrok(dir) {
   writeFileSync(
     grok,
     `#!/usr/bin/env node
-import { writeFileSync } from "node:fs";
+const { writeFileSync } = require("node:fs");
 const path = process.env.STUB_AGENT_HANDOFF_PATH;
-const handoff = () => path && writeFileSync(path, "# stub agent handoff\\n", "utf8");
+const handoff = (prompt) => path && writeFileSync(path, "# stub agent handoff\\n" + prompt + "\\n", "utf8");
 if (process.argv[2] !== "agent" || process.argv[3] !== "stdio") {
-  handoff();
+  handoff(process.argv.slice(2).join("\\n"));
   process.exit(0);
 }
 const reply = (id, result) => process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id, result }) + "\\n");
@@ -41,7 +46,7 @@ process.stdin.on("data", (chunk) => {
     if (message.method === "initialize") reply(message.id, { protocolVersion: 1, agentCapabilities: {}, authMethods: [] });
     else if (message.method === "session/new") reply(message.id, { sessionId: "stub-session" });
     else if (message.method === "session/prompt") {
-      handoff();
+      handoff(message.params.prompt.map((block) => block.text ?? "").join("\\n"));
       reply(message.id, { stopReason: "end_turn" });
     } else reply(message.id, {});
   }

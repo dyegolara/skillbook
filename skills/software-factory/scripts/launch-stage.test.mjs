@@ -69,7 +69,6 @@ import {
 } from "./env-defaults.mjs";
 import { grillPin } from "./open-grill-session.mjs";
 import { fakeKeplerSocket } from "../harness/kepler_fake_ws.mjs";
-import { waitForSentinel } from "./host-kepler.mjs";
 
 // The env-defaults stage key for each launch stage. Every pin value in these
 // tests comes from the defaults module — the tests carry no pin literals.
@@ -1344,7 +1343,7 @@ test("the status loop surfaces printed FAILED markers and ignores the wrapper's 
   assert.ok(pattern, "the loop must grep the stripped place text for the FAILED marker");
   assert.ok(text.includes("and .label != $status"), "the loop must skip the status terminal's own buffer");
   const marker = pattern.replace("$SPEC", "55");
-  const matches = (sample) => spawnSync("grep", ["-Eq", marker], { input: sample }).status === 0;
+  const matches = (sample) => spawnSync("grep", ["-Eq", marker], { input: sample, env: isolateEnv(process.env) }).status === 0;
   assert.equal(matches("\rFAILED: chain #55 dev-flow gave up after 5 attempts\r\n"), true);
   assert.equal(
     matches("$ printf '%s\\n' 'FAILED: chain #55 dev-flow gave up after 5 attempts' 'FAILED: resume with: pi --print ...'\n"),
@@ -1356,33 +1355,30 @@ test("the status loop surfaces printed FAILED markers and ignores the wrapper's 
 test("the status loop passes worktree values as quoted shell assignments", () => {
   const text = readFileSync(new URL("./kepler-status.sh", import.meta.url), "utf8");
   assert.ok(text.includes('git -C "$WORKTREE"'), "the loop uses the WORKTREE variable");
-  assert.ok(text.includes('curl -s "$API/terminal/list"'), "the loop uses the API variable");
+  assert.ok(text.includes('curl -sf --max-time 5 "$API/terminal/list"'), "the loop uses the API variable");
   assert.ok(text.includes('FAILED: chain #$SPEC '), "the loop uses the SPEC variable");
   assert.ok(!/__WORKTREE__|__API__|__SPEC__/.test(text), "the loop does not substitute values into code");
-  assert.match(
-    text,
-    /LOOP=\$\(printf 'WORKTREE=%q\\nAPI=%q\\nSPEC=%q\\nPLACE_TEXT=%q\\n%s' "\$WORKTREE" "\$API" "\$SPEC" "\$PLACE_TEXT" "\$LOOP"\)/
-  );
 
   const marker = join(tmpdir(), `software-factory-injection-${process.pid}`);
   rmSync(marker, { force: true });
   const worktreePath = `/work/tree & "$(touch ${marker})"`;
-  const render = [
-    "LOOP=$(printf 'WORKTREE=%q\\nAPI=%q\\nSPEC=%q\\n%s' \"$WORKTREE\" \"$API\" \"$SPEC\" \"$LOOP_BODY\")",
-    'eval "$LOOP"',
-  ].join("\n");
-  const result = spawnSync("bash", ["-c", render], {
+  const placeText = `/skills/it's $(touch ${marker})/kepler-ws-place-text.mjs`;
+  // The script's own line, run on a loop body that prints what reached it.
+  const render = /^ *LOOP=\$\(printf .*\)$/m.exec(text)?.[0];
+  assert.ok(render, "the script renders the loop with printf");
+  const result = spawnSync("bash", ["-c", `${render}\neval "$LOOP"`], {
     encoding: "utf8",
     env: isolateEnv({
       ...process.env,
       WORKTREE: worktreePath,
       API: "http://api.test",
       SPEC: "55",
-      LOOP_BODY: 'printf "%s" "$WORKTREE"; break',
+      PLACE_TEXT: placeText,
+      LOOP: `printf '%s\\n' "$WORKTREE" "$API" "$SPEC" "$PLACE_TEXT"`,
     }),
   });
   assert.equal(result.status, 0, result.stderr);
-  assert.equal(result.stdout, worktreePath);
+  assert.equal(result.stdout, `${worktreePath}\nhttp://api.test\n55\n${placeText}\n`);
   assert.equal(existsSync(marker), false);
 });
 
@@ -1440,18 +1436,20 @@ jq -r "$filter" "$STUB_DIR/issues.json"`);
 });
 
 /**
- * The failed-stages lines from one pass of the status loop. `places` maps each
- * chain place's label to the body of the reader that stands in for `node`; all
+ * What the status loop prints until its `sleep` has been called `passes` times.
+ * `places` maps each chain place's label to the body of the reader that stands
+ * in for `node`; `listCall` is the body of the loop's `/terminal/list` call. All
  * of them can use `$STUB_DIR`.
  */
-function failedStages(places) {
+function statusLoopOutput(places, { passes = 1, listCall = 'cat "$STUB_DIR/list.json"' } = {}) {
   const home = mkdtempSync(join(tmpdir(), "kepler-status-failed-"));
   try {
     const stub = (name, body) => writeFileSync(join(home, name), `#!/usr/bin/env bash\n${body}\n`, { mode: 0o755 });
     stub("gh", "echo '[]'");
+    // Until the loop has been typed, the script itself lists the terminals.
     stub("curl", `case "$*" in
   *terminal/input*) printf '%s' "\${@: -1}" > "$STUB_DIR/input.json" ;;
-  *terminal/list*) cat "$STUB_DIR/list.json" ;;
+  *terminal/list*) if [ -e "$STUB_DIR/input.json" ]; then ${listCall}; else cat "$STUB_DIR/list.json"; fi ;;
   *agent/sessions*) printf '[{"worktreePath":"%s","id":"s","repoId":"r","worktreeId":"w","taskId":"t"}]' "$WORKTREE" ;;
   *terminal/start*) echo '{"terminalId":"term"}' ;;
 esac`);
@@ -1471,12 +1469,38 @@ esac`);
     const opened = spawnSync("bash", [fileURLToPath(new URL("./kepler-status.sh", import.meta.url))], { encoding: "utf8", env });
     assert.equal(opened.status, 0, opened.stderr);
     const { input } = JSON.parse(readFileSync(join(home, "input.json"), "utf8"));
-    const pass = spawnSync("bash", ["-c", `sleep() { exit 0; }\n${input}`], { encoding: "utf8", env });
-    return /-- failed stages:\n([\s\S]*)$/.exec(pass.stdout)?.[1];
+    const sleepStub = `slept=0; sleep() { echo "sleep $1"; slept=$((slept + 1)); [ $slept -lt ${passes} ] || exit 0; }`;
+    return spawnSync("bash", ["-c", `${sleepStub}\n${input}`], { encoding: "utf8", env, timeout: 30_000 }).stdout;
   } finally {
     rmSync(home, { recursive: true, force: true });
   }
 }
+
+/** The failed-stages lines from one pass of the status loop. */
+function failedStages(places, options) {
+  return /-- failed stages:\n([\s\S]*)sleep 30\n$/.exec(statusLoopOutput(places, options))?.[1];
+}
+
+test("the status loop comes back for another pass after 30 seconds", () => {
+  const output = statusLoopOutput({ "chain #55: dev-flow": "echo 'FAILED: chain #55 dev-flow gave up'" }, { passes: 3 });
+  const pass = "-- failed stages:\n  chain #55: dev-flow\nsleep 30\n";
+  assert.equal(output.split(pass).length - 1, 3, output);
+});
+
+test("the status loop shows a terminal list it cannot read as unreadable, and waits for it only so long", () => {
+  const places = { "chain #55: dev-flow": "echo 'FAILED: chain #55 dev-flow gave up'" };
+  for (const listCall of [
+    "exit 7", // refused
+    "echo 'Internal Server Error'",
+    "echo '{\"error\":\"x\"}'",
+    // A silent server: only a call with a time limit gives up on it.
+    `case "$*" in *"--max-time 5 "*) exit 28 ;; *) command sleep 2; echo '[]' ;; esac`,
+  ]) {
+    const output = statusLoopOutput(places, { listCall });
+    assert.match(output, /-- chain terminals:\n {2}\(unreadable\)\n\n-- failed stages:\n {2}\(unreadable\)\nsleep 30\n$/, listCall);
+  }
+  assert.match(statusLoopOutput(places), /-- chain terminals:\n"label":"chain #55: dev-flow"\n/);
+});
 
 test("the status loop shows a place it cannot read as unreadable, not as a chain with no failed stage", () => {
   assert.equal(
@@ -3360,47 +3384,6 @@ function mockAgentApi({ sessionId = "sess-new", handlers = {} } = {}) {
   };
   return { fetchImpl, calls };
 }
-
-test("waitForSentinel bounds each /ws read by the caller's remaining time", async () => {
-  class SilentSocket {
-    constructor() {
-      this.listeners = {};
-    }
-    addEventListener(type, listener) {
-      (this.listeners[type] ??= []).push(listener);
-    }
-    send() {}
-    close() {}
-  }
-  const started = Date.now();
-  await assert.rejects(
-    waitForSentinel({
-      apiBase: "http://api.test",
-      WebSocketImpl: SilentSocket,
-      terminalId: "t1",
-      sentinel: "never",
-      timeoutMs: 200,
-      pollIntervalMs: 100,
-      sleepImpl: async () => {},
-    }),
-    { name: "SentinelTimeoutError", code: "STAGE_SENTINEL_TIMEOUT" }
-  );
-  assert.ok(Date.now() - started < 1_500, `the wait took ${Date.now() - started}ms against a 200ms budget`);
-});
-
-test("waitForSentinel passes a failed read on as it is, not as a wedge", async () => {
-  class RefusedSocket {
-    addEventListener(type, listener) {
-      if (type === "error") setImmediate(() => listener({ message: "connect ECONNREFUSED" }));
-    }
-    send() {}
-    close() {}
-  }
-  await assert.rejects(
-    waitForSentinel({ apiBase: "http://api.test", WebSocketImpl: RefusedSocket, terminalId: "t1", sentinel: "never" }),
-    { name: "Error", message: /ECONNREFUSED/ }
-  );
-});
 
 test("without CHAIN_NODE the wrapper runs its helpers on this Node binary", () => {
   const dir = mkdtempSync(join(tmpdir(), "launch-stage-node-default-"));

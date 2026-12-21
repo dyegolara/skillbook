@@ -18,13 +18,12 @@ import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { EventEmitter } from "node:events";
 import { realpathSync } from "node:fs";
 import http from "node:http";
-import https from "node:https";
 import { fileURLToPath } from "node:url";
 import { stripAnsi } from "./host-place.mjs";
 
 function wsBaseUrl(apiBase) {
   const url = new URL(apiBase);
-  url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
+  url.protocol = "ws:";
   url.pathname = "/ws";
   url.search = "";
   url.hash = "";
@@ -59,11 +58,10 @@ class NodeWebSocket extends EventEmitter {
   constructor(wsUrl) {
     super();
     const url = new URL(wsUrl);
-    const secure = url.protocol === "wss:";
-    url.protocol = secure ? "https:" : "http:";
+    url.protocol = "http:";
     const key = randomBytes(16).toString("base64");
     const accept = createHash("sha1").update(`${key}258EAFA5-E914-47DA-95CA-C5AB0DC85B11`).digest("base64");
-    this.#request = (secure ? https : http).request(url, {
+    this.#request = http.request(url, {
       agent: false,
       headers: { Connection: "Upgrade", Upgrade: "websocket", "Sec-WebSocket-Key": key, "Sec-WebSocket-Version": "13" },
     });
@@ -167,9 +165,6 @@ class NodeWebSocket extends EventEmitter {
   }
 }
 
-/** The `code` of the error a read rejects with when its own `timeoutMs` runs out. */
-export const PLACE_TEXT_TIMEOUT = "PLACE_TEXT_TIMEOUT";
-
 /**
  * @param {{ apiBase: string, terminalId: string, WebSocketImpl?: typeof NodeWebSocket, timeoutMs?: number }} options
  */
@@ -198,12 +193,7 @@ export async function readTerminalPlaceText({
     // A guard for a server that never answers, not a poll: the attach result ends the read.
     const timer = setTimeout(
       () =>
-        settle(
-          reject,
-          Object.assign(new Error(`Timed out reading place text for terminal ${terminalId} within ${timeoutMs}ms`), {
-            code: PLACE_TEXT_TIMEOUT,
-          })
-        ),
+        settle(reject, new Error(`Timed out reading place text for terminal ${terminalId} within ${timeoutMs}ms`)),
       timeoutMs
     );
 

@@ -1,21 +1,30 @@
 /**
- * Temp leftovers — each run gets its own TMPDIR, which must end empty whether
- * the run passes or fails.
+ * Temp leftovers — each run gets its own TMPDIR, which must end empty, with no
+ * process left under it, whether the run passes, fails, or is interrupted.
  */
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { chmodSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { isolateEnv } from "../harness/isolated_env.mjs";
+import { isDeepStrictEqual } from "node:util";
+import { sleep } from "../scripts/host-place.mjs";
+import { isolateEnv, processesUnder } from "../harness/isolated_env.mjs";
 
 const PACK = fileURLToPath(new URL("..", import.meta.url));
 const SUITE = "integration/mux-integration.test.mjs";
 
-/** Run `node <args>` with an empty TMPDIR; resolves its exit code, output, and what it left there. */
-async function runWithOwnTmp(t, args, vars = {}) {
+/** What a run left under its own TMPDIR: files, and processes still running. */
+const leftovers = (own) => ({ left: readdirSync(own), running: processesUnder(own) });
+const CLEAN = { left: [], running: [] };
+
+/**
+ * Run `node <args>` with an empty TMPDIR, `own`; resolves its exit code, output,
+ * and what it left there. `during(child)` runs while it does.
+ */
+async function runWithOwnTmp(t, args, vars = {}, during) {
   const root = mkdtempSync(join(tmpdir(), "leftovers-"));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const own = join(root, "t");
@@ -29,11 +38,13 @@ async function runWithOwnTmp(t, args, vars = {}) {
   });
   let output = "";
   for (const stream of [child.stdout, child.stderr]) stream.on("data", (chunk) => (output += chunk));
-  const code = await new Promise((resolve, reject) => {
+  const closed = new Promise((resolve, reject) => {
     child.on("error", reject);
     child.on("close", resolve);
   });
-  return { code, output, left: readdirSync(own) };
+  await during?.(child);
+  const code = await closed;
+  return { code, output, own, ...leftovers(own) };
 }
 
 describe("temp leftovers", { concurrency: true }, () => {
@@ -46,21 +57,21 @@ describe("temp leftovers", { concurrency: true }, () => {
     ["harness/run_fixture.mjs"],
   ]) {
     test(`a passing ${args.at(-1)} leaves nothing`, async (t) => {
-      const { code, output, left } = await runWithOwnTmp(t, args);
+      const { code, output, left, running } = await runWithOwnTmp(t, args);
       assert.equal(code, 0, output);
-      assert.deepEqual(left, []);
+      assert.deepEqual({ left, running }, CLEAN);
     });
   }
 
   test("a suite whose lab hosts cannot start fails and leaves nothing", async (t) => {
-    const { code, output, left } = await runWithOwnTmp(t, ["--test", SUITE], {
+    const { code, output, left, running } = await runWithOwnTmp(t, ["--test", SUITE], {
       MUX_HOSTS: "hc,kepler",
       KEPLER_SERVER_ROOT: "/nonexistent/kepler",
       HC_LAB_BIN: "/nonexistent/hc",
     });
     assert.equal(code, 1, output);
     assert.match(output, /not ok|✖/);
-    assert.deepEqual(left, []);
+    assert.deepEqual({ left, running }, CLEAN);
   });
 
   test("a suite whose stages die after the start line fails and leaves nothing", async (t) => {
@@ -70,11 +81,37 @@ describe("temp leftovers", { concurrency: true }, () => {
     writeFileSync(bash, `#!/bin/sh\ngrep -ho 'CHAIN-STAGE-START: chain #[0-9]* [a-z-]*' "$1" | head -n 1\nexit 1\n`);
     chmodSync(bash, 0o755);
     const pattern = "^(kepler fake|hc fake|none host|flow chainStart on none)";
-    const { code, output, left } = await runWithOwnTmp(t, ["--test", `--test-name-pattern=${pattern}`, SUITE], {
+    const { code, output, left, running } = await runWithOwnTmp(t, ["--test", `--test-name-pattern=${pattern}`, SUITE], {
       PATH: `${bin}:${process.env.PATH}`,
     });
     assert.equal(code, 1, output);
     assert.match(output, /stub agent handoff at .* not observed/, "a flow got as far as its handoff");
-    assert.deepEqual(left, []);
+    assert.deepEqual({ left, running }, CLEAN);
   });
+
+  for (const signal of ["SIGINT", "SIGTERM"]) {
+    test(`a lab run ended by ${signal} leaves no file and no process`, async (t) => {
+      // A server that starts a place runtime and never reports ready, so the run waits on it.
+      const tree = mkdtempSync(join(tmpdir(), "stuck-tree-"));
+      t.after(() => rmSync(tree, { recursive: true, force: true }));
+      const started = join(tree, "started");
+      mkdirSync(join(tree, "bin"));
+      writeFileSync(join(tree, "VERSION"), "0.0.0\n");
+      writeFileSync(join(tree, "bin", "node"), `#!/bin/sh\nsleep 300 &\ntouch '${started}'\nexec sleep 300\n`, { mode: 0o755 });
+      const { own } = await runWithOwnTmp(
+        t,
+        ["--test", SUITE],
+        { MUX_HOSTS: "kepler", KEPLER_SERVER_ROOT: tree },
+        async (child) => {
+          for (const deadline = Date.now() + 30_000; !existsSync(started) && Date.now() < deadline; ) await sleep(50);
+          assert.ok(existsSync(started), "the run got as far as its server");
+          child.kill(signal);
+        }
+      );
+      // The runner passes the signal on and exits at once; the suite's own process cleans up after it.
+      const deadline = Date.now() + 15_000;
+      while (!isDeepStrictEqual(leftovers(own), CLEAN) && Date.now() < deadline) await sleep(50);
+      assert.deepEqual(leftovers(own), CLEAN);
+    });
+  }
 });

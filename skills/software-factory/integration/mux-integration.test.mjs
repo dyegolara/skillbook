@@ -23,9 +23,9 @@ import { launchStage, stageSentinel } from "../scripts/launch-stage.mjs";
 import { sentinelSeen, sleep, stripAnsi } from "../scripts/host-place.mjs";
 import { findHcPlaceByTitle, hcClose, hcRead } from "../scripts/host-hc.mjs";
 import { FIXTURE } from "../harness/fixture_data.mjs";
-import { FLOW_NAMES, flowHostKind, hcRecordingFixture, runFlow, startFlowHost } from "./flow_scenarios.mjs";
+import { FLOW_NAMES, flowHostKind, hcRecordingFixture, keplerStartLine, runFlow, startFlowHost } from "./flow_scenarios.mjs";
 import { closeKeplerTerminal, createKeplerTask, startThrowawayKepler } from "./kepler_lab.mjs";
-import { reachApi, readKeplerApiBase, waitForSentinel } from "../scripts/host-kepler.mjs";
+import { reachApi, readKeplerApiBase } from "../scripts/host-kepler.mjs";
 import { providerAgent } from "../scripts/env-defaults.mjs";
 import { openWakeSession } from "../scripts/open-wake-session.mjs";
 import { ALL_MUX_HOSTS, INTEGRATION_SPEC, buildStubChainEnv, parseMuxHosts, throwawayHcHome } from "./mux_hosts.mjs";
@@ -53,6 +53,9 @@ const OPERATOR_VARS = Object.freeze({
   DBUS_SESSION_BUS_ADDRESS: "unix:path=/operator/bus",
 });
 
+/** The agent CLIs an operator's machine may have on PATH: every one a Kepler server looks for. */
+const AGENT_CLIS = ["agy", "auggie", "claude", "codex", "copilot", "cursor-agent", "grok", "opencode", "pi"];
+
 function writeExecutable(path, body) {
   writeFileSync(path, body);
   chmodSync(path, 0o755);
@@ -79,7 +82,7 @@ async function asOperator(t) {
   for (const dir of [data, bin]) mkdirSync(dir, { recursive: true });
   writeFileSync(join(data, "server.host"), "127.0.0.1");
   writeFileSync(join(data, "server.port"), String(kepler.address().port));
-  for (const name of ["hc", "claude", "codex", "opencode", "pi", "grok"]) {
+  for (const name of ["hc", ...AGENT_CLIS]) {
     writeExecutable(join(bin, name), `#!/bin/sh\necho "${name} $*" >> '${log}'\necho '{}'\n`);
   }
   const saved = { ...process.env };
@@ -205,7 +208,7 @@ describe("mux integration", { concurrency: 1 }, () => {
       assert.equal(buffer.status, 404);
       t.diagnostic("GET /terminal/buffer on the place -> 404");
 
-      const text = await waitForSentinel({ apiBase, terminalId, sentinel, timeoutMs: 15_000 });
+      const text = await keplerStartLine({ apiBase, terminalId, sentinel, timeoutMs: 15_000 });
       assert.ok(sentinelSeen(text, sentinel));
       t.diagnostic(`/ws read on the place returned ${text.length} chars holding the start line "${sentinel}"`);
     } finally {
@@ -371,17 +374,19 @@ describe("mux integration", { concurrency: 1 }, () => {
   test("the throwaway Kepler server env is cut off from the operator", async (t) => {
     if (skipUnselected(t, "kepler")) return;
     const operator = await asOperator(t);
-    // A server tree whose `bin/node` dumps its env and reports ready.
+    // A server tree whose `bin/node` dumps its env, asks each agent CLI on its
+    // PATH for a version as the real one does, and reports ready.
     const tree = join(operator.root, "tree");
     const dump = join(operator.root, "server.env");
     mkdirSync(join(tree, "bin"), { recursive: true });
     writeExecutable(
       join(tree, "bin", "node"),
-      `#!/bin/sh\nenv > '${dump}'\necho 'KEPLER_READY {"host":"127.0.0.1","port":1}'\nexec sleep 60\n`
+      `#!/bin/sh\nenv > '${dump}'\nfor cli in ${AGENT_CLIS.join(" ")}; do "$cli" --version; done\necho 'KEPLER_READY {"host":"127.0.0.1","port":1}'\nexec sleep 60\n`
     );
     const lab = await startThrowawayKepler(tree);
     try {
       assertIsolated(readFileSync(dump, "utf8"), operator.home, "kepler lab");
+      assert.deepEqual(operator.hits(), []);
     } finally {
       await lab.stop();
     }

@@ -377,7 +377,7 @@ test("stub grok prints nothing, writes the handoff, and exits 0 on a wrapper lau
     assert.equal(run.status, 0);
     assert.equal(run.stdout, "");
     assert.equal(run.stderr, "");
-    assert.equal(readFileSync(handoff, "utf8"), "# stub agent handoff\n");
+    assert.equal(readFileSync(handoff, "utf8"), "# stub agent handoff\n-p\nthe stage prompt\n");
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
@@ -408,12 +408,12 @@ test("stub grok answers Kepler's ACP launch and writes the handoff when the prom
     assert.equal(existsSync(handoff), false);
 
     const prompted = spawnSync(grok, ["agent", "stdio"], {
-      input: `${JSON.stringify({ jsonrpc: "2.0", id: 4, method: "session/prompt", params: { sessionId: "stub-session", prompt: [] } })}\n`,
+      input: `${JSON.stringify({ jsonrpc: "2.0", id: 4, method: "session/prompt", params: { sessionId: "stub-session", prompt: [{ type: "text", text: "the notice" }] } })}\n`,
       env: isolateEnv({ ...process.env, STUB_AGENT_HANDOFF_PATH: handoff }),
       encoding: "utf8",
     });
     assert.deepEqual(JSON.parse(prompted.stdout), { jsonrpc: "2.0", id: 4, result: { stopReason: "end_turn" } });
-    assert.equal(readFileSync(handoff, "utf8"), "# stub agent handoff\n");
+    assert.equal(readFileSync(handoff, "utf8"), "# stub agent handoff\nthe notice\n");
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

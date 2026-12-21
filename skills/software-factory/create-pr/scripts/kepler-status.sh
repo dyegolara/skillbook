@@ -61,10 +61,13 @@ while true; do
     | jq -r --argjson spec "$SPEC" '.[] | select(.parent.number == $spec) | "#\(.number) \(.state) \(.title[0:60])"'
   echo
   echo "-- chain terminals:"
-  curl -s "$API/terminal/list" | grep -o '"label":"chain[^"]*"'
+  # One bounded read per pass. The list is empty text when the call fails, takes
+  # over 5 s, or answers something else; a chain with no terminals is [].
+  list=$(curl -sf --max-time 5 "$API/terminal/list" | jq -c arrays 2>/dev/null)
+  if [ -n "$list" ]; then grep -o '"label":"chain[^"]*"' <<<"$list"; else echo "  (unreadable)"; fi
   echo
   echo "-- failed stages:"
-  stages=$(
+  [ -n "$list" ] && stages=$(
     while IFS=$'\t' read -r tid tlabel; do
       [ -z "$tid" ] && continue
       {
@@ -74,11 +77,11 @@ while true; do
           echo "  $tlabel (unreadable)"
         fi
       } </dev/null &
-    done < <(curl -s "$API/terminal/list" | jq -r --arg wt "$WORKTREE" --arg status "chain #$SPEC: status" \
-      '.[] | select(.worktreePath == $wt and (.label | startswith("chain #")) and .label != $status) | "\(.id)\t\(.label)"')
+    done < <(jq -r --arg wt "$WORKTREE" --arg status "chain #$SPEC: status" \
+      '.[] | select(.worktreePath == $wt and (.label | startswith("chain #")) and .label != $status) | "\(.id)\t\(.label)"' <<<"$list")
     wait
   )
-  if [ -n "$stages" ]; then printf '%s\n' "$stages" | sort; else echo "  (none)"; fi
+  if [ -z "$list" ]; then echo "  (unreadable)"; elif [ -n "$stages" ]; then printf '%s\n' "$stages" | sort; else echo "  (none)"; fi
   sleep 30
 done
 LOOP_BODY
