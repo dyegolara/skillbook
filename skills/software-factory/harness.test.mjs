@@ -30,10 +30,12 @@ import {
   runLaunchFixture,
 } from "./harness/run_fixture.mjs";
 import { startFakeKeplerApi, statusSpawnOn } from "./harness/fake_kepler_api.mjs";
-import { isolateEnv } from "./harness/isolated_env.mjs";
+import { isolateEnv, ownTempRoot } from "./harness/isolated_env.mjs";
 import { writeExitStub, writeStubGrok } from "./harness/stub-grok.mjs";
 import { openStatusPlace } from "./scripts/open-status-place.mjs";
 import { decodeOneFrame, encodeTextFrame } from "./harness/kepler_fake_ws.mjs";
+
+ownTempRoot();
 
 // The fixture harness is the end-to-end behavior proof (spec #160, testing
 // seam 3): a real `launchStage` / `openGrillSession` call, a controlled

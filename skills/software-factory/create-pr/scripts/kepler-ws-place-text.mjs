@@ -167,6 +167,9 @@ class NodeWebSocket extends EventEmitter {
   }
 }
 
+/** The `code` of the error a read rejects with when its own `timeoutMs` runs out. */
+export const PLACE_TEXT_TIMEOUT = "PLACE_TEXT_TIMEOUT";
+
 /**
  * @param {{ apiBase: string, terminalId: string, WebSocketImpl?: typeof NodeWebSocket, timeoutMs?: number }} options
  */
@@ -194,7 +197,13 @@ export async function readTerminalPlaceText({
     };
     // A guard for a server that never answers, not a poll: the attach result ends the read.
     const timer = setTimeout(
-      () => settle(reject, new Error(`Timed out reading place text for terminal ${terminalId} within ${timeoutMs}ms`)),
+      () =>
+        settle(
+          reject,
+          Object.assign(new Error(`Timed out reading place text for terminal ${terminalId} within ${timeoutMs}ms`), {
+            code: PLACE_TEXT_TIMEOUT,
+          })
+        ),
       timeoutMs
     );
 

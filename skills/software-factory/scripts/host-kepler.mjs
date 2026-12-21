@@ -14,7 +14,7 @@ import {
   sentinelSeen,
   sleep,
 } from "./host-place.mjs";
-import { readTerminalPlaceText } from "./kepler-ws-place-text.mjs";
+import { PLACE_TEXT_TIMEOUT, readTerminalPlaceText } from "./kepler-ws-place-text.mjs";
 import {
   VERIFY_MAX_RELAUNCHES,
   VERIFY_POLL_INTERVAL_MS,
@@ -82,7 +82,14 @@ export async function waitForSentinel({
     if (poll > 0) await sleepImpl(pollIntervalMs);
     const remainingMs = deadline - Date.now();
     if (remainingMs <= 0) break;
-    const text = await readTerminalPlaceText({ apiBase, terminalId, WebSocketImpl, timeoutMs: remainingMs });
+    let text;
+    try {
+      text = await readTerminalPlaceText({ apiBase, terminalId, WebSocketImpl, timeoutMs: remainingMs });
+    } catch (error) {
+      // The read had all the time this wait had left, so its timeout is the wait's.
+      if (error.code === PLACE_TEXT_TIMEOUT) break;
+      throw error;
+    }
     if (sentinelSeen(text, sentinel)) return text;
   }
   throw new SentinelTimeoutError({ terminalId, sentinel, timeoutMs, relaunched });

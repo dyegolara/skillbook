@@ -24,7 +24,7 @@ import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { openGrillSession } from "../scripts/open-grill-session.mjs";
 import { launchStage } from "../scripts/launch-stage.mjs";
-import { isolateEnv } from "./isolated_env.mjs";
+import { isolateEnv, ownTempRoot } from "./isolated_env.mjs";
 import { startFakeKeplerApi } from "./fake_kepler_api.mjs";
 import {
   FALLBACK_SCENARIO,
@@ -159,6 +159,7 @@ export async function runGrillFixture({
 }
 
 async function main() {
+  ownTempRoot();
   for (const [name, scenario] of Object.entries(LAUNCH_SCENARIOS)) {
     for (const run of launchRuns(scenario)) {
       const out = await runLaunchFixture({ stage: run.stage, env: scenario.env });

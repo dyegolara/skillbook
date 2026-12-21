@@ -17,7 +17,7 @@ import http from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, test } from "node:test";
-import { spawn as nodeSpawn } from "node:child_process";
+import { ownTempRoot } from "../harness/isolated_env.mjs";
 import { runLaunchFixture } from "../harness/run_fixture.mjs";
 import { launchStage, stageSentinel } from "../scripts/launch-stage.mjs";
 import { sentinelSeen, sleep, stripAnsi } from "../scripts/host-place.mjs";
@@ -30,6 +30,8 @@ import { providerAgent } from "../scripts/env-defaults.mjs";
 import { openWakeSession } from "../scripts/open-wake-session.mjs";
 import { ALL_MUX_HOSTS, INTEGRATION_SPEC, buildStubChainEnv, parseMuxHosts, throwawayHcHome } from "./mux_hosts.mjs";
 import { startThrowawayHc } from "./hc_lab.mjs";
+
+ownTempRoot();
 
 const HOSTS = parseMuxHosts();
 
@@ -290,23 +292,23 @@ describe("mux integration", { concurrency: 1 }, () => {
     if (skipUnselected(t, "none")) return;
     const handoff = join(tmpdir(), `handoff-none-${process.pid}.md`);
     const { env } = buildStubChainEnv({ handoffPath: handoff });
-    const result = await launchStage({
-      stage: "dev-flow",
-      spec: INTEGRATION_SPEC,
-      pointers: FIXTURE.pointers,
-      flags: FIXTURE.ids,
-      deps: {
-        env: { ...env, CHAIN_SLEEP: ":" },
-        keplerReadable: async () => false,
-        worktreePath: FIXTURE.worktreePath,
-        sleepImpl: sleep,
-        spawnImpl: nodeSpawn,
-      },
-    });
-    assert.equal(result.path, "none");
-    const log = readFileSync(result.log, "utf8");
-    assert.match(log, new RegExp(stageSentinel(INTEGRATION_SPEC, "dev-flow")));
-    assert.ok(existsSync(handoff));
+    const observer = await startFlowHost("none", { env });
+    try {
+      const result = await launchStage({
+        stage: "dev-flow",
+        spec: INTEGRATION_SPEC,
+        pointers: FIXTURE.pointers,
+        flags: observer.flags,
+        deps: observer.deps,
+      });
+      assert.equal(result.path, "none");
+      const log = readFileSync(result.log, "utf8");
+      assert.match(log, new RegExp(stageSentinel(INTEGRATION_SPEC, "dev-flow")));
+      assert.equal(await observer.stageExit(result), 0);
+      assert.ok(existsSync(handoff));
+    } finally {
+      await observer.stop();
+    }
   });
 
   for (const host of ALL_MUX_HOSTS) {
@@ -382,6 +384,26 @@ describe("mux integration", { concurrency: 1 }, () => {
       assertIsolated(readFileSync(dump, "utf8"), operator.home, "kepler lab");
     } finally {
       await lab.stop();
+    }
+  });
+
+  test("a Kepler tree that cannot start rejects with its path and leaves no temp root", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "bad-tree-"));
+    const file = join(dir, "file");
+    writeFileSync(file, "");
+    const before = readdirSync(tmpdir());
+    try {
+      // A missing tree fails as an `error` event, a file in its place as a throw.
+      for (const tree of [join(dir, "missing"), file]) {
+        await assert.rejects(startThrowawayKepler(tree), (error) => {
+          assert.match(error.message, /^cannot start the Kepler server: spawn /);
+          assert.ok(error.message.includes(join(tree, "bin/node")), error.message);
+          return true;
+        });
+        assert.deepEqual(readdirSync(tmpdir()), before);
+      }
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
     }
   });
 

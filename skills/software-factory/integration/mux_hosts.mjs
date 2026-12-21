@@ -39,7 +39,7 @@ export const HC_PROBE_SESSION = "probe";
  * `socket` is where the throwaway core listens.
  */
 export function throwawayHcHome() {
-  const root = mkdtempSync(join(tmpdir(), "skillbook-hc-probe-"));
+  const root = mkdtempSync(join(tmpdir(), "hc-"));
   const env = homeVars(root);
   const isolate = (base = process.env) => ({ ...isolateEnv(base, root), HC_SESSION: HC_PROBE_SESSION });
   const socket = join(env.XDG_STATE_HOME, "herdr-core", HC_PROBE_SESSION, `${HC_PROBE_SESSION}.sock`);

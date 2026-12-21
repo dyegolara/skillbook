@@ -11,9 +11,11 @@ import { openGrillSession } from "./open-grill-session.mjs";
 import { openWakeSession } from "./open-wake-session.mjs";
 import { openStatusPlace } from "./open-status-place.mjs";
 import { detectHost } from "./host-place.mjs";
-import { isolateEnv } from "../harness/isolated_env.mjs";
+import { isolateEnv, ownTempRoot } from "../harness/isolated_env.mjs";
 import { writeFakeHc } from "../harness/fake-hc.mjs";
 import { fakeKeplerSocket } from "../harness/kepler_fake_ws.mjs";
+
+ownTempRoot();
 
 const PROVIDER = DEFAULTS.stages.DEV_FLOW.model.split("/")[0];
 const AGENT = providerAgent(PROVIDER);

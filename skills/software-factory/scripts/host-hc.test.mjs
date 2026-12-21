@@ -14,6 +14,9 @@ import {
   prepareHcPlaceName,
 } from "./host-hc.mjs";
 import { stalledMarkerPath } from "./stalled-marker.mjs";
+import { ownTempRoot } from "../harness/isolated_env.mjs";
+
+ownTempRoot();
 
 test("classifyHcForeground distinguishes bare shell, agent, and launch script", () => {
   assert.equal(classifyHcForeground({ argv: ["bash"] }), "bare-shell");

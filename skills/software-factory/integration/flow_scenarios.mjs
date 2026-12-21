@@ -9,6 +9,7 @@
  */
 import assert from "node:assert/strict";
 import { spawn as nodeSpawn, spawnSync } from "node:child_process";
+import { once } from "node:events";
 import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { launchStage, stageLabel, stageSentinel } from "../scripts/launch-stage.mjs";
@@ -317,8 +318,10 @@ export async function startFlowHost(host, { env }) {
 
   // No host: the stage runs detached with its output in a log file.
   const exits = new Map();
+  const children = [];
   const spawnImpl = (command, args, options) => {
     const child = nodeSpawn(command, args, options);
+    children.push(child);
     exits.set(
       options.logPath,
       new Promise((resolve) => child.on("exit", (code) => resolve(code)))
@@ -382,7 +385,18 @@ export async function startFlowHost(host, { env }) {
         }),
       ]).finally(() => clearTimeout(timer));
     },
-    stop: async () => {},
+    /** End a stage still running, so it writes no temp file after the run's cleanup. */
+    async stop() {
+      for (const child of children) {
+        if (child.pid === undefined || child.exitCode !== null || child.signalCode !== null) continue;
+        child.ref();
+        const exited = once(child, "exit");
+        try {
+          process.kill(-child.pid, "SIGKILL");
+        } catch {}
+        await exited;
+      }
+    },
   };
 }
 
