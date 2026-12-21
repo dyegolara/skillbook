@@ -7,11 +7,17 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { execFile } from "node:child_process";
+import { createHash } from "node:crypto";
+import { createServer } from "node:http";
+import { setImmediate as nextTurn } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { startFakeKeplerApi } from "../harness/fake_kepler_api.mjs";
 import { isolateEnv } from "../harness/isolated_env.mjs";
-import { fakeKeplerSocket } from "../harness/kepler_fake_ws.mjs";
+import { decodeOneFrame, encodeTextFrame, fakeKeplerSocket } from "../harness/kepler_fake_ws.mjs";
 import { readTerminalPlaceText } from "./kepler-ws-place-text.mjs";
+
+// Node 18 has no global WebSocket: every read in this file runs without one.
+delete globalThis.WebSocket;
 
 function attachResult(requestId, replayData) {
   return {
@@ -113,4 +119,113 @@ test("run directly, the reader prints the place text for the status loop", async
   } finally {
     await api.close();
   }
+});
+
+/**
+ * A server that upgrades `/ws` and leaves every byte after that to the test:
+ * `onFrame(frame, socket)` gets each frame the client sends. `accept` overrides
+ * the handshake answer.
+ */
+async function startRawServer(t, onFrame, { accept } = {}) {
+  const sockets = new Set();
+  const server = createServer();
+  server.on("connection", (socket) => sockets.add(socket));
+  server.on("upgrade", (request, socket) => {
+    socket.on("error", () => {});
+    const key = `${request.headers["sec-websocket-key"]}258EAFA5-E914-47DA-95CA-C5AB0DC85B11`;
+    socket.write(
+      "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n" +
+        `Sec-WebSocket-Accept: ${accept ?? createHash("sha1").update(key).digest("base64")}\r\n\r\n`
+    );
+    let buffer = Buffer.alloc(0);
+    socket.on("data", (chunk) => {
+      buffer = Buffer.concat([buffer, chunk]);
+      for (let frame; (frame = decodeOneFrame(buffer)); buffer = buffer.subarray(frame.total)) onFrame(frame, socket);
+    });
+  });
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  t.after(() => {
+    for (const socket of sockets) socket.destroy();
+    server.close();
+  });
+  return { apiBase: `http://127.0.0.1:${server.address().port}`, server };
+}
+
+const replyTo = (frame, text) =>
+  Buffer.from(JSON.stringify(attachResult(JSON.parse(frame.payload.toString("utf8")).data.requestId, text)), "utf8");
+
+test("a reply in fragments, with a ping between them, reads as one text and the ping is answered", async (t) => {
+  let reply;
+  const { apiBase } = await startRawServer(t, (frame, socket) => {
+    if (frame.opcode === 0x1) {
+      reply = replyTo(frame, "caf\u00e9 START\r\n");
+      // The cut falls inside the two-byte character.
+      const cut = reply.indexOf(0xc3) + 1;
+      const first = reply.subarray(0, cut);
+      socket.write(Buffer.concat([Buffer.from([0x01, 126, cut >> 8, cut & 0xff]), first]));
+      socket.write(Buffer.from([0x89, 2, 0x68, 0x69]));
+      reply = reply.subarray(cut);
+    } else if (frame.opcode === 0xa) {
+      assert.equal(frame.payload.toString(), "hi");
+      socket.write(Buffer.concat([Buffer.from([0x00, 1]), reply.subarray(0, 1)]));
+      socket.write(Buffer.concat([Buffer.from([0x80, reply.length - 1]), reply.subarray(1)]));
+    }
+  });
+  assert.equal(await readTerminalPlaceText({ apiBase, terminalId: "t1" }), "caf\u00e9 START\r\n");
+});
+
+test("a reply split across TCP chunks, header included, reads whole", async (t) => {
+  const { apiBase } = await startRawServer(t, async (frame, socket) => {
+    if (frame.opcode !== 0x1) return;
+    socket.setNoDelay(true);
+    for (const byte of encodeTextFrame(replyTo(frame, "SPLIT\r\n").toString())) {
+      socket.write(Buffer.from([byte]));
+      await nextTurn();
+    }
+  });
+  assert.equal(await readTerminalPlaceText({ apiBase, terminalId: "t1" }), "SPLIT\r\n");
+});
+
+test("a reply over 64 KiB, in the 64-bit length form, reads whole", async (t) => {
+  const long = "x".repeat(300_000);
+  const { apiBase } = await startRawServer(t, (frame, socket) => {
+    if (frame.opcode === 0x1) socket.write(encodeTextFrame(replyTo(frame, long).toString()));
+  });
+  assert.equal((await readTerminalPlaceText({ apiBase, terminalId: "t1" })).length, 300_000);
+});
+
+test("a refused upgrade is a hard error that names the HTTP status", async (t) => {
+  const { apiBase, server } = await startRawServer(t, () => {});
+  server.removeAllListeners("upgrade");
+  server.on("request", (_request, response) => response.writeHead(403).end("no"));
+  await assert.rejects(readTerminalPlaceText({ apiBase, terminalId: "t1" }), /WebSocket error connecting to ws:.*HTTP 403/);
+});
+
+test("an upgrade with the wrong accept key is a hard error", async (t) => {
+  const { apiBase } = await startRawServer(t, () => {}, { accept: "bogus" });
+  await assert.rejects(readTerminalPlaceText({ apiBase, terminalId: "t1" }), /Sec-WebSocket-Accept/);
+});
+
+test("a server that sends a close frame before the attach result is a hard error", async (t) => {
+  const { apiBase } = await startRawServer(t, (frame, socket) => {
+    if (frame.opcode === 0x1) socket.write(Buffer.from([0x88, 2, 0x03, 0xe8]));
+  });
+  await assert.rejects(readTerminalPlaceText({ apiBase, terminalId: "t1" }), /closed before/);
+});
+
+test("a timed-out read drops its socket: nothing keeps the process alive when the server never closes", async (t) => {
+  const { apiBase } = await startRawServer(t, () => {});
+  const reader = new URL("./kepler-ws-place-text.mjs", import.meta.url).href;
+  const code = `import { readTerminalPlaceText } from ${JSON.stringify(reader)};
+    await readTerminalPlaceText({ apiBase: ${JSON.stringify(apiBase)}, terminalId: "t1", timeoutMs: 200 }).catch((e) => console.log(e.message));`;
+  const result = await new Promise((resolve) => {
+    execFile(
+      process.execPath,
+      ["--input-type=module", "-e", code],
+      { env: isolateEnv(process.env), timeout: 5_000 },
+      (error, stdout) => resolve({ killed: error?.killed ?? false, stdout })
+    );
+  });
+  assert.match(result.stdout, /Timed out reading place text/);
+  assert.equal(result.killed, false, "the process ended by itself");
 });
