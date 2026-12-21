@@ -325,7 +325,8 @@ export async function startFlowHost(host, { env }) {
     );
     return child;
   };
-  const deps = { ...base, keplerReadable: async () => false, spawnImpl };
+  // The log keeps the start line, so the flows skip the wrapper's hold here.
+  const deps = { ...base, env: { ...env, CHAIN_SLEEP: ":" }, keplerReadable: async () => false, spawnImpl };
   return {
     kind,
     deps,

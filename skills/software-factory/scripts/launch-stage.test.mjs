@@ -631,7 +631,7 @@ test("stageSentinel is the documented CHAIN-STAGE-START line and guards the spec
   assert.throws(() => stageSentinel("spec-55", "dev-flow"), /spec/i);
 });
 
-test("the wrapper prints the sentinel as its first action, before attempt 1", () => {
+test("the wrapper prints the sentinel as its first action and holds it before attempt 1", () => {
   const wrapper = buildRetryWrapper("dev-flow", "55", "pointers", WORKTREE_PATH, WRAPPER_ENV);
   const assignments = Object.entries(runPinEnvironment(WRAPPER_ENV))
     .map(([name, value]) => `${name}=${shellQuote(value)}`)
@@ -639,7 +639,7 @@ test("the wrapper prints the sentinel as its first action, before attempt 1", ()
   assert.ok(wrapper.startsWith("NODE_BIN="));
   assert.ok(
     wrapper.includes(
-      `printf '%s\\n' ${shellQuote(stageSentinel("55", "dev-flow"))}; export ${assignments}; chain_slot=1; chain_total=1;`
+      `printf '%s\\n' ${shellQuote(stageSentinel("55", "dev-flow"))}; \${CHAIN_SLEEP:-sleep} 1; export ${assignments}; chain_slot=1; chain_total=1;`
     )
   );
 });
@@ -758,6 +758,101 @@ for (const host of ["kepler", "hc"]) {
     const shape = { prior: screen(...rows(20), "$ "), after: () => screen(...OLD_ROUND, "$ ") };
     await assert.rejects(launchReusedRound(host, shape, []), { code: "STAGE_SENTINEL_TIMEOUT" });
   });
+}
+
+// --- a stage that fills the screen at once ---
+
+/**
+ * A place with a 30-row screen on a virtual clock. A typed line runs for real
+ * with `env`, whose `sleep` prints `<sleep N>` and returns, and the output is
+ * laid on the clock with those waits. The worst case for the check: the script
+ * starts 1 ms after a read answered, and every read takes `readMs`.
+ */
+function virtualPlace({ env, prior = [], readMs = 100 }) {
+  let now = 0;
+  const shown = prior.map((line) => ({ at: 0, text: `${line}\n` }));
+  return {
+    type(line) {
+      shown.push({ at: now, text: `$ ${line.trimEnd()}\n` });
+      const [first, ...rest] = spawnSync("bash", ["-c", line], { encoding: "utf8", env }).stdout.split(/<sleep (\d+)>\n/);
+      let at = now + readMs + 1;
+      shown.push({ at, text: first });
+      for (let i = 0; i < rest.length; i += 2) {
+        at += Number(rest[i]) * 1000;
+        shown.push({ at, text: rest[i + 1] });
+      }
+    },
+    read() {
+      now += readMs;
+      const text = shown.filter((entry) => entry.at <= now).map((entry) => entry.text).join("");
+      return text.split("\n").slice(-30).join("\r\n");
+    },
+    sleepImpl: async (ms) => {
+      now += ms;
+    },
+  };
+}
+
+for (const host of ["kepler", "hc"]) {
+  for (const reused of [false, true]) {
+    test(`a stage that fills the screen at once on a ${reused ? "reused" : "new"} ${host} place is launched once and left running`, async () => {
+      const dir = mkdtempSync(join(tmpdir(), "launch-stage-burst-"));
+      const ran = join(dir, "ran.log");
+      writeStub(dir, "pi", `#!/bin/sh\necho ran >> ${shellQuote(ran)}\nseq 1 40\n`);
+      writeStub(dir, "sleep", '#!/bin/sh\necho "<sleep $1>"\n');
+      const place = virtualPlace({
+        env: isolateEnv({ ...process.env, PATH: `${dir}:${process.env.PATH}` }),
+        prior: reused ? OLD_ROUND : [],
+      });
+      const worktreePath = WORKTREE_PATH;
+      const label = "chain #77: code-review-loop";
+      const deps = { env: LAUNCH_ENV, worktreePath, sleepImpl: place.sleepImpl, write: () => {} };
+      const args = ["code-review-loop", "77", "pointers"];
+      const requests = [];
+      try {
+        let result;
+        if (host === "kepler") {
+          const ids = { repoId: "r", worktreeId: "w", taskId: "t" };
+          const { fetchImpl, WebSocketImpl, calls } = mockKeplerApi({
+            terminals: [{ worktreePath, label: reused ? label : "Terminal 1", id: "term-1", ...ids }],
+            handlers: {
+              input: (call) => {
+                place.type(call.body.input);
+                return okResponse(null);
+              },
+              placeText: place.read,
+            },
+          });
+          result = await main(args, { ...deps, apiBase: "http://api.test", fetchImpl, WebSocketImpl });
+          requests.push(...calls.filter((call) => call.method === "POST").map((call) => call.url.split("/").at(-1)));
+        } else {
+          const answers = {
+            get: ([, id]) => (id === "host-t1" || reused ? { labels: { "herdr.space": "space-1" } } : null),
+            ls: () => ({ terminals: reused ? [{ address: "t-review", cwd: worktreePath, state: "live" }] : [] }),
+            run: () => ({ address: "t-review" }),
+            send: ([, , line]) => {
+              place.type(line);
+              return {};
+            },
+            read: () => ({ text: place.read() }),
+          };
+          const hcRunner = async (argv) => {
+            if (!["get", "ls", "read"].includes(argv[0])) requests.push(argv[0]);
+            const answer = answers[argv[0]]?.(argv) ?? null;
+            return { status: answer === null ? 1 : 0, stdout: JSON.stringify(answer), stderr: "" };
+          };
+          result = await main(args, { ...deps, env: { ...LAUNCH_ENV, HC_TERMINAL_ID: "host-t1" }, hcRunner });
+        }
+        assert.equal(result.reused, reused);
+        const typed = host === "kepler" ? "input" : "send";
+        const opened = host === "kepler" ? "start" : "run";
+        assert.deepEqual(requests, reused ? [typed] : [opened, typed], "typed once, nothing closed or reopened");
+        assert.equal(readFileSync(ran, "utf8"), "ran\n");
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
+    });
+  }
 }
 
 test("a reused hc reviewer place does not confirm until this injection prints the sentinel", async () => {
@@ -2925,7 +3020,7 @@ test("the injected `bash <file>` line executes the byte-identical wrapper", () =
     const result = spawnSync("bash", ["-c", input], { encoding: "utf8", env });
     assert.equal(result.status, 0);
     assert.equal(result.stdout, `${stageSentinel("55", "dev-flow")}\n`);
-    assert.deepEqual(readFileSync(log, "utf8").trim().split("\n"), ["pi attempt 1"]);
+    assert.deepEqual(readFileSync(log, "utf8").trim().split("\n"), ["sleep 1", "pi attempt 1"]);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -3111,6 +3206,7 @@ test("after 5 failed attempts the wrapper prints the marker and actuates the wak
       .split("\n")
       .filter((line) => !line.startsWith("wake "));
     assert.deepEqual(logLines, [
+      "sleep 1",
       "pi attempt 1",
       "sleep 40",
       "pi attempt 2",
@@ -3140,6 +3236,7 @@ test("an attempt that succeeds stops the retries and leaves no marker", () => {
     const result = runWrapper("dev-flow", "55", "pointers", env);
     assert.equal(result.status, 0);
     assert.deepEqual(readFileSync(log, "utf8").trim().split("\n"), [
+      "sleep 1",
       "pi attempt 1",
       "sleep 40",
       "pi attempt 2",

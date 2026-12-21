@@ -22,7 +22,8 @@
  * prompt likewise runs the session's agent over ACP (the `grok` adapter is the
  * one the suite's stub agent speaks).
  * The scrollback is read only over `/ws`: the attach result carries it, the
- * shape Kepler returns (ADR-0028), as one padded 30-row screen (`screenReplay`).
+ * shape Kepler returns (ADR-0028), cut to one padded 30-row screen, which is
+ * stricter than the server (`screenReplay`).
  * An attach to a terminal that was never opened, or was closed, gets the
  * server's `data.error` result. Like Kepler 0.27.0 and 0.28.0, the fake has
  * no buffer route, so `GET /terminal/buffer` falls through to the 404 every
@@ -80,11 +81,13 @@ export function injectedScriptPath(input) {
 /**
  * Run an injected launch script with `env` laid over this process's
  * environment and the operator's hosts stripped (`isolateEnv`), as a place's
- * shell would, and return its output with the terminal's CRLF line ends.
+ * shell would, and return its output with the terminal's CRLF line ends. The
+ * script has ended before anyone reads the place, so its waits show nothing:
+ * `CHAIN_SLEEP` makes them no-ops unless `env` sets it.
  */
 export function runInjectedScript(scriptPath, env) {
   const ran = spawnSync("bash", [scriptPath], {
-    env: isolateEnv({ ...process.env, ...env }),
+    env: isolateEnv({ ...process.env, CHAIN_SLEEP: ":", ...env }),
     encoding: "utf8",
     timeout: 120_000,
   });
