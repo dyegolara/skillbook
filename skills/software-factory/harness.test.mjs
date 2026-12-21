@@ -364,6 +364,23 @@ test("a launch whose sentinel never shows returns promptly instead of waiting ou
   assert.ok(elapsed < 2000, `returned in ${elapsed}ms`);
 });
 
+test("stub grok prints nothing, writes the handoff, and exits 0 on a wrapper launch", () => {
+  const root = mkdtempSync(join(tmpdir(), "skillbook-stub-print-"));
+  try {
+    const handoff = join(root, "handoff.md");
+    const run = spawnSync(join(writeStubGrok(root), "grok"), ["-p", "the stage prompt"], {
+      env: isolateEnv({ ...process.env, STUB_AGENT_HANDOFF_PATH: handoff }),
+      encoding: "utf8",
+    });
+    assert.equal(run.status, 0);
+    assert.equal(run.stdout, "");
+    assert.equal(run.stderr, "");
+    assert.equal(readFileSync(handoff, "utf8"), "# stub agent handoff\n");
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test("stub grok answers Kepler's ACP launch and writes the handoff when the prompt arrives", async () => {
   const root = mkdtempSync(join(tmpdir(), "skillbook-stub-acp-"));
   try {
