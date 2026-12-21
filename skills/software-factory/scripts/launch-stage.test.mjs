@@ -1228,6 +1228,59 @@ test("the status loop passes worktree values as quoted shell assignments", () =>
   assert.equal(existsSync(marker), false);
 });
 
+test("the status loop lists the open sub-issues of the chain's spec", () => {
+  const home = mkdtempSync(join(tmpdir(), "kepler-status-tickets-"));
+  try {
+    const stub = (name, body) => writeFileSync(join(home, name), `#!/usr/bin/env bash\n${body}\n`, { mode: 0o755 });
+    // Kepler: one session for this conversation, no terminal yet; the loop
+    // typed into the new terminal is kept in input.json. That body names the
+    // other routes, so its case comes first.
+    stub("curl", `case "$*" in
+  *terminal/input*) printf '%s' "\${@: -1}" > "$STUB_DIR/input.json" ;;
+  *terminal/list*) echo '[]' ;;
+  *agent/sessions*) printf '[{"worktreePath":"%s","id":"s","repoId":"r","worktreeId":"w","taskId":"t"}]' "$WORKTREE" ;;
+  *terminal/start*) echo '{"terminalId":"term"}' ;;
+esac`);
+    // gh: like the real one, --jq takes one value and a stray argument is an error.
+    stub("gh", `[ "$1 $2" = "issue list" ] || exit 1
+shift 2
+filter=.
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --jq) filter="$2"; shift 2 ;;
+    --state|--limit|--json) shift 2 ;;
+    *) echo "unknown arguments [\\"$1\\"]" >&2; exit 1 ;;
+  esac
+done
+jq -r "$filter" "$STUB_DIR/issues.json"`);
+    writeFileSync(join(home, "issues.json"), JSON.stringify([
+      { number: 61, state: "OPEN", title: "First ticket", parent: { number: 55 } },
+      { number: 62, state: "OPEN", title: "Ticket of another spec", parent: { number: 555 } },
+      { number: 63, state: "OPEN", title: "Issue with no parent", parent: null },
+      { number: 64, state: "OPEN", title: "Second ticket", parent: { number: 55 } },
+    ]));
+    const env = isolateEnv({
+      ...process.env,
+      PATH: `${home}:${process.env.PATH}`,
+      STUB_DIR: home,
+      SPEC: "55",
+      WORKTREE: home,
+      KEPLER_SESSION_ID: "s",
+    }, home);
+    const opened = spawnSync("bash", [fileURLToPath(new URL("./kepler-status.sh", import.meta.url))], { encoding: "utf8", env });
+    assert.equal(opened.status, 0, opened.stderr);
+
+    // One pass of the loop: its closing sleep ends the shell.
+    const { input } = JSON.parse(readFileSync(join(home, "input.json"), "utf8"));
+    const pass = spawnSync("bash", ["-c", `sleep() { exit 0; }\n${input}`], { encoding: "utf8", env });
+    const listing = /-- fix tickets:\n([\s\S]*?)\n-- chain terminals:/.exec(pass.stdout)?.[1];
+    assert.equal(listing, "#61 OPEN First ticket\n#64 OPEN Second ticket\n", pass.stderr);
+    assert.doesNotMatch(pass.stderr, /unknown arguments/);
+  } finally {
+    rmSync(home, { recursive: true, force: true });
+  }
+});
+
 test("the Kepler status script exits before CHAIN-IDS when this conversation has no id triple", () => {
   const home = mkdtempSync(join(tmpdir(), "kepler-status-home-"));
   try {

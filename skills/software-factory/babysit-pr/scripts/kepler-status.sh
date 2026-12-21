@@ -56,7 +56,7 @@ while true; do
   echo "-- fix tickets:"
   cd "$WORKTREE"
   gh issue list --state open --limit 100 --json number,state,title,parent \
-    --jq --argjson spec "$SPEC" '.[] | select(.parent.number == $spec) | "#\(.number) \(.state) \(.title[0:60])"'
+    | jq -r --argjson spec "$SPEC" '.[] | select(.parent.number == $spec) | "#\(.number) \(.state) \(.title[0:60])"'
   echo
   echo "-- chain terminals:"
   curl -s "$API/terminal/list" | grep -o '"label":"chain[^"]*"'
