@@ -10,6 +10,16 @@
   The xai stub agent (`grok` on `PATH`) and nine flow scenarios run unattended.
   `npm run smoke:grok` launches one real Grok Build invocation by hand, outside
   CI and the suite.
+- **Stage start check** (#359): on every host, each stage now waits one second
+  after its start line before the agent starts, so the launch check can read the
+  line before the agent's output scrolls it away. When a later review round
+  reuses its reviewer place on hc or Kepler, a start line counts only below the
+  line that launch typed, so one left on the screen by an earlier round does not.
+- **Kepler status panel** (#359): a chain place whose text cannot be read is
+  listed as `(unreadable)` under failed stages, no longer passed over as if it
+  had not failed. When the terminal list itself cannot be read, both terminal
+  sections show `(unreadable)`. The fix-ticket list works again: it shows the
+  spec's open tickets, where the `gh` call used to fail and list none.
 
 ## 3.3.0
 
