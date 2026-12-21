@@ -515,7 +515,6 @@ export async function launchInTerminal({
   const place = await openPlace();
   const readPlaceText = (current) =>
     readTerminalPlaceText({ apiBase, terminalId: current.terminalId, WebSocketImpl, timeoutMs: VERIFY_TIMEOUT_MS });
-  const placeTextBaseline = reused ? await readPlaceText(place) : undefined;
   await inject(place);
   // The wrapper prints the sentinel immediately on execution, so a wait
   // that times out means the command never started. Closing, not
@@ -524,7 +523,7 @@ export async function launchInTerminal({
   const confirmed = await confirmStarted({
     place,
     sentinel,
-    placeTextBaseline,
+    injectedLine: reused ? input : undefined,
     sleepImpl,
     readPlaceText,
     close: reused
