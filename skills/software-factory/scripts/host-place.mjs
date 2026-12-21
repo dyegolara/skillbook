@@ -32,42 +32,19 @@ export function sentinelSeen(buffer, sentinel) {
 }
 
 /**
- * Like `sentinelSeen`, but only on text appended after `priorBuffer`. An
- * identical sentinel already in the scrollback does not count as this injection
- * having run. Both reads are compared line by line without ANSI escapes,
- * trailing spaces, or blank padding rows: Kepler replays a bounded screen
- * padded to its height, so once a long round scrolls, the later read starts
- * inside the prior one. The new text is what follows the longest run of the
- * prior read's last lines that opens the current read (the prior's last line
- * may have grown, as a prompt does once typed into). No overlap at all means
- * the prior screen scrolled away entirely, so every current line is new.
+ * Like `sentinelSeen`, but only below the line this injection typed, for a
+ * reused place whose screen may still show an earlier round's identical start
+ * line. Every launch types a fresh script path, so the typed line is unique to
+ * the launch, however the screen scrolled or the prompt was redrawn. A screen
+ * that does not show the typed line proves nothing, so it does not count. The
+ * comparison ignores whitespace because a long typed line wraps across rows.
  */
-export function sentinelSeenSince(buffer, sentinel, priorBuffer) {
-  const prior = placeLines(priorBuffer ?? "");
-  const current = placeLines(buffer);
-  if (prior.length === 0) return sentinelSeen(current.join("\n"), sentinel);
-  return sentinelSeen(linesAfterOverlap(prior, current).join("\n"), sentinel);
-}
-
-function placeLines(text) {
-  const lines = stripAnsi(text)
-    .split("\n")
-    .map((line) => line.replace(/\r$/, "").trimEnd());
-  while (lines.length > 0 && lines[lines.length - 1] === "") lines.pop();
-  return lines;
-}
-
-function linesAfterOverlap(prior, current) {
-  for (let k = Math.min(prior.length, current.length); k >= 1; k -= 1) {
-    const tail = prior.slice(prior.length - k);
-    const head = current.slice(0, k);
-    const lastPrior = tail[k - 1];
-    const fullLinesMatch = tail.slice(0, k - 1).every((line, i) => line === head[i]);
-    if (fullLinesMatch && head[k - 1].startsWith(lastPrior)) {
-      return [head[k - 1].slice(lastPrior.length), ...current.slice(k)];
-    }
-  }
-  return current;
+export function sentinelSeenAfter(buffer, sentinel, injectedLine) {
+  const typed = injectedLine.replace(/\s/g, "");
+  const lines = stripAnsi(buffer).split("\n");
+  let above = "";
+  const typedRow = lines.findIndex((line) => (above += line.replace(/\s/g, "")).includes(typed));
+  return typedRow >= 0 && sentinelSeen(lines.slice(typedRow + 1).join("\n"), sentinel);
 }
 
 // CSI sequences (colors, cursor movement) and OSC sequences (terminal title).
@@ -143,7 +120,8 @@ export async function chooseHost(deps = {}) {
 /**
  * Poll `readPlaceText` for the standalone sentinel. On timeout, close the place,
  * open another, inject once, and poll again. The constants are 250 ms, 5000 ms,
- * and one relaunch.
+ * and one relaunch. `injectedLine` is set for a reused place: only a start line
+ * below it counts (see `sentinelSeenAfter`).
  */
 export async function confirmStarted({
   place,
@@ -152,7 +130,7 @@ export async function confirmStarted({
   openPlace,
   inject,
   sentinel,
-  placeTextBaseline,
+  injectedLine,
   sleepImpl = sleep,
   timeoutMs = VERIFY_TIMEOUT_MS,
   pollIntervalMs = VERIFY_POLL_INTERVAL_MS,
@@ -168,8 +146,8 @@ export async function confirmStarted({
         if (poll > 0) await sleepImpl(pollIntervalMs);
         const text = stripAnsi(await readPlaceText(current));
         const matched =
-          placeTextBaseline !== undefined
-            ? sentinelSeenSince(text, sentinel, placeTextBaseline)
+          injectedLine !== undefined
+            ? sentinelSeenAfter(text, sentinel, injectedLine)
             : sentinelSeen(text, sentinel);
         if (matched) {
           seen = true;
