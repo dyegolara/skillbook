@@ -77,9 +77,12 @@ export async function waitForSentinel({
   relaunched = false,
 }) {
   const polls = Math.max(1, Math.ceil(timeoutMs / pollIntervalMs));
+  const deadline = Date.now() + timeoutMs;
   for (let poll = 0; poll < polls; poll += 1) {
     if (poll > 0) await sleepImpl(pollIntervalMs);
-    const text = await readTerminalPlaceText({ apiBase, terminalId, WebSocketImpl, timeoutMs: VERIFY_TIMEOUT_MS });
+    const remainingMs = deadline - Date.now();
+    if (remainingMs <= 0) break;
+    const text = await readTerminalPlaceText({ apiBase, terminalId, WebSocketImpl, timeoutMs: remainingMs });
     if (sentinelSeen(text, sentinel)) return text;
   }
   throw new SentinelTimeoutError({ terminalId, sentinel, timeoutMs, relaunched });
@@ -512,7 +515,7 @@ export async function launchInTerminal({
   const place = await openPlace();
   const readPlaceText = (current) =>
     readTerminalPlaceText({ apiBase, terminalId: current.terminalId, WebSocketImpl, timeoutMs: VERIFY_TIMEOUT_MS });
-  const bufferBaseline = reused ? await readPlaceText(place) : undefined;
+  const placeTextBaseline = reused ? await readPlaceText(place) : undefined;
   await inject(place);
   // The wrapper prints the sentinel immediately on execution, so a wait
   // that times out means the command never started. Closing, not
@@ -521,9 +524,9 @@ export async function launchInTerminal({
   const confirmed = await confirmStarted({
     place,
     sentinel,
-    bufferBaseline,
+    placeTextBaseline,
     sleepImpl,
-    readBuffer: readPlaceText,
+    readPlaceText,
     close: reused
       ? async () => {}
       : (current) =>

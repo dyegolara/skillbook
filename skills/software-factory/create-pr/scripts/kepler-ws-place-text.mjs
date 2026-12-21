@@ -6,8 +6,13 @@
  * whose `attachment.replay.data` holds the replayed scrollback. That frame is
  * the end of the replay, so the read stops on it: live `terminal-output-v2`
  * frames that follow are not part of the read.
+ *
+ * Run directly, `node kepler-ws-place-text.mjs <apiBase> <terminalId>` prints
+ * the stripped place text; the Kepler status loop reads chain places this way.
  */
 import { randomUUID } from "node:crypto";
+import { realpathSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import { stripAnsi } from "./host-place.mjs";
 
 function wsBaseUrl(apiBase) {
@@ -88,4 +93,23 @@ export async function readTerminalPlaceText({
   });
 
   return stripAnsi(replay);
+}
+
+async function main(argv) {
+  const [apiBase, terminalId] = argv;
+  if (!apiBase || !terminalId) {
+    process.stderr.write("usage: kepler-ws-place-text.mjs <apiBase> <terminalId>\n");
+    return 1;
+  }
+  try {
+    process.stdout.write(await readTerminalPlaceText({ apiBase, terminalId }));
+    return 0;
+  } catch (error) {
+    process.stderr.write(`kepler-ws-place-text: ${error.message}\n`);
+    return 1;
+  }
+}
+
+if (process.argv[1] && realpathSync(fileURLToPath(import.meta.url)) === realpathSync(process.argv[1])) {
+  process.exitCode = await main(process.argv.slice(2));
 }

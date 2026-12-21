@@ -230,8 +230,8 @@ test("a registered fourth host is the only host the launch and the wake call", a
     async inject() {
       events.push("inject");
     },
-    async readBuffer() {
-      events.push("readBuffer");
+    async readPlaceText() {
+      events.push("readPlaceText");
       return `${stageSentinel("55", "dev-flow")}\n`;
     },
     async close() {
@@ -257,7 +257,7 @@ test("a registered fourth host is the only host the launch and the wake call", a
     route: "slotStep",
     deps: { env: slotEnv(), host, write: () => {} },
   });
-  assert.deepEqual(events, ["openPlace", "inject", "readBuffer", "wake"]);
+  assert.deepEqual(events, ["openPlace", "inject", "readPlaceText", "wake"]);
   const sources = ["launch-stage.mjs", "chain-wrapper.mjs", "host-place.mjs", "host-hc.mjs", "host-kepler.mjs", "host-none.mjs", "open-grill-session.mjs", "open-wake-session.mjs"]
     .filter((name) => existsSync(new URL(`./${name}`, import.meta.url)))
     .map((name) => readFileSync(new URL(`./${name}`, import.meta.url), "utf8"));

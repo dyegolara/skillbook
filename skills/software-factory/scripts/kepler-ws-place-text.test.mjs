@@ -6,33 +6,11 @@
  */
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { execFile } from "node:child_process";
+import { fileURLToPath } from "node:url";
 import { startFakeKeplerApi } from "../harness/fake_kepler_api.mjs";
+import { fakeKeplerSocket } from "../harness/kepler_fake_ws.mjs";
 import { readTerminalPlaceText } from "./kepler-ws-place-text.mjs";
-
-/** A WebSocket stand-in that answers the attach request with `reply(request)` frames. */
-function scriptedWebSocket(reply) {
-  return class {
-    constructor() {
-      this.listeners = {};
-      this.closed = false;
-      queueMicrotask(() => this.emit("open", {}));
-    }
-    addEventListener(type, listener) {
-      (this.listeners[type] ??= []).push(listener);
-    }
-    emit(type, event) {
-      for (const listener of this.listeners[type] ?? []) listener(event);
-    }
-    send(raw) {
-      for (const frame of reply(JSON.parse(raw))) {
-        queueMicrotask(() => this.emit("message", { data: JSON.stringify(frame) }));
-      }
-    }
-    close() {
-      this.closed = true;
-    }
-  };
-}
 
 function attachResult(requestId, replayData) {
   return {
@@ -73,14 +51,16 @@ test("an empty place reads as empty text", async () => {
 
 test("the attach result for this request is the stop: later live frames are not read", async () => {
   let sent;
-  const WebSocketImpl = scriptedWebSocket((message) => {
+  const WebSocketImpl = fakeKeplerSocket((_terminalId, message) => {
     sent = message;
-    return [
-      { type: "_hello", data: {} },
-      attachResult("someone-else", "OTHER\r\n"),
-      attachResult(message.data.requestId, "START\r\n"),
-      { type: "terminal-output-v2", data: { terminalId: "t1", fromSeq: 4, throughSeq: 4, data: "LIVE\r\n" } },
-    ];
+    return {
+      frames: [
+        { type: "_hello", data: {} },
+        attachResult("someone-else", "OTHER\r\n"),
+        attachResult(message.data.requestId, "START\r\n"),
+        { type: "terminal-output-v2", data: { terminalId: "t1", fromSeq: 4, throughSeq: 4, data: "LIVE\r\n" } },
+      ],
+    };
   });
   const text = await readTerminalPlaceText({ apiBase: "http://127.0.0.1:1", terminalId: "t1", WebSocketImpl });
   assert.equal(text, "START\r\n");
@@ -90,9 +70,7 @@ test("the attach result for this request is the stop: later live frames are not 
 });
 
 test("an attach error is a hard error", async () => {
-  const WebSocketImpl = scriptedWebSocket((message) => [
-    { type: "terminal.attachView.result", data: { requestId: message.data.requestId, error: "TERMINAL_NOT_FOUND" } },
-  ]);
+  const WebSocketImpl = fakeKeplerSocket(() => ({ error: "TERMINAL_NOT_FOUND" }));
   await assert.rejects(
     readTerminalPlaceText({ apiBase: "http://127.0.0.1:1", terminalId: "t1", WebSocketImpl }),
     /TERMINAL_NOT_FOUND/
@@ -100,9 +78,7 @@ test("an attach error is a hard error", async () => {
 });
 
 test("an attach result without replay text is a hard error, never empty text", async () => {
-  const WebSocketImpl = scriptedWebSocket((message) => [
-    { type: "terminal.attachView.result", data: { requestId: message.data.requestId } },
-  ]);
+  const WebSocketImpl = fakeKeplerSocket(() => ({}));
   await assert.rejects(
     readTerminalPlaceText({ apiBase: "http://127.0.0.1:1", terminalId: "t1", WebSocketImpl }),
     /replay/
@@ -110,14 +86,30 @@ test("an attach result without replay text is a hard error, never empty text", a
 });
 
 test("a socket that closes before the attach result is a hard error", async () => {
-  const WebSocketImpl = scriptedWebSocket(() => []);
-  const original = WebSocketImpl.prototype.send;
-  WebSocketImpl.prototype.send = function (raw) {
-    original.call(this, raw);
-    queueMicrotask(() => this.emit("close", { code: 1006 }));
-  };
+  const WebSocketImpl = fakeKeplerSocket(() => ({ close: true }));
   await assert.rejects(
     readTerminalPlaceText({ apiBase: "http://127.0.0.1:1", terminalId: "t1", WebSocketImpl }),
     /closed before/
   );
+});
+
+test("run directly, the reader prints the place text for the status loop", async () => {
+  const api = await startFakeKeplerApi({ terminalId: "t-cli" });
+  try {
+    await fetch(`${api.apiBase}/terminal/input`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ terminalId: "t-cli", input: "\u001b[31mFAILED: chain #55 dev-flow gave up\u001b[0m\r\n" }),
+    });
+    const script = fileURLToPath(new URL("./kepler-ws-place-text.mjs", import.meta.url));
+    const result = await new Promise((resolve) => {
+      execFile(process.execPath, [script, api.apiBase, "t-cli"], (error, stdout, stderr) =>
+        resolve({ code: error?.code ?? 0, stdout, stderr })
+      );
+    });
+    assert.equal(result.code, 0, result.stderr);
+    assert.equal(result.stdout, "FAILED: chain #55 dev-flow gave up\r\n");
+  } finally {
+    await api.close();
+  }
 });

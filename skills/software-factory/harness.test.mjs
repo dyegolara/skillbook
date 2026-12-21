@@ -1,5 +1,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { DEFAULTS, PROVIDER_KEY_VARS } from "./scripts/env-defaults.mjs";
 import {
   DEFAULT_KEY_ENV,
@@ -25,6 +29,8 @@ import {
   runGrillFixture,
   runLaunchFixture,
 } from "./harness/run_fixture.mjs";
+import { writeStubGrok } from "./harness/stub-grok.mjs";
+import { decodeOneFrame, encodeTextFrame } from "./harness/kepler_fake_ws.mjs";
 
 // The fixture harness is the end-to-end behavior proof (spec #160, testing
 // seam 3): a real `launchStage` / `openGrillSession` call, a controlled
@@ -356,11 +362,6 @@ test("a launch whose sentinel never shows returns promptly instead of waiting ou
 });
 
 test("stub grok answers Kepler's ACP launch and writes the handoff when the prompt arrives", async () => {
-  const { spawnSync } = await import("node:child_process");
-  const { mkdtempSync, readFileSync, existsSync, rmSync } = await import("node:fs");
-  const { tmpdir } = await import("node:os");
-  const { join } = await import("node:path");
-  const { writeStubGrok } = await import("./harness/stub-grok.mjs");
   const root = mkdtempSync(join(tmpdir(), "skillbook-stub-acp-"));
   try {
     const grok = join(writeStubGrok(root), "grok");
@@ -394,4 +395,23 @@ test("stub grok answers Kepler's ACP launch and writes the handoff when the prom
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
+});
+
+test("the fake /ws codec carries a 64 KiB+ text frame in the 64-bit length form", () => {
+  const text = "x".repeat(70_000);
+  const frame = encodeTextFrame(text);
+  assert.equal(frame[1], 127);
+  const decoded = decodeOneFrame(frame);
+  assert.equal(decoded.opcode, 0x1);
+  assert.equal(decoded.payload.toString("utf8"), text);
+  assert.equal(decoded.total, frame.length);
+});
+
+test("the fake /ws codec consumes a control frame instead of stalling the text behind it", () => {
+  const close = Buffer.from([0x88, 0x02, 0x03, 0xe8]);
+  const buffer = Buffer.concat([close, encodeTextFrame("after")]);
+  const first = decodeOneFrame(buffer);
+  assert.equal(first.opcode, 0x8);
+  const second = decodeOneFrame(buffer.subarray(first.total));
+  assert.equal(second.payload.toString("utf8"), "after");
 });

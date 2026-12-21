@@ -69,6 +69,7 @@ import {
 } from "./env-defaults.mjs";
 import { grillPin } from "./open-grill-session.mjs";
 import { fakeKeplerSocket } from "../harness/kepler_fake_ws.mjs";
+import { waitForSentinel } from "./host-kepler.mjs";
 
 // The env-defaults stage key for each launch stage. Every pin value in these
 // tests comes from the defaults module — the tests carry no pin literals.
@@ -683,6 +684,20 @@ test("sentinelSeenSince reads a Kepler screen replay: colored prompt, blank rows
   assert.equal(sentinelSeenSince(stripAnsi(next), sentinel, prior), true);
 });
 
+test("sentinelSeenSince reads new output after the bounded screen replay scrolled", () => {
+  // A long round scrolls the screen: the later replay starts inside the prior
+  // one, so it is not a prefix extension of it.
+  const sentinel = stageSentinel("77", "code-review-loop");
+  const rows = (from, to) => Array.from({ length: to - from }, (_, i) => `round line ${from + i}`);
+  const prior = [...rows(0, 20), sentinel, "$ "].join("\r\n") + "\r\n".repeat(2);
+  const scrolledNoNew = [...rows(5, 20), sentinel, "$ ", "more output", "still more"].join("\r\n");
+  const scrolledNew = [...rows(10, 20), sentinel, "$ bash '/tmp/b/launch.sh'", sentinel, "$ "].join("\r\n");
+  const scrolledPast = [...rows(40, 60), sentinel, "$ "].join("\r\n");
+  assert.equal(sentinelSeenSince(scrolledNoNew, sentinel, prior), false);
+  assert.equal(sentinelSeenSince(scrolledNew, sentinel, prior), true);
+  assert.equal(sentinelSeenSince(scrolledPast, sentinel, prior), true);
+});
+
 test("a reused hc reviewer place does not confirm until this injection prints the sentinel", async () => {
   const worktreePath = "/work/tree";
   const label = "chain #77: code-review-loop";
@@ -878,7 +893,7 @@ test("the wrapper actuates the wake through the sibling helper's absolute path a
   const wakePath = wakeHelperPath();
   assert.equal(wakePath, fileURLToPath(new URL("./open-wake-session.mjs", import.meta.url)));
   const resume = resumeCommand("dev-flow", "55", "pointers", WRAPPER_ENV);
-  assert.ok(wrapper.includes('NODE_BIN="${CHAIN_NODE:-'));
+  assert.ok(wrapper.includes('NODE_BIN=${CHAIN_NODE:-'));
   assert.ok(
     wrapper.includes(
       `$NODE_BIN ${shellQuote(wakePath)} dev-flow 55 ${shellQuote(resume)} --agent "$chain_agent" --outcome "$chain_outcome";`
@@ -1163,9 +1178,11 @@ test("the shared fresh/re-entry status request encodes all required fields safel
 
 test("the status loop surfaces printed FAILED markers and ignores the wrapper's quoted echo", () => {
   const text = readFileSync(new URL("./kepler-status.sh", import.meta.url), "utf8");
-  assert.ok(text.includes("terminal/buffer?terminalId=$tid"), "the loop reads each chain terminal's buffer");
+  assert.ok(!text.includes("terminal/buffer"), "Kepler has no buffer route (ADR-0028)");
+  assert.ok(text.includes('node "$PLACE_TEXT" "$API" "$tid"'), "the loop reads each chain place over the /ws reader");
+  assert.ok(text.includes("/kepler-ws-place-text.mjs\""), "the reader is the packaged /ws helper");
   const pattern = /\| grep -Eq "([^"]+)"/.exec(text)?.[1];
-  assert.ok(pattern, "the loop must grep the stripped buffer for the FAILED marker");
+  assert.ok(pattern, "the loop must grep the stripped place text for the FAILED marker");
   assert.ok(text.includes("and .label != $status"), "the loop must skip the status terminal's own buffer");
   const marker = pattern.replace("$SPEC", "55");
   const matches = (sample) => spawnSync("grep", ["-Eq", marker], { input: sample }).status === 0;
@@ -1185,7 +1202,7 @@ test("the status loop passes worktree values as quoted shell assignments", () =>
   assert.ok(!/__WORKTREE__|__API__|__SPEC__/.test(text), "the loop does not substitute values into code");
   assert.match(
     text,
-    /LOOP=\$\(printf 'WORKTREE=%q\\nAPI=%q\\nSPEC=%q\\n%s' "\$WORKTREE" "\$API" "\$SPEC" "\$LOOP"\)/
+    /LOOP=\$\(printf 'WORKTREE=%q\\nAPI=%q\\nSPEC=%q\\nPLACE_TEXT=%q\\n%s' "\$WORKTREE" "\$API" "\$SPEC" "\$PLACE_TEXT" "\$LOOP"\)/
   );
 
   const marker = join(tmpdir(), `software-factory-injection-${process.pid}`);
@@ -3061,3 +3078,50 @@ function mockAgentApi({ sessionId = "sess-new", handlers = {} } = {}) {
   };
   return { fetchImpl, calls };
 }
+
+test("waitForSentinel bounds each /ws read by the caller's remaining time", async () => {
+  class SilentSocket {
+    constructor() {
+      this.listeners = {};
+    }
+    addEventListener(type, listener) {
+      (this.listeners[type] ??= []).push(listener);
+    }
+    send() {}
+    close() {}
+  }
+  const started = Date.now();
+  await assert.rejects(
+    waitForSentinel({
+      apiBase: "http://api.test",
+      WebSocketImpl: SilentSocket,
+      terminalId: "t1",
+      sentinel: "never",
+      timeoutMs: 200,
+      pollIntervalMs: 100,
+      sleepImpl: async () => {},
+    })
+  );
+  assert.ok(Date.now() - started < 1_500, `the wait took ${Date.now() - started}ms against a 200ms budget`);
+});
+
+test("without CHAIN_NODE the wrapper runs its helpers on this Node binary", () => {
+  const dir = mkdtempSync(join(tmpdir(), "launch-stage-node-default-"));
+  writeStub(dir, "pi", "#!/bin/sh\necho 'stage done'\nexit 0\n");
+  writeStub(dir, "sleep", "#!/bin/sh\nexit 0\n");
+  const { CHAIN_NODE: _unset, ...inherited } = process.env;
+  try {
+    const result = runSlotWrapper(
+      "dev-flow",
+      "55",
+      "pointers",
+      { ...inherited, PATH: `${dir}:/usr/bin:/bin` },
+      { DEV_ENV_PROVIDER: "openrouter", DEV_ENV_MODEL_DEV_FLOW: "openrouter/one" },
+      { workBegunSeconds: 60 }
+    );
+    assert.equal(result.status, 0, result.stderr);
+    assert.doesNotMatch(result.stderr, /not found|No such file/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

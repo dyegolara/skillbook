@@ -148,7 +148,7 @@ async function launchOnInjectedHost({ stage, spec, pointers, label, deps }) {
     place,
     sentinel,
     sleepImpl: deps.sleepImpl,
-    readBuffer: (current) => deps.host.readBuffer(current),
+    readPlaceText: (current) => deps.host.readPlaceText(current),
     close: (current) => deps.host.close(current),
     openPlace: () => deps.host.openPlace({ label, worktreePath }),
     inject: (current) => deps.host.inject(current, input),
@@ -181,16 +181,16 @@ async function launchOnHc({ stage, spec, pointers, label, deps }) {
     });
   const open = reused ? async () => existing : openNew;
   const place = await open();
-  const bufferBaseline = reused
+  const placeTextBaseline = reused
     ? stripAnsi(await hcRead(place.placeId, deps))
     : undefined;
   await hcSend(place.placeId, input, deps);
   const confirmed = await confirmStarted({
     place,
     sentinel,
-    bufferBaseline,
+    placeTextBaseline,
     sleepImpl: deps.sleepImpl,
-    readBuffer: (current) => hcRead(current.placeId, deps),
+    readPlaceText: (current) => hcRead(current.placeId, deps),
     close: reused ? async () => {} : (current) => hcClose(current.placeId, deps),
     openPlace: open,
     inject: (current) => hcSend(current.placeId, input, deps),
