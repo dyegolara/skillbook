@@ -46,7 +46,6 @@ import {
   runPinEnvironment,
   runSessionHelper,
   sentinelSeen,
-  sentinelSeenSince,
   shellQuote,
   stageLabel,
   stageSlots,
@@ -663,41 +662,103 @@ test("sentinelSeen counts only a standalone sentinel line, never the echoed inje
   assert.equal(stripAnsi(`\u001b[32m${sentinel}\u001b[0m\r\n`), `${sentinel}\r\n`);
 });
 
-test("sentinelSeenSince ignores a sentinel that was already in the scrollback", () => {
-  const sentinel = stageSentinel("77", "code-review-loop");
-  const prior = `round one finished\n${sentinel}\n`;
-  assert.equal(sentinelSeen(prior, sentinel), true);
-  assert.equal(sentinelSeenSince(prior, sentinel, prior), false);
-  assert.equal(sentinelSeenSince(`${prior}injecting\n${sentinel}\n`, sentinel, prior), true);
-});
+// --- the start check on a reused reviewer place ---
 
-test("sentinelSeenSince reads a Kepler screen replay: colored prompt, blank rows padding the screen", () => {
-  // Kepler 0.28.0 replays the screen over /ws padded with blank rows to its
-  // height, so a later read is not a byte prefix extension of an earlier one.
-  const sentinel = stageSentinel("77", "code-review-loop");
-  const prompt = "\u001b[32muser@host\u001b[0m:~/task$ ";
-  const pad = "\r\n".repeat(20);
-  const prior = `${prompt}bash '/tmp/a/launch.sh'\r\n${sentinel}\r\n${prompt}${pad}`;
-  const again = `${prompt}bash '/tmp/a/launch.sh'\r\n${sentinel}\r\n${prompt}${"\r\n".repeat(18)}`;
-  const next = `${prompt}bash '/tmp/a/launch.sh'\r\n${sentinel}\r\n${prompt}bash '/tmp/b/launch.sh'\r\n${sentinel}\r\n${prompt}${pad}`;
-  assert.equal(sentinelSeenSince(again, sentinel, prior), false);
-  assert.equal(sentinelSeenSince(next, sentinel, prior), true);
-  assert.equal(sentinelSeenSince(stripAnsi(next), sentinel, prior), true);
-});
+const REVIEW_SENTINEL = stageSentinel("77", "code-review-loop");
+const OLD_ROUND = ["$ bash '/tmp/skillbook-chain-old/launch.sh'", REVIEW_SENTINEL, "round one done"];
+const rows = (count) => Array.from({ length: count }, (_, i) => `round line ${i}`);
+const screen = (...lines) => lines.join("\r\n") + "\r\n".repeat(8);
+const COLORED_PROMPT = "\u001b[32muser@host\u001b[0m:~/task$ ";
+const WIDE_PROMPT = `~/task ${" ".repeat(40)} 12:01`;
 
-test("sentinelSeenSince reads new output after the bounded screen replay scrolled", () => {
-  // A long round scrolls the screen: the later replay starts inside the prior
-  // one, so it is not a prefix extension of it.
-  const sentinel = stageSentinel("77", "code-review-loop");
-  const rows = (from, to) => Array.from({ length: to - from }, (_, i) => `round line ${from + i}`);
-  const prior = [...rows(0, 20), sentinel, "$ "].join("\r\n") + "\r\n".repeat(2);
-  const scrolledNoNew = [...rows(5, 20), sentinel, "$ ", "more output", "still more"].join("\r\n");
-  const scrolledNew = [...rows(10, 20), sentinel, "$ bash '/tmp/b/launch.sh'", sentinel, "$ "].join("\r\n");
-  const scrolledPast = [...rows(40, 60), sentinel, "$ "].join("\r\n");
-  assert.equal(sentinelSeenSince(scrolledNoNew, sentinel, prior), false);
-  assert.equal(sentinelSeenSince(scrolledNew, sentinel, prior), true);
-  assert.equal(sentinelSeenSince(scrolledPast, sentinel, prior), true);
-});
+/** Each case: the screen before the injection, and the screen the typed (then run) line leaves. */
+const REUSED_SCREENS = {
+  "a plain prompt": {
+    prior: screen(...OLD_ROUND, "$ "),
+    after: (line, ...started) => screen(...OLD_ROUND, `$ ${line}`, ...started),
+  },
+  "a colored prompt": {
+    prior: screen(...OLD_ROUND, COLORED_PROMPT),
+    after: (line, ...started) => screen(...OLD_ROUND, `${COLORED_PROMPT}${line}`, ...started),
+  },
+  "a two-line prompt": {
+    prior: screen(...OLD_ROUND, "~/task main", "> "),
+    after: (line, ...started) => screen(...OLD_ROUND, "~/task main", `> ${line}`, ...started),
+  },
+  "a right-hand prompt that disappears": {
+    prior: screen(...OLD_ROUND, WIDE_PROMPT),
+    after: (line, ...started) => screen(...OLD_ROUND, `~/task ${line}`, ...started),
+  },
+  "a transient prompt that is redrawn": {
+    prior: screen(...OLD_ROUND, "~/task main 12:01", "> "),
+    after: (line, ...started) => screen(...OLD_ROUND, `% ${line}`, ...started),
+  },
+  "a scroll that leaves no overlap": {
+    prior: screen(...rows(20), "$ "),
+    after: (line, ...started) => screen("other output", ...OLD_ROUND, `$ ${line}`, ...started),
+  },
+  "a scroll inside the prior screen": {
+    prior: screen(...rows(20), ...OLD_ROUND, "$ "),
+    after: (line, ...started) => screen(...rows(20).slice(10), ...OLD_ROUND, `$ ${line}`, ...started),
+  },
+  "an injected line that wraps": {
+    prior: screen(...OLD_ROUND, "$ "),
+    after: (line, ...started) => screen(...OLD_ROUND, `$ ${line.slice(0, 12)}`, line.slice(12), ...started),
+  },
+  "a raw bash echo that repeats the character at the wrap": {
+    prior: screen(...OLD_ROUND, "$ "),
+    after: (line, ...started) => screen(...OLD_ROUND, `$ ${line.slice(0, 12)}\r${line.slice(11)}`, ...started),
+  },
+};
+
+/** Launch a later review round into the reused place whose screen `after` draws. */
+async function launchReusedRound(host, { prior, after }, started) {
+  const worktreePath = "/work/tree";
+  let line;
+  const text = () => (line === undefined ? prior : after(line, ...started));
+  const common = { env: LAUNCH_ENV, worktreePath, sleepImpl: async () => {}, write: () => {} };
+  const args = ["code-review-loop", "77", "round two pointers"];
+  if (host === "kepler") {
+    const label = "chain #77: code-review-loop";
+    const { fetchImpl, WebSocketImpl } = mockKeplerApi({
+      terminals: [{ worktreePath, label, id: "term-reuse", repoId: "r", worktreeId: "w", taskId: "t" }],
+      handlers: {
+        input: (call) => {
+          line = call.body.input.trimEnd();
+          return okResponse(null);
+        },
+        placeText: text,
+      },
+    });
+    return main(args, { ...common, apiBase: "http://api.test", fetchImpl, WebSocketImpl });
+  }
+  const answers = {
+    get: () => ({ labels: { "herdr.space": "space-1" } }),
+    ls: () => ({ terminals: [{ address: "t-review", cwd: worktreePath, state: "live" }] }),
+    send: (argv) => {
+      line = argv[2];
+      return {};
+    },
+    read: () => ({ text: text() }),
+  };
+  const hcRunner = async (argv) => ({ status: 0, stdout: JSON.stringify(answers[argv[0]](argv)), stderr: "" });
+  return main(args, { ...common, env: { ...LAUNCH_ENV, HC_TERMINAL_ID: "host-t1" }, hcRunner });
+}
+
+for (const host of ["kepler", "hc"]) {
+  for (const [name, shape] of Object.entries(REUSED_SCREENS)) {
+    test(`a reused ${host} place, ${name}: a typed line that never ran is a wedge`, async () => {
+      await assert.rejects(launchReusedRound(host, shape, []), { code: "STAGE_SENTINEL_TIMEOUT" });
+    });
+    test(`a reused ${host} place, ${name}: the start line after the typed line confirms`, async () => {
+      assert.equal((await launchReusedRound(host, shape, [REVIEW_SENTINEL, "$ "])).reused, true);
+    });
+  }
+  test(`a reused ${host} place whose screen does not show the typed line yet is not confirmed`, async () => {
+    const shape = { prior: screen(...rows(20), "$ "), after: () => screen(...OLD_ROUND, "$ ") };
+    await assert.rejects(launchReusedRound(host, shape, []), { code: "STAGE_SENTINEL_TIMEOUT" });
+  });
+}
 
 test("a reused hc reviewer place does not confirm until this injection prints the sentinel", async () => {
   const worktreePath = "/work/tree";
@@ -1921,7 +1982,7 @@ test("a later code-review-loop round reuses an existing hc place instead of hc r
         scriptPath && existsSync(scriptPath)
           ? /CHAIN-STAGE-START: chain #\d+ [\w-]+/.exec(readFileSync(scriptPath, "utf8"))?.[0]
           : "";
-      return { status: 0, stdout: JSON.stringify({ text: sentinel ? `${sentinel}\n` : "" }), stderr: "" };
+      return { status: 0, stdout: JSON.stringify({ text: sentinel ? `$ ${lastSent}\n${sentinel}\n` : "" }), stderr: "" };
     }
     throw new Error(`unexpected hc ${argv.join(" ")}`);
   };
