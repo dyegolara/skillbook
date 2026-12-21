@@ -10,6 +10,7 @@
 import assert from "node:assert/strict";
 import { spawn as nodeSpawn, spawnSync } from "node:child_process";
 import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { launchStage, stageLabel, stageSentinel } from "../scripts/launch-stage.mjs";
 import { openGrillSession } from "../scripts/open-grill-session.mjs";
 import { openStatusPlace } from "../scripts/open-status-place.mjs";
@@ -21,9 +22,9 @@ import { sentinelSeen, sleep, stripAnsi } from "../scripts/host-place.mjs";
 import { findHcPlaceByTitle, hcClose, hcGetTerminal, hcRead } from "../scripts/host-hc.mjs";
 import { readKeplerApiBase, requestJson, waitForSentinel } from "../scripts/host-kepler.mjs";
 import { readTerminalPlaceText } from "../scripts/kepler-ws-place-text.mjs";
-import { INTEGRATION_SPEC, buildStubChainEnv, firstMinuteSlotEnv } from "./mux_hosts.mjs";
+import { INTEGRATION_SPEC, STUB_TICKET_LINE, buildStubChainEnv, firstMinuteSlotEnv } from "./mux_hosts.mjs";
 import { startThrowawayHc } from "./hc_lab.mjs";
-import { createKeplerTask, startThrowawayKepler } from "./kepler_lab.mjs";
+import { createKeplerRepoTask, startThrowawayKepler } from "./kepler_lab.mjs";
 import { FIXTURE } from "../harness/fixture_data.mjs";
 
 export const FLOW_NAMES = Object.freeze([
@@ -205,7 +206,7 @@ export async function startFlowHost(host, { env }) {
       lab = await startThrowawayKepler(process.env.KEPLER_SERVER_ROOT, { env });
       try {
         apiBase = readKeplerApiBase({ dataDir: lab.dataDir });
-        const task = await createKeplerTask(apiBase, `skillbook flow #${INTEGRATION_SPEC}`);
+        const task = await createKeplerRepoTask(apiBase, `skillbook flow #${INTEGRATION_SPEC}`, join(lab.root, "repo"));
         flags = task.flags;
         // The adapter finds the server through the throwaway data directory only.
         deps = { ...base, worktreePath: task.worktreePath, dataDir: lab.dataDir };
@@ -223,12 +224,7 @@ export async function startFlowHost(host, { env }) {
       apiBase = fake.apiBase;
       deps = { ...base, apiBase };
     }
-    // The fake runs the real status script. The lab's throwaway task has no repo
-    // or worktree, and the script stops without that id triple, so there it is
-    // stubbed and only the helper's own label is checked (ADR-0029).
-    const statusSpawn = fake
-      ? statusSpawnOn({ apiBase, ids: flags, worktreePath: deps.worktreePath })
-      : () => ({ status: 0, stdout: "", stderr: "" });
+    const statusSpawn = statusSpawnOn({ apiBase, ids: flags, worktreePath: deps.worktreePath });
     deps = { ...deps, statusSpawn, spawnImpl: noSpawn };
     const getJson = (path) => requestJson(fetch, `${apiBase}${path}`);
     return {
@@ -239,8 +235,8 @@ export async function startFlowHost(host, { env }) {
       lines,
       startLine: (result, sentinel) =>
         waitForSentinel({ apiBase, terminalId: result.terminalId, sentinel, timeoutMs: OBSERVE_TIMEOUT_MS }),
-      hasPlaceLabelled: async (label) =>
-        (await getJson("/terminal/list")).some((entry) => entry.label === label && !entry.exited),
+      placesLabelled: async (label) =>
+        (await getJson("/terminal/list")).filter((entry) => entry.label === label && !entry.exited),
       placeText: (result) => readTerminalPlaceText({ apiBase, terminalId: result.terminalId }),
       async placeLabel(result) {
         if (result.sessionId) {
@@ -414,6 +410,33 @@ async function launchAndWitness(observer, stage, handoffPath) {
 }
 
 /**
+ * The Kepler status place as an observer sees it: one open place with the
+ * label and the chain's ids, whose screen shows a pass of the status loop. The
+ * loop lists the same label, the stage's place, and the stub `gh`'s ticket.
+ * Opening it again reuses the place.
+ */
+async function assertKeplerStatusPlace(observer, label) {
+  const spec = INTEGRATION_SPEC;
+  const places = await observer.placesLabelled(label);
+  assert.equal(places.length, 1, "one open status place");
+  const [{ id, repoId, worktreeId, taskId, worktreePath }] = places;
+  assert.deepEqual({ repoId, worktreeId, taskId, worktreePath }, { ...observer.flags, worktreePath: observer.worktreePath });
+
+  // The typed loop is on the screen too, with its variables unexpanded.
+  const pass = new RegExp(`== chain #${spec} \\(software-factory\\) ==\\n[\\s\\S]*-- failed stages:\\n +\\S.*`);
+  const screen = await eventually(async () => {
+    const text = stripAnsi(await observer.placeText({ terminalId: id })).replaceAll("\r", "");
+    return pass.exec(text)?.[0];
+  }, "a pass of the status loop in the place text");
+  assert.match(screen, new RegExp(`-- fix tickets:\\n${STUB_TICKET_LINE}\\n`));
+  for (const listed of [label, stageLabel(spec, "dev-flow")]) assert.ok(screen.includes(`"label":"${listed}"`), screen);
+  assert.match(screen, /-- failed stages:\n {2}\(none\)$/);
+
+  await openStatusPlace({ spec, deps: observer.deps });
+  assert.deepEqual((await observer.placesLabelled(label)).map((place) => place.id), [id], "the status place is reused");
+}
+
+/**
  * Run one named flow on a host (`kepler` | `hc` | `none`): on the real host
  * when its lab env is set (`KEPLER_SERVER_ROOT`, `HC_LAB_BIN`), on the fake
  * otherwise (ADR-0027, ADR-0029). Returns the host kind it ran on.
@@ -471,7 +494,7 @@ export async function runFlow(host, flowName, handoffPath) {
         const label = stageLabel(spec, "status");
         assert.equal(place.label, label);
         if (host === "hc") assert.equal(await observer.placeLabel(place), label);
-        if (observer.kind === "fake" && host === "kepler") assert.ok(await observer.hasPlaceLabelled(label));
+        if (host === "kepler") await assertKeplerStatusPlace(observer, label);
         if (host === "none") {
           assert.equal(place.path, "none");
           assert.ok(observer.lines.includes("open-status-place: no multiplexer is hosting this conversation"));

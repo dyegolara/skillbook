@@ -126,18 +126,45 @@ export async function startThrowawayKepler(serverRoot, { env = {} } = {}) {
   }
 }
 
+function postJson(url, body) {
+  return requestJson(fetch, url, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(body),
+  });
+}
+
 /**
  * Create a task on a fresh server: an empty data directory has none, so a
  * place needs one first (ADR-0028). Returns the id flags a launch takes and
  * the task's folder, which is the worktree its places run in.
  */
 export async function createKeplerTask(apiBase, name) {
-  const task = await requestJson(fetch, `${apiBase}/api/tasks`, {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({ name, prompt: "", projectId: null, worktrees: [] }),
-  });
+  const task = await postJson(`${apiBase}/api/tasks`, { name, prompt: "", projectId: null, worktrees: [] });
   return { flags: { taskId: task.id, worktreeId: "", repoId: "" }, worktreePath: task.folderPath };
+}
+
+/**
+ * `createKeplerTask` on a worktree, the way a chain's task is: makes a git repo
+ * with one commit at `repoPath`, registers it, and creates the task on its
+ * checkout (ADR-0028). All three id flags are filled.
+ */
+export async function createKeplerRepoTask(apiBase, name, repoPath) {
+  const identity = ["-c", "user.name=lab", "-c", "user.email=lab@example.com"];
+  for (const args of [["init", "-q", repoPath], ["-C", repoPath, ...identity, "commit", "-q", "--allow-empty", "-m", "lab"]]) {
+    const ran = spawnSync("git", args, { env: isolateEnv(process.env), encoding: "utf8" });
+    if (ran.status !== 0) throw new Error(`git ${args.join(" ")}: ${ran.stderr}`);
+  }
+  const { id: repoId } = await postJson(`${apiBase}/api/repos`, { path: repoPath, name: "lab" });
+  const query = new URLSearchParams({ repoPath, repoId });
+  const [{ id: worktreeId, path: worktreePath }] = await requestJson(fetch, `${apiBase}/git/worktrees?${query}`);
+  const task = await postJson(`${apiBase}/api/tasks`, {
+    name,
+    prompt: "",
+    projectId: null,
+    worktrees: [{ repoId, worktreeId }],
+  });
+  return { flags: { taskId: task.id, worktreeId, repoId }, worktreePath };
 }
 
 /** `POST /terminal/close` for one place; resolves the raw response. */

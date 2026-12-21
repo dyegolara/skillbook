@@ -25,6 +25,12 @@ The wire contract was first recorded on issue #359 (2026-12-18) as "scrollback a
 1. `POST /api/tasks {"name":…,"prompt":"","projectId":null,"worktrees":[]}` → 200 with the task's `id` and `folderPath`.
 2. `POST /terminal/start {"taskId":<id>,"worktreeId":"","repoId":"","label":…}` → 200 with `terminalId`. With both `worktreeId` and `repoId` empty the place opens in the task's folder. The adapter's extra `worktreePath` key is ignored.
 
+A place in a repo's worktree needs its repo registered first, and the task created on the checkout (confirmed on a throwaway 0.28.0 server, ticket #400):
+
+1. `POST /api/repos {"path":…,"name":…}` → 200 with the repo's `id`. Without `name` it returns 500.
+2. `GET /git/worktrees?repoPath=…&repoId=…` → 200 with each checkout's `id` and `path`.
+3. `POST /api/tasks` with `"worktrees":[{"repoId":…,"worktreeId":…}]`. A place or a session started with those ids lists all three of them and the checkout as its `worktreePath`.
+
 The fake replays this recording: the attach result carries the scrollback in `attachment.replay`, and nothing else is sent for the read.
 
 **Considered options**:
