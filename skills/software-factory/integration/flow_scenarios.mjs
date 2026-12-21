@@ -21,7 +21,7 @@ import { providerAgent } from "../scripts/env-defaults.mjs";
 import { injectedScriptPath, runInjectedScript, startFakeKeplerApi, statusSpawnOn } from "../harness/fake_kepler_api.mjs";
 import { isolateEnv } from "../harness/isolated_env.mjs";
 import { sentinelSeen, sleep, stripAnsi } from "../scripts/host-place.mjs";
-import { hcExec, hcGetTerminal, hcRead } from "../scripts/host-hc.mjs";
+import { classifyHcForeground, hcExec, hcGetTerminal, hcRead } from "../scripts/host-hc.mjs";
 import { readKeplerApiBase, requestJson } from "../scripts/host-kepler.mjs";
 import { readTerminalPlaceText } from "../scripts/kepler-ws-place-text.mjs";
 import { INTEGRATION_SPEC, STUB_TICKET_LINE, buildStubChainEnv, firstMinuteSlotEnv } from "./mux_hosts.mjs";
@@ -79,6 +79,7 @@ export function keplerStartLine({ apiBase, terminalId, sentinel, timeoutMs }) {
 }
 
 const SHELLS = new Set(["bash", "sh", "zsh"]);
+const isBareShell = (program) => program.length === 1 && SHELLS.has(program[0]);
 
 /**
  * A stateful stand-in for the `hc` CLI behind `hcRunner`. Places are kept in
@@ -86,12 +87,12 @@ const SHELLS = new Set(["bash", "sh", "zsh"]);
  * types into it, `read` returns its text, `kill`/`rm` finish and remove it.
  * A sent `bash '<script>'` line runs the script with `env` (the core's
  * environment, isolated from the operator's), so the wrapper prints the start line and the stub agent on
- * `PATH` writes the handoff file — the fixture never writes either itself. A
+ * `PATH` writes the handoff file — the fake never writes either itself. A
  * place opened on a program other than a bare shell runs that program the
- * same way, so a wake or grill's agent writes the handoff too.
+ * same way, so a wake or grill's agent writes the handoff too, and the place
+ * is `finished` because its program has ended.
  */
-export function hcRecordingFixture({ env = {}, space = "sp0123456789abcdef0123456789abcd", hostId = "t-host" } = {}) {
-  const calls = [];
+export function fakeHcRunner({ env }) {
   const places = new Map();
   let opened = 0;
   const ok = (body) => ({ status: 0, stdout: body === undefined ? "" : JSON.stringify(body), stderr: "" });
@@ -99,12 +100,11 @@ export function hcRecordingFixture({ env = {}, space = "sp0123456789abcdef012345
   const find = (id) => places.get(id) ?? [...places.values()].find((place) => place.name === id);
   const view = ({ address, name, cwd, state, labels, foreground }) => ({ address, name, cwd, state, labels, foreground });
 
-  const runner = async (argv) => {
-    calls.push([...argv]);
+  return async (argv) => {
     const [command, ...rest] = argv;
     if (command === "get") {
       const id = rest[0];
-      if (id === hostId) return ok({ address: hostId, state: "live", labels: { "herdr.space": space } });
+      if (id === "t-host") return ok({ address: id, state: "live", labels: { "herdr.space": "sp0123456789abcdef0123456789abcd" } });
       const place = find(id);
       return place ? ok(view(place)) : missing(id);
     }
@@ -134,7 +134,7 @@ export function hcRecordingFixture({ env = {}, space = "sp0123456789abcdef012345
       opened += 1;
       const address = `t-place-${opened}`;
       let text = "";
-      if (program.length > 0 && !SHELLS.has(String(program[0]))) {
+      if (!isBareShell(program)) {
         const ran = spawnSync(program[0], program.slice(1), {
           env: isolateEnv({ ...process.env, ...env }),
           encoding: "utf8",
@@ -146,7 +146,8 @@ export function hcRecordingFixture({ env = {}, space = "sp0123456789abcdef012345
         address,
         name,
         cwd: flag("--cwd"),
-        state: "live",
+        // Any other program ran to its end above.
+        state: isBareShell(program) ? "live" : "finished",
         labels,
         foreground: { argv: program },
         text,
@@ -161,9 +162,7 @@ export function hcRecordingFixture({ env = {}, space = "sp0123456789abcdef012345
       place.text += `${line}\r\n`;
       const scriptPath = injectedScriptPath(line);
       if (scriptPath !== null) place.text += runInjectedScript(scriptPath, env);
-      if (line === "exit" && SHELLS.has(String(place.foreground.argv[0])) && place.foreground.argv.length <= 1) {
-        place.state = "finished";
-      }
+      if (line === "exit") place.state = "finished";
       return ok();
     }
     if (command === "read") {
@@ -184,7 +183,6 @@ export function hcRecordingFixture({ env = {}, space = "sp0123456789abcdef012345
     }
     throw new Error(`unexpected hc ${argv.join(" ")}`);
   };
-  return { calls, runner };
 }
 
 /** `fake`, `lab` (the real host from its lab env, ADR-0029), or `none`. */
@@ -303,8 +301,7 @@ export async function startFlowHost(host, { env }) {
         worktreePath: lab.worktreePath,
       };
     } else {
-      const fixture = hcRecordingFixture({ env });
-      deps = { ...base, env: { ...env, HC_TERMINAL_ID: "t-host" }, hcRunner: fixture.runner };
+      deps = { ...base, env: { ...env, HC_TERMINAL_ID: "t-host" }, hcRunner: fakeHcRunner({ env }) };
     }
     deps = { ...deps, keplerReadable: async () => false, spawnImpl: noSpawn };
     return {
@@ -486,6 +483,18 @@ async function assertKeplerStatusPlace(observer, label) {
 }
 
 /**
+ * The hc status place as an observer sees it: its label, and a live place on a
+ * bare shell. Until the shell has started, hc may report another foreground.
+ */
+async function assertHcStatusPlace(observer, place, label) {
+  assert.equal(await observer.placeLabel(place), label);
+  await eventually(async () => {
+    const { terminal } = await hcGetTerminal(place.placeId, observer.deps);
+    return terminal?.state === "live" && classifyHcForeground(terminal.foreground) === "bare-shell";
+  }, `a live bare shell in hc status place ${place.placeId}`);
+}
+
+/**
  * Run one named flow on a host (`kepler` | `hc` | `none`): on the real host
  * when its lab env is set (`KEPLER_SERVER_ROOT`, `HC_LAB_BIN`), on the fake
  * otherwise (ADR-0027, ADR-0029). Returns the host kind it ran on.
@@ -546,7 +555,7 @@ export async function runFlow(host, flowName, handoffPath) {
         const place = await openStatusPlace({ spec, deps: observer.deps });
         const label = stageLabel(spec, "status");
         assert.equal(place.label, label);
-        if (host === "hc") assert.equal(await observer.placeLabel(place), label);
+        if (host === "hc") await assertHcStatusPlace(observer, place, label);
         if (host === "kepler") await assertKeplerStatusPlace(observer, label);
         if (host === "none") {
           assert.equal(place.path, "none");

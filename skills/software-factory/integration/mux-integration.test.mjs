@@ -21,9 +21,9 @@ import { ownTempRoot } from "../harness/isolated_env.mjs";
 import { runLaunchFixture } from "../harness/run_fixture.mjs";
 import { launchStage, stageSentinel } from "../scripts/launch-stage.mjs";
 import { sentinelSeen, sleep, stripAnsi } from "../scripts/host-place.mjs";
-import { findHcPlaceByTitle, hcClose, hcRead } from "../scripts/host-hc.mjs";
+import { findHcPlaceByTitle, hcClose, hcGetTerminal, hcRead, openHcPlace } from "../scripts/host-hc.mjs";
 import { FIXTURE } from "../harness/fixture_data.mjs";
-import { FLOW_NAMES, flowHostKind, hcRecordingFixture, keplerStartLine, runFlow, startFlowHost } from "./flow_scenarios.mjs";
+import { FLOW_NAMES, fakeHcRunner, flowHostKind, keplerStartLine, runFlow, startFlowHost } from "./flow_scenarios.mjs";
 import { closeKeplerTerminal, createKeplerTask, startThrowawayKepler } from "./kepler_lab.mjs";
 import { reachApi, readKeplerApiBase } from "../scripts/host-kepler.mjs";
 import { providerAgent } from "../scripts/env-defaults.mjs";
@@ -222,7 +222,7 @@ describe("mux integration", { concurrency: 1 }, () => {
     const { root, env: hcHome } = throwawayHcHome();
     const handoff = join(root, "handoff.md");
     const { env: chainEnv } = buildStubChainEnv({ handoffPath: handoff });
-    const { runner } = hcRecordingFixture({ env: { ...chainEnv, ...hcHome } });
+    const hcRunner = fakeHcRunner({ env: { ...chainEnv, ...hcHome } });
     try {
       const result = await launchStage({
         stage: "dev-flow",
@@ -231,7 +231,7 @@ describe("mux integration", { concurrency: 1 }, () => {
         flags: FIXTURE.ids,
         deps: {
           env: { ...chainEnv, ...hcHome, HC_TERMINAL_ID: "t-host" },
-          hcRunner: runner,
+          hcRunner,
           keplerReadable: async () => false,
           worktreePath: FIXTURE.worktreePath,
           sleepImpl: sleep,
@@ -243,6 +243,18 @@ describe("mux integration", { concurrency: 1 }, () => {
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
+  });
+
+  test("hc fake: a place is live on a bare shell and finished once its program exits", async (t) => {
+    if (skipUnselected(t, "hc")) return;
+    const deps = { env: { HC_TERMINAL_ID: "t-host" }, hcRunner: fakeHcRunner({ env: {} }), worktreePath: FIXTURE.worktreePath };
+    const stateOn = async (label, program) => {
+      const { placeId } = await openHcPlace({ label, program, deps });
+      return (await hcGetTerminal(placeId, deps)).terminal.state;
+    };
+    assert.equal(await stateOn("shell", ["bash"]), "live");
+    assert.equal(await stateOn("program", ["true"]), "finished");
+    assert.equal(await stateOn("shell command", ["bash", "-c", "true"]), "finished");
   });
 
   test("HC_LAB_BIN lab probe: open, send, start line, find by label, close in a throwaway home", async (t) => {

@@ -16,7 +16,7 @@ import { throwawayHcHome } from "./mux_hosts.mjs";
  * @param {string} bin the hc binary
  * @param {{ env?: Object }} [options] extra variables for the core, and so for
  *   every place it opens (the stub agent's `PATH` travels this way)
- * @returns {{ root: string, env: Object, socket: string, worktreePath: string, hostAddress: string, hc: (argv: string[]) => Object, stop: () => void }}
+ * @returns {{ env: Object, worktreePath: string, hostAddress: string, hc: (argv: string[]) => Object, stop: () => void }}
  */
 export function startThrowawayHc(bin, { env: extra = {} } = {}) {
   const home = throwawayHcHome();
@@ -48,7 +48,7 @@ export function startThrowawayHc(bin, { env: extra = {} } = {}) {
     assert.equal(core.finished, 0);
     // The host terminal the chain runs in: detection and the space copy read it.
     const host = hc(["run", "--bg", "--json", "--name", "probe-host", "--label", "herdr.space=probe", "--", "bash"]);
-    return { root, env, socket: home.socket, worktreePath, hostAddress: host.address, hc, stop };
+    return { env, worktreePath, hostAddress: host.address, hc, stop };
   } catch (error) {
     stop();
     throw error;
