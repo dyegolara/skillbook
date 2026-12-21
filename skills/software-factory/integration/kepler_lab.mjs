@@ -11,6 +11,7 @@
  * that home. Every agent-home variable the server honors points into the root.
  */
 import { spawn, spawnSync } from "node:child_process";
+import { once } from "node:events";
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -56,33 +57,42 @@ function processesUnder(root) {
  * @returns {Promise<{ root: string, dataDir: string, ready: { host: string, port: number }, stop: () => Promise<void> }>}
  */
 export async function startThrowawayKepler(serverRoot, { env = {} } = {}) {
-  const root = mkdtempSync(join(tmpdir(), "skillbook-kepler-lab-"));
+  const root = mkdtempSync(join(tmpdir(), "kepler-"));
   const dataDir = join(root, "data");
   const home = join(root, "home");
   const agentHomes = Object.fromEntries(AGENT_HOME_VARS.map((name) => [name, join(home, "agents", name.toLowerCase())]));
   for (const dir of Object.values(agentHomes)) mkdirSync(dir, { recursive: true });
   // The server refuses an agent launch whose env names its install tree.
   const { KEPLER_SERVER_ROOT: _tree, ...inherited } = { ...process.env, ...env };
-  const child = spawn(
-    join(serverRoot, "bin/node"),
-    [
-      join(serverRoot, "server/index.js"),
-      "--data-dir",
-      dataDir,
-      "--host",
-      "127.0.0.1",
-      "--port",
-      "0",
-      "--json-ready",
-      "--isolated",
-    ],
-    {
-      // The server unpacks its place runtime under $HOME; a throwaway HOME keeps
-      // it out of the operator's home.
-      env: isolateEnv({ ...inherited, ...agentHomes }, home),
-      stdio: ["ignore", "pipe", "pipe"],
-    }
-  );
+  const node = join(serverRoot, "bin/node");
+  let child;
+  try {
+    child = spawn(
+      node,
+      [
+        join(serverRoot, "server/index.js"),
+        "--data-dir",
+        dataDir,
+        "--host",
+        "127.0.0.1",
+        "--port",
+        "0",
+        "--json-ready",
+        "--isolated",
+      ],
+      {
+        // The server unpacks its place runtime under $HOME; a throwaway HOME keeps
+        // it out of the operator's home.
+        env: isolateEnv({ ...inherited, ...agentHomes }, home),
+        stdio: ["ignore", "pipe", "pipe"],
+      }
+    );
+    // A spawn that fails says so in an `error` event, or by throwing.
+    if (child.pid === undefined) throw (await once(child, "error"))[0];
+  } catch (error) {
+    rmSync(root, { recursive: true, force: true });
+    throw new Error(`cannot start the Kepler server: spawn ${node}: ${error.code ?? error.message}`);
+  }
   child.stderr.on("data", () => {});
   const exited = new Promise((resolve) => child.once("exit", resolve));
 
@@ -106,14 +116,14 @@ export async function startThrowawayKepler(serverRoot, { env = {} } = {}) {
     rmSync(root, { recursive: true, force: true });
   };
 
+  let timer;
   try {
     const ready = await new Promise((resolve, reject) => {
       const rl = createInterface({ input: child.stdout });
-      const timer = setTimeout(() => reject(new Error("KEPLER_READY timeout")), READY_TIMEOUT_MS);
+      timer = setTimeout(() => reject(new Error("KEPLER_READY timeout")), READY_TIMEOUT_MS);
       exited.then((code) => reject(new Error(`server exited ${code} before KEPLER_READY`)));
       rl.on("line", (line) => {
         if (!line.startsWith("KEPLER_READY ")) return;
-        clearTimeout(timer);
         rl.close();
         const { host, port } = JSON.parse(line.slice("KEPLER_READY ".length));
         resolve({ host, port });
@@ -123,6 +133,8 @@ export async function startThrowawayKepler(serverRoot, { env = {} } = {}) {
   } catch (error) {
     await stop();
     throw error;
+  } finally {
+    clearTimeout(timer);
   }
 }
 

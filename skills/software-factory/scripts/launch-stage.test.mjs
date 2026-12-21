@@ -6,7 +6,7 @@ import { spawnSync } from "node:child_process";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { isolateEnv } from "../harness/isolated_env.mjs";
+import { isolateEnv, ownTempRoot } from "../harness/isolated_env.mjs";
 import {
   CHAIN_OUTCOMES,
   GIVE_UP_ROUTES,
@@ -131,6 +131,8 @@ function defaultCommand(stage, pointers) {
   const pin = defaultPin(stage);
   return `opencode run --model '${pin.model}#${pin.effort}' ${shellQuote(pointers)}`;
 }
+
+ownTempRoot();
 
 // The worktree the wrapper tests resume from; the resume command cds into it.
 const WORKTREE_PATH = mkdtempSync(join(tmpdir(), "software-factory-wt-"));
@@ -3380,9 +3382,24 @@ test("waitForSentinel bounds each /ws read by the caller's remaining time", asyn
       timeoutMs: 200,
       pollIntervalMs: 100,
       sleepImpl: async () => {},
-    })
+    }),
+    { name: "SentinelTimeoutError", code: "STAGE_SENTINEL_TIMEOUT" }
   );
   assert.ok(Date.now() - started < 1_500, `the wait took ${Date.now() - started}ms against a 200ms budget`);
+});
+
+test("waitForSentinel passes a failed read on as it is, not as a wedge", async () => {
+  class RefusedSocket {
+    addEventListener(type, listener) {
+      if (type === "error") setImmediate(() => listener({ message: "connect ECONNREFUSED" }));
+    }
+    send() {}
+    close() {}
+  }
+  await assert.rejects(
+    waitForSentinel({ apiBase: "http://api.test", WebSocketImpl: RefusedSocket, terminalId: "t1", sentinel: "never" }),
+    { name: "Error", message: /ECONNREFUSED/ }
+  );
 });
 
 test("without CHAIN_NODE the wrapper runs its helpers on this Node binary", () => {

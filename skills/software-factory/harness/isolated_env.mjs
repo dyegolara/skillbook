@@ -27,6 +27,19 @@ export const HC_OUTSIDE_VARS = Object.freeze([
   "DBUS_SESSION_BUS_ADDRESS",
 ]);
 
+/**
+ * Give this process, and every child it starts, a temp directory of its own,
+ * removed when the process exits, passing or failing. Launch scripts, logs,
+ * stub roots, and handoffs all land there, so nothing needs its own cleanup.
+ * Call it before the first temp file is made. The name is short because the
+ * labs' Unix socket paths sit below it.
+ */
+export function ownTempRoot() {
+  const root = mkdtempSync(join(tmpdir(), "mux-"));
+  process.env.TMPDIR = root;
+  process.once("exit", () => rmSync(root, { recursive: true, force: true, maxRetries: 5 }));
+}
+
 /** `HOME` and the XDG dirs under `home`, created. The caller owns removing `home`. */
 export function homeVars(home) {
   const vars = {
@@ -51,7 +64,8 @@ function processHome() {
 }
 
 /**
- * `base` without `HC_OUTSIDE_VARS` and with a throwaway home laid over it.
+ * `base` without `HC_OUTSIDE_VARS` and with a throwaway home laid over it. A
+ * `base` that names no `TMPDIR` gets this process's.
  * Lay a child's own variables into `base` (`{ ...process.env, PATH }`); a
  * variable that names a fake or throwaway hc host goes on the result.
  *
@@ -59,7 +73,7 @@ function processHome() {
  * @param {string} [home] a throwaway directory the caller owns; by default one shared by the process
  */
 export function isolateEnv(base, home = processHome()) {
-  const env = { ...base, ...homeVars(home) };
+  const env = { TMPDIR: tmpdir(), ...base, ...homeVars(home) };
   for (const name of HC_OUTSIDE_VARS) delete env[name];
   return env;
 }
