@@ -49,8 +49,9 @@ opened it (ADR-0022).
 _Avoid_: session, terminal, tab
 
 **Stub agent**:
-A local program the suite launches in place of a model. It prints, writes
-a handoff file, and exits. It is not a provider (ADR-0027).
+A local program the suite launches in place of a model. It writes a handoff
+file and exits 0. The start line comes from the wrapper, not from the stub.
+It is not a provider (ADR-0027).
 _Avoid_: fake provider, mock agent
 
 **Effort**:
