@@ -70,26 +70,89 @@ build or an ADR); re-verify with the probe recipe when Kepler's build moves.
 
 ## Probe recipe
 
-The API is not published; these steps verified everything above and will
-settle a new endpoint:
+The API is not published. Run every probe on a throwaway server, never on the
+installed one
+([ADR 0029](../../../docs/adr/0029-lab-probes-use-a-throwaway-server.md)). The
+evidence for an operation is its entry in the server's route table plus one
+live call
+([ADR 0028](../../../docs/adr/0028-kepler-place-text-is-read-over-the-connection.md)).
 
-1. Unknown paths outside `/api/` fall through to the web app (HTML); unknown
-   paths under `/api/` return a JSON 404.
-2. `POST` a minimal body and read the validation error — the errors name the
-   required fields ("Unknown adapter: undefined" → `adapterId`; "requires
-   non-empty worktreePath" → `worktreePath`).
-3. The web app's JS bundle lists every REST route the UI knows:
+1. Run the suite from the repo root. `KEPLER_SERVER_ROOT` names a copy of the
+   build's server tree, the directory that holds `VERSION`, `bin/node`, and
+   `server/index.js`:
 
    ```bash
-   API="http://$(cat ~/.kepler-server/data/server.host):$(cat ~/.kepler-server/data/server.port)"
-   for JS in $(curl -s "$API/" | grep -o 'src="[^"]*\.js"' | sed 's/src="//;s/"//'); do
-     curl -s "$API$JS" | grep -oE 'path:`/[-a-z]+[/-a-z]*`' | sort -u
-   done
+   export KEPLER_SERVER_ROOT=<copy of the server tree>
+   MUX_HOSTS=kepler npm run test:integration
    ```
 
-4. Never assume a create-body field worked — extra fields are silently
-   ignored (the label and model on `/agent/sessions`). Verify with the
-   corresponding GET or set them through their own endpoint.
+   Each lab test starts its own server on a free loopback port, with a
+   temporary data directory and `HOME`, and removes them at the end. Check that
+   the output has `lab tree VERSION` with the build you mean to test, and
+   `ran on lab` for the flows. `ran on fake` is not evidence about Kepler. The
+   run makes these live calls:
+
+   | Test | Operations |
+   |---|---|
+   | `KEPLER_SERVER_ROOT lab test` | `GET /terminal/list`, also with a foreign `Origin` (401); `POST /terminal/start` and `/terminal/input`; `GET /terminal/buffer` (404); the `/ws` place-text read, which must return the start line |
+   | `flow close on kepler` | `POST /terminal/close`: the closed place is no longer open in `GET /terminal/list` |
+   | `flow wake on kepler` | `POST /agent/sessions`, `/agent/rename-session`, and `/agent/send-prompt`; `GET /agent/sessions` for the label |
+   | `flow grillPlace on kepler` | the same, plus `POST /agent/session-config-option` (only that it answers without an error) |
+
+   The run does not call `/terminal/resize`, `DELETE /agent/session`, or
+   `GET /agent/session-history`, and does not check every field listed above.
+   Use steps 2 and 3 for those and for a new endpoint.
+2. Find the operation in the route table. In build 0.28.0 the table is in the
+   minified `server/main.js`, keyed by operation name, and an entry lists the
+   body or query keys:
+
+   ```bash
+   grep -aoE 'renameSession:[^}]*}' "$KEPLER_SERVER_ROOT/server/main.js"
+   ```
+
+   An entry without a `path` gets one built from its group and name:
+   `renameSession` in `agent` is `/agent/rename-session`. So search for the
+   operation name, not the path. A path missing from the server's or the web
+   app's bundle does not show that the route is gone.
+3. Make one live call on a throwaway server. From the repo root, with the
+   `fetch` changed to the call under test:
+
+   ```bash
+   node --input-type=module -e '
+   import { ownTempRoot } from "./skills/software-factory/harness/isolated_env.mjs";
+   import { createKeplerTask, startThrowawayKepler } from "./skills/software-factory/integration/kepler_lab.mjs";
+   ownTempRoot();
+   const lab = await startThrowawayKepler(process.env.KEPLER_SERVER_ROOT);
+   try {
+     const api = `http://${lab.ready.host}:${lab.ready.port}`;
+     const { flags } = await createKeplerTask(api, "probe");
+     const response = await fetch(`${api}/terminal/start`, {
+       method: "POST",
+       headers: { "content-type": "application/json" },
+       body: JSON.stringify({ ...flags, label: "probe" }),
+     });
+     console.log(response.status, await response.text());
+   } finally {
+     await lab.stop();
+   }'
+   ```
+
+   The agent CLIs on this server are stubs, so it cannot show a real agent's
+   models or effort levels.
+4. Read the answer:
+   - In build 0.28.0, an unknown path under `/api/`, `/git/`, `/agent/`,
+     `/sync/`, `/terminal/`, or `/tunnel/` gets a JSON 404,
+     `{"error":"Not Found"}`, as `GET /terminal/buffer` does. Any other unknown
+     path goes to the web app: its HTML with a 200, or a plain-text 404 when
+     the path has a file extension. The prefixes and the web app rule were read
+     in `server/main.js`; the `/terminal/buffer` 404 was a live call.
+   - The error for a minimal body can name a required field ("Unknown adapter:
+     undefined" → `adapterId`; "requires non-empty worktreePath" →
+     `worktreePath`; both seen on 0.12.0). It does not always: see
+     `POST /terminal/start` above.
+   - A 200 does not show that a body field worked. Extra fields are silently
+     ignored (the label and model on `/agent/sessions`). Verify with the
+     corresponding GET, or set them through their own endpoint.
 
 ## Pinned-model effort caps — probed
 
@@ -124,8 +187,9 @@ Observed:
   (mimo) and `--thinking xhigh` (muse) reports `"thinkingLevel":"high"` and
   `"thinkingLevel":"xhigh"` — the pinned level is accepted exactly.
 
-**Probe B — Kepler config options (corroboration, recipe above).** A scratch
-opencode session, model set, then deleted:
+**Probe B — Kepler config options (corroboration).** A scratch opencode
+session, model set, then deleted. The recipe above cannot repeat this probe,
+because its agents are stubs:
 
 - `muse-spark-1.3-contributor` — after the model set, the `effort` option's
   `options` are `["minimal","low","medium","high","xhigh"]`; setting
