@@ -139,17 +139,35 @@ export function statusSpawnOn({ apiBase, ids, worktreePath }) {
  * Run one pass of a typed shell loop (the status script's) with `env`, as a
  * place's shell would: its closing `sleep` ends the shell. Asynchronous,
  * because the loop asks this same process for the terminal list.
+ *
+ * The pass leads its own process group, so `stop`, which also runs after
+ * `timeoutMs`, ends the readers it started with it. `ended` resolves once the
+ * pass and every process holding its output are gone.
  */
-function runLoopPass(loop, env, onOutput) {
+function runLoopPass(loop, env, timeoutMs, onOutput) {
   const child = spawn("bash", ["-c", `sleep() { exit 0; }\n${loop}`], {
     env: isolateEnv({ ...process.env, ...env }),
     stdio: ["ignore", "pipe", "pipe"],
+    detached: true,
   });
+  const stop = () => {
+    try {
+      process.kill(-child.pid, "SIGKILL");
+    } catch {} // It ended first.
+  };
+  const limit = setTimeout(stop, timeoutMs);
   let stdout = "";
   let stderr = "";
   child.stdout.on("data", (chunk) => (stdout += chunk));
   child.stderr.on("data", (chunk) => (stderr += chunk));
-  child.on("close", () => onOutput(`${stdout}${stderr}`.replace(/\r?\n/g, "\r\n")));
+  const ended = new Promise((resolve) => {
+    child.on("close", () => {
+      clearTimeout(limit);
+      onOutput(`${stdout}${stderr}`.replace(/\r?\n/g, "\r\n"));
+      resolve();
+    });
+  });
+  return { stop, ended };
 }
 
 /** Extract the standalone sentinel line the wrapper prints from an injected input. */
@@ -185,8 +203,9 @@ function runAcpTurn(adapterId, { cwd, prompt }, env) {
  * `replayFor(scrollback)` maps a terminal's scrollback to the text the attach
  * result replays on its screen; a test passes `() => ""` to keep the sentinel unseen.
  * `execute` runs injected scripts and prompted agents with `terminalEnv`.
+ * A typed loop's pass is ended after `passTimeoutMs`, and by `close`.
  *
- * @param {{ terminalId?: string, sessionId?: string, anchor?: Object|null, terminalEnv?: Object, execute?: boolean, replayFor?: (scrollback: string) => string }} options
+ * @param {{ terminalId?: string, sessionId?: string, anchor?: Object|null, terminalEnv?: Object, execute?: boolean, passTimeoutMs?: number, replayFor?: (scrollback: string) => string }} options
  * @returns {Promise<{ apiBase: string, calls: Array<Object>, inputs: Array<Object>, attaches: Array<string>, close: () => Promise<void> }>}
  */
 export async function startFakeKeplerApi({
@@ -195,6 +214,7 @@ export async function startFakeKeplerApi({
   anchor = null,
   terminalEnv = {},
   execute = false,
+  passTimeoutMs = 120_000,
   replayFor = (scrollback) => scrollback,
 } = {}) {
   const calls = [];
@@ -203,6 +223,7 @@ export async function startFakeKeplerApi({
   const scrollback = new Map();
   const terminals = [];
   const sessions = [];
+  const passes = new Set();
   let starts = 0;
 
   const server = http.createServer((request, response) => {
@@ -244,9 +265,11 @@ export async function startFakeKeplerApi({
           }
           scrollback.set(body?.terminalId, next);
           if (execute && injected.includes("while true; do")) {
-            runLoopPass(injected, terminalEnv, (output) =>
+            const pass = runLoopPass(injected, terminalEnv, passTimeoutMs, (output) =>
               scrollback.set(body.terminalId, scrollback.get(body.terminalId) + output)
             );
+            passes.add(pass);
+            pass.ended.then(() => passes.delete(pass));
           }
           return send(null);
         }
@@ -334,11 +357,14 @@ export async function startFakeKeplerApi({
     calls,
     inputs,
     attaches,
-    close: () =>
-      new Promise((resolve, reject) => {
+    close: async () => {
+      await new Promise((resolve, reject) => {
         server.close((error) => (error ? reject(error) : resolve()));
         // Undici keeps sockets alive; destroy them so close() resolves.
         server.closeAllConnections?.();
-      }),
+      });
+      for (const pass of passes) pass.stop();
+      await Promise.all([...passes].map((pass) => pass.ended));
+    },
   };
 }
