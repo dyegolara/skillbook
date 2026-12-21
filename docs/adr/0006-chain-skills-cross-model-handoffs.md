@@ -16,7 +16,9 @@ context is not independent.
   run inside a visible Kepler terminal, launched from the shared worktree
   with the packaged helper: `node "<skill-dir>/scripts/launch-stage.mjs"
   <stage> <spec> '<pointers>'`. The helper calls Kepler's local
-  terminal API (loopback HTTP, no auth), derives the terminal's
+  terminal API (loopback HTTP, no auth, as decided then; access and
+  transport are superseded by the 2026-12-21 amendment below), derives the
+  terminal's
   repo/worktree/task ids from an existing terminal on the same worktree
   (`GET /terminal/list`, preferring a chain-labeled one so the terminal
   attaches to the chain's own task) or from explicit
@@ -153,7 +155,10 @@ context is not independent.
   hard error, not a silent pass. Amended 2026-12-21, spec #359 (ticket
   #403): on Kepler the place text is read over the `/ws` connection, not
   `GET /terminal/buffer`, which answers 404 (ADR-0028 is the current rule
-  for the read). Each poll attaches to the terminal with
+  for the read). The other terminal and session calls stay on HTTP. Access
+  is conditional, not absent: Kepler accepts a loopback caller with no
+  token, which is how the helpers call it, and answers a foreign `Origin`
+  with 401 (ADR-0029). Each poll attaches to the terminal with
   `terminal.attachView` and takes the replayed scrollback from the one
   result frame, ANSI escapes stripped. The standalone-line match, the
   250 ms interval, the 5000 ms timeout and the one relaunch stand. Only a
