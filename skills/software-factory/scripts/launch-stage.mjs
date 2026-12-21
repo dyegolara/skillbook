@@ -83,7 +83,6 @@ export {
   resolveIds,
   runSessionCli,
   runSessionHelper,
-  waitForSentinel,
 } from "./host-kepler.mjs";
 export {
   SentinelTimeoutError,

@@ -8,7 +8,8 @@
  * unset). An environment that skips `isolateEnv` can open a place on the
  * operator's host and start a real agent there.
  */
-import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -27,17 +28,61 @@ export const HC_OUTSIDE_VARS = Object.freeze([
   "DBUS_SESSION_BUS_ADDRESS",
 ]);
 
+/** Pids, other than this one, whose argv or environment names `root` (Linux /proc; empty elsewhere). */
+export function processesUnder(root) {
+  let entries;
+  try {
+    entries = readdirSync("/proc").filter((name) => /^\d+$/.test(name) && Number(name) !== process.pid);
+  } catch {
+    return [];
+  }
+  return entries.filter((pid) => {
+    try {
+      return ["cmdline", "environ"].some((file) => readFileSync(`/proc/${pid}/${file}`, "latin1").includes(root));
+    } catch {
+      return false;
+    }
+  });
+}
+
 /**
- * Give this process, and every child it starts, a temp directory of its own,
- * removed when the process exits, passing or failing. Launch scripts, logs,
- * stub roots, and handoffs all land there, so nothing needs its own cleanup.
+ * Kill every process that names the throwaway directory `root`, until none is
+ * left. Synchronous, so an exit handler can run it. `pkill` covers a system
+ * with no /proc.
+ */
+export function killProcessesUnder(root) {
+  for (let round = 0; round < 10; round += 1) {
+    spawnSync("pkill", ["-KILL", "-f", root], { env: isolateEnv(process.env, root) });
+    const left = processesUnder(root);
+    if (left.length === 0) break;
+    for (const pid of left) {
+      try {
+        process.kill(Number(pid), "SIGKILL");
+      } catch {}
+    }
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 100);
+  }
+}
+
+/**
+ * Give this process, and every child it starts, a temp directory of its own.
+ * When the process exits, passing, failing, or on SIGINT or SIGTERM, every
+ * process still running under that directory is killed and the directory is
+ * removed. Launch scripts, logs, stub roots, handoffs, and the labs' roots all
+ * land there, so nothing needs its own cleanup.
  * Call it before the first temp file is made. The name is short because the
  * labs' Unix socket paths sit below it.
  */
 export function ownTempRoot() {
   const root = mkdtempSync(join(tmpdir(), "mux-"));
   process.env.TMPDIR = root;
-  process.once("exit", () => rmSync(root, { recursive: true, force: true, maxRetries: 5 }));
+  process.once("exit", () => {
+    killProcessesUnder(root);
+    rmSync(root, { recursive: true, force: true, maxRetries: 5 });
+  });
+  // A signal's default action ends the process without its `exit` event.
+  process.once("SIGINT", () => process.exit(130));
+  process.once("SIGTERM", () => process.exit(143));
 }
 
 /** `HOME` and the XDG dirs under `home`, created. The caller owns removing `home`. */

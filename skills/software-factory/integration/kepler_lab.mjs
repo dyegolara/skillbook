@@ -9,14 +9,17 @@
  * back to the login home from the password database, not `HOME`: an adapter
  * left unpointed reads the operator's agent sessions and can write into
  * that home. Every agent-home variable the server honors points into the root.
+ * The server also runs the agent CLIs it finds on `PATH`, for their version at
+ * least, so stubs for all of them come first there.
  */
 import { spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
-import { isolateEnv } from "../harness/isolated_env.mjs";
+import { isolateEnv, killProcessesUnder } from "../harness/isolated_env.mjs";
+import { writeExitStub, writeStubGrok } from "../harness/stub-grok.mjs";
 import { sleep } from "../scripts/host-place.mjs";
 import { requestJson } from "../scripts/host-kepler.mjs";
 
@@ -33,27 +36,29 @@ const AGENT_HOME_VARS = Object.freeze([
   "PI_CODING_AGENT_DIR",
 ]);
 
-/** Pids whose argv or environment names `root` (Linux /proc; empty elsewhere). */
-function processesUnder(root) {
-  let entries;
-  try {
-    entries = readdirSync("/proc").filter((name) => /^\d+$/.test(name) && Number(name) !== process.pid);
-  } catch {
-    return [];
-  }
-  return entries.filter((pid) => {
-    try {
-      return ["cmdline", "environ"].some((file) => readFileSync(`/proc/${pid}/${file}`, "latin1").includes(root));
-    } catch {
-      return false;
-    }
-  });
+/** The agent CLIs the server looks for on `PATH`, by binary name (0.28.0). */
+const AGENT_BINARIES = Object.freeze([
+  "agy",
+  "auggie",
+  "claude",
+  "codex",
+  "copilot",
+  "cursor-agent",
+  "grok",
+  "opencode",
+  "pi",
+]);
+
+/** A directory with a stub for each of those: the suite's own `grok`, and one that fails for the rest. */
+function writeAgentStubs(root) {
+  for (const name of AGENT_BINARIES) writeExitStub(root, name);
+  return writeStubGrok(root);
 }
 
 /**
  * @param {string} serverRoot the lab tree
  * @param {{ env?: Object }} [options] extra variables for the server, and so for
- *   every place it opens (a flow passes the stub agent's `PATH` this way)
+ *   every place it opens (a flow passes its stub `gh` and handoff path this way)
  * @returns {Promise<{ root: string, dataDir: string, ready: { host: string, port: number }, stop: () => Promise<void> }>}
  */
 export async function startThrowawayKepler(serverRoot, { env = {} } = {}) {
@@ -64,6 +69,7 @@ export async function startThrowawayKepler(serverRoot, { env = {} } = {}) {
   for (const dir of Object.values(agentHomes)) mkdirSync(dir, { recursive: true });
   // The server refuses an agent launch whose env names its install tree.
   const { KEPLER_SERVER_ROOT: _tree, ...inherited } = { ...process.env, ...env };
+  const path = `${writeAgentStubs(root)}:${inherited.PATH}`;
   const node = join(serverRoot, "bin/node");
   let child;
   try {
@@ -83,7 +89,7 @@ export async function startThrowawayKepler(serverRoot, { env = {} } = {}) {
       {
         // The server unpacks its place runtime under $HOME; a throwaway HOME keeps
         // it out of the operator's home.
-        env: isolateEnv({ ...inherited, ...agentHomes }, home),
+        env: isolateEnv({ ...inherited, ...agentHomes, PATH: path }, home),
         stdio: ["ignore", "pipe", "pipe"],
       }
     );
@@ -102,17 +108,7 @@ export async function startThrowawayKepler(serverRoot, { env = {} } = {}) {
       child.kill("SIGKILL");
       await exited;
     }
-    for (let round = 0; round < 10; round += 1) {
-      spawnSync("pkill", ["-KILL", "-f", root]);
-      const left = processesUnder(root);
-      if (left.length === 0) break;
-      for (const pid of left) {
-        try {
-          process.kill(Number(pid), "SIGKILL");
-        } catch {}
-      }
-      await sleep(300);
-    }
+    killProcessesUnder(root);
     rmSync(root, { recursive: true, force: true });
   };
 

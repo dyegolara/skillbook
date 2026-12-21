@@ -15,7 +15,7 @@ export function writeFakeHc(dir, { space, tab, readText }) {
   writeFileSync(
     hc,
     `#!/usr/bin/env node
-import { appendFileSync } from "node:fs";
+const { appendFileSync } = require("node:fs");
 const argv = process.argv.slice(2);
 appendFileSync(process.env.FAKE_HC_LOG, JSON.stringify(argv) + "\\n");
 const command = argv[0];

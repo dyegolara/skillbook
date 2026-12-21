@@ -8,16 +8,9 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { AGENT_COMMANDS } from "./agent-commands.mjs";
-import { confirmStarted } from "./host-place.mjs";
+import { confirmStarted, sleep } from "./host-place.mjs";
+import { readTerminalPlaceText } from "./kepler-ws-place-text.mjs";
 import {
-  SentinelTimeoutError,
-  sentinelSeen,
-  sleep,
-} from "./host-place.mjs";
-import { PLACE_TEXT_TIMEOUT, readTerminalPlaceText } from "./kepler-ws-place-text.mjs";
-import {
-  VERIFY_MAX_RELAUNCHES,
-  VERIFY_POLL_INTERVAL_MS,
   VERIFY_TIMEOUT_MS,
   agentEnvironment,
   buildSlotCommand,
@@ -52,47 +45,6 @@ export function keplerAdapterId(agent, consequence) {
     throw error;
   }
   return adapterId;
-}
-
-
-/**
- * Poll the place text over `/ws` until the executed sentinel appears, then
- * return it. Kepler has no buffer route on 0.27.0 or 0.28.0 (ADR-0028), so the
- * `/ws` attach result is the only place-text read.
- * The first read is immediate; each later read follows one poll interval, up
- * to the timeout's worth of polls. A timed-out wait throws
- * `SentinelTimeoutError` — the one failure the helper's post-injection check
- * treats as a wedge.
- * Every other failure (attach error, socket failure, a result with no replay
- * text) is a hard error and propagates.
- */
-export async function waitForSentinel({
-  apiBase,
-  WebSocketImpl,
-  terminalId,
-  sentinel,
-  timeoutMs = VERIFY_TIMEOUT_MS,
-  pollIntervalMs = VERIFY_POLL_INTERVAL_MS,
-  sleepImpl = sleep,
-  relaunched = false,
-}) {
-  const polls = Math.max(1, Math.ceil(timeoutMs / pollIntervalMs));
-  const deadline = Date.now() + timeoutMs;
-  for (let poll = 0; poll < polls; poll += 1) {
-    if (poll > 0) await sleepImpl(pollIntervalMs);
-    const remainingMs = deadline - Date.now();
-    if (remainingMs <= 0) break;
-    let text;
-    try {
-      text = await readTerminalPlaceText({ apiBase, terminalId, WebSocketImpl, timeoutMs: remainingMs });
-    } catch (error) {
-      // The read had all the time this wait had left, so its timeout is the wait's.
-      if (error.code === PLACE_TEXT_TIMEOUT) break;
-      throw error;
-    }
-    if (sentinelSeen(text, sentinel)) return text;
-  }
-  throw new SentinelTimeoutError({ terminalId, sentinel, timeoutMs, relaunched });
 }
 
 export function readKeplerApiBase({ dataDir = KEPLER_DATA_DIR } = {}) {
