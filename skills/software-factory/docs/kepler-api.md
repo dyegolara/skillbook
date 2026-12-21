@@ -1,32 +1,39 @@
 # Kepler local API — the endpoints the pack wraps
 
-The Kepler server exposes a plain HTTP API on loopback, no auth. The helpers
-read its address from `~/.kepler-server/data/server.host` and `server.port`
-(`readKeplerApiBase()` in
+The Kepler server exposes an HTTP API on loopback, plus a `/ws` connection.
+Access is conditional: a loopback caller with no token and no cross-site
+`Origin` header is accepted, and a foreign `Origin` gets 401
+([ADR 0029](../../../docs/adr/0029-lab-probes-use-a-throwaway-server.md)). The
+helpers send no token. They read the server's address from
+`~/.kepler-server/data/server.host` and `server.port` (`readKeplerApiBase()` in
 [`../scripts/launch-stage.mjs`](../scripts/launch-stage.mjs)). This surface
 is internal to Kepler, not a published contract: everything below was verified
-by probe (2026-10-08/10, build 0.12.0); re-verify with the probe
-recipe when Kepler's build moves.
+by probe (2026-10-08/10, build 0.12.0, except where an entry names a later
+build or an ADR); re-verify with the probe recipe when Kepler's build moves.
 
 ## Terminal API — `launch-stage.mjs`
 
 - `GET /terminal/list` → array of terminals; each carries `id`, `label`,
   `worktreePath`, `repoId`, `worktreeId`, `taskId`, `exited`, `closing`,
   `lastActiveAt`. The id source for new terminals.
-- `POST /terminal/start` — body: `repoId`, `worktreeId`, `taskId`,
-  `worktreePath` (all four required) plus `label`, `shell`, `cols`, `rows`
-  (optional) → `{terminalId}`. A missing id gives a SQLite binding error;
-  inconsistent ids give "Worktree … does not belong to task …".
+- `POST /terminal/start` — body: `taskId` (an existing task), `worktreeId` and
+  `repoId`, plus `label`, `shell`, `cols`, `rows` (optional) → `{terminalId}`.
+  `worktreeId` and `repoId` may both be the empty string: the call answers 200
+  and the terminal opens in the task's folder. The helpers also send
+  `worktreePath`; the server ignores it. An empty body gives a 500 with a
+  SQLite binding error, because the server looks up `taskId`; inconsistent ids
+  give "Worktree … does not belong to task …". The recording is in
+  [ADR 0028](../../../docs/adr/0028-kepler-place-text-is-read-over-the-connection.md).
 - `POST /terminal/input` — body `{terminalId, input}` — types into the
   terminal's bash (a real PTY). Append `\n` to run the line.
   When the caller supplies the selected provider's key, `launch-stage.mjs`
   checks the terminal's inherited value with a random-nonce HMAC before the
   retry wrapper runs. The input carries only the one-use proof, never the key;
   a mismatch closes the terminal and stops the launch.
-- Place text (the scrollback) is read over the `/ws` connection, not over
-  HTTP. Send `terminal.attachView` with a fresh `requestId` and `viewId`; the
-  `terminal.attachView.result` frame for that `requestId` carries the
-  replayed scrollback as one string at `data.attachment.replay.data`, raw
+- Place text (a bounded tail of the scrollback) is read over the `/ws`
+  connection, not over HTTP. Send `terminal.attachView` with a fresh
+  `requestId` and `viewId`; the `terminal.attachView.result` frame for that
+  `requestId` carries the replayed scrollback as one string at `data.attachment.replay.data`, raw
   text with ANSI escapes (strip them before grepping). The full wire contract
   and stop rule are in
   [ADR 0028](../../../docs/adr/0028-kepler-place-text-is-read-over-the-connection.md).
