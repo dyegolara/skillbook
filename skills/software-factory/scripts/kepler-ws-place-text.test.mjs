@@ -100,6 +100,19 @@ test("a socket that closes before the attach result is a hard error", async () =
   );
 });
 
+/** The reader as the status loop runs it. `killed` means it was still alive after 10 s. */
+function runReader(apiBase, terminalId) {
+  const script = fileURLToPath(new URL("./kepler-ws-place-text.mjs", import.meta.url));
+  return new Promise((resolve) => {
+    execFile(
+      process.execPath,
+      [script, apiBase, terminalId],
+      { env: isolateEnv(process.env), timeout: 10_000 },
+      (error, stdout, stderr) => resolve({ code: error?.code ?? 0, killed: error?.killed ?? false, stdout, stderr })
+    );
+  });
+}
+
 test("run directly, the reader prints the place text for the status loop", async () => {
   const api = await startFakeKeplerApi({ terminalId: "t-cli" });
   try {
@@ -108,12 +121,7 @@ test("run directly, the reader prints the place text for the status loop", async
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ terminalId: "t-cli", input: "\u001b[31mFAILED: chain #55 dev-flow gave up\u001b[0m\r\n" }),
     });
-    const script = fileURLToPath(new URL("./kepler-ws-place-text.mjs", import.meta.url));
-    const result = await new Promise((resolve) => {
-      execFile(process.execPath, [script, api.apiBase, "t-cli"], { env: isolateEnv(process.env) }, (error, stdout, stderr) =>
-        resolve({ code: error?.code ?? 0, stdout, stderr })
-      );
-    });
+    const result = await runReader(api.apiBase, "t-cli");
     assert.equal(result.code, 0, result.stderr);
     assert.equal(result.stdout, "FAILED: chain #55 dev-flow gave up\r\n");
   } finally {
@@ -228,4 +236,13 @@ test("a timed-out read drops its socket: nothing keeps the process alive when th
   });
   assert.match(result.stdout, /Timed out reading place text/);
   assert.equal(result.killed, false, "the process ended by itself");
+});
+
+test("run directly against a server that upgrades and stays silent, the reader exits nonzero at its timeout", async (t) => {
+  const { apiBase } = await startRawServer(t, () => {});
+  const result = await runReader(apiBase, "t1");
+  assert.equal(result.killed, false, "the process ended by itself");
+  assert.equal(result.code, 1);
+  assert.match(result.stderr, /Timed out reading place text for terminal t1 within 5000ms/);
+  assert.equal(result.stdout, "");
 });
