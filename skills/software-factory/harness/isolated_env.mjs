@@ -66,23 +66,28 @@ export function killProcessesUnder(root) {
 
 /**
  * Give this process, and every child it starts, a temp directory of its own.
- * When the process exits, passing, failing, or on SIGINT or SIGTERM, every
- * process still running under that directory is killed and the directory is
- * removed. Launch scripts, logs, stub roots, handoffs, and the labs' roots all
- * land there, so nothing needs its own cleanup.
+ * When the process exits, passing, failing, on SIGINT or SIGTERM, or because
+ * nobody reads its output any more, every process still running under that
+ * directory is killed and the directory is removed. Launch scripts, logs, stub
+ * roots, handoffs, and the labs' roots all land there, so nothing needs its own
+ * cleanup.
  * Call it before the first temp file is made. The name is short because the
  * labs' Unix socket paths sit below it.
  */
 export function ownTempRoot() {
+  // A signal's default action ends the process without its `exit` event. The
+  // handlers stay on, so a second signal cannot end the cleanup.
+  process.on("SIGINT", () => process.exit(130));
+  process.on("SIGTERM", () => process.exit(143));
+  // An interrupted test runner exits first. The next write to its closed pipe
+  // would end this process with code 7 and, again, no `exit` event.
+  for (const stream of [process.stdout, process.stderr]) stream.on("error", () => process.exit(1));
   const root = mkdtempSync(join(tmpdir(), "mux-"));
   process.env.TMPDIR = root;
   process.once("exit", () => {
     killProcessesUnder(root);
     rmSync(root, { recursive: true, force: true, maxRetries: 5 });
   });
-  // A signal's default action ends the process without its `exit` event.
-  process.once("SIGINT", () => process.exit(130));
-  process.once("SIGTERM", () => process.exit(143));
 }
 
 /** `HOME` and the XDG dirs under `home`, created. The caller owns removing `home`. */
