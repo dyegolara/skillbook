@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -29,7 +29,9 @@ import {
   runGrillFixture,
   runLaunchFixture,
 } from "./harness/run_fixture.mjs";
-import { writeStubGrok } from "./harness/stub-grok.mjs";
+import { startFakeKeplerApi, statusSpawnOn } from "./harness/fake_kepler_api.mjs";
+import { writeExitStub, writeStubGrok } from "./harness/stub-grok.mjs";
+import { openStatusPlace } from "./scripts/open-status-place.mjs";
 import { decodeOneFrame, encodeTextFrame } from "./harness/kepler_fake_ws.mjs";
 
 // The fixture harness is the end-to-end behavior proof (spec #160, testing
@@ -414,4 +416,41 @@ test("the fake /ws codec consumes a control frame instead of stalling the text b
   assert.equal(first.opcode, 0x8);
   const second = decodeOneFrame(buffer.subarray(first.total));
   assert.equal(second.payload.toString("utf8"), "after");
+});
+
+test("the Kepler status place lists a failed stage it reads over /ws", async () => {
+  const root = mkdtempSync(join(tmpdir(), "skillbook-status-"));
+  const api = await startFakeKeplerApi();
+  const { ids, worktreePath } = FIXTURE;
+  const post = async (path, body) =>
+    (await fetch(`${api.apiBase}${path}`, { method: "POST", body: JSON.stringify(body) })).json();
+  try {
+    const stage = await post("/terminal/start", { ...ids, worktreePath, label: "chain #164: dev-flow" });
+    await post("/terminal/input", {
+      terminalId: stage.terminalId,
+      input: "\r\nFAILED: chain #164 dev-flow gave up after 5 attempts\r\n",
+    });
+    await openStatusPlace({
+      spec: "164",
+      deps: { env: {}, apiBase: api.apiBase, worktreePath, statusSpawn: statusSpawnOn({ apiBase: api.apiBase, ids, worktreePath }) },
+    });
+    const list = await (await fetch(`${api.apiBase}/terminal/list`)).json();
+    const status = list.find((entry) => entry.label === "chain #164: status");
+    assert.ok(status, "the script opened the labelled status place");
+
+    // One pass of the loop the script typed into that place; `sleep` ends it, `gh` stays off the network.
+    const loop = api.inputs.find((entry) => entry.terminalId === status.id).input;
+    const bin = writeExitStub(root, "gh", 0);
+    const child = spawn("bash", ["-c", `sleep() { exit 0; }\ncd() { :; }\n${loop}`], {
+      env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, TERM: "dumb" },
+      stdio: ["ignore", "pipe", "ignore"],
+    });
+    let output = "";
+    child.stdout.on("data", (chunk) => (output += chunk));
+    await new Promise((resolve) => child.on("close", resolve));
+    assert.match(output, /-- failed stages:\n  chain #164: dev-flow\n/);
+  } finally {
+    await api.close();
+    rmSync(root, { recursive: true, force: true });
+  }
 });

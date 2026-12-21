@@ -13,7 +13,7 @@ import { chmodSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 /** Write an executable named `grok` that writes the handoff file and exits 0. */
-export function writeStubGrok(dir, { handoffPathEnv = "STUB_AGENT_HANDOFF_PATH" } = {}) {
+export function writeStubGrok(dir) {
   const bin = join(dir, "bin");
   mkdirSync(bin, { recursive: true });
   const grok = join(bin, "grok");
@@ -21,7 +21,7 @@ export function writeStubGrok(dir, { handoffPathEnv = "STUB_AGENT_HANDOFF_PATH" 
     grok,
     `#!/usr/bin/env node
 import { writeFileSync } from "node:fs";
-const path = process.env[${JSON.stringify(handoffPathEnv)}];
+const path = process.env.STUB_AGENT_HANDOFF_PATH;
 const handoff = () => path && writeFileSync(path, "# stub agent handoff\\n", "utf8");
 if (process.argv[2] !== "agent" || process.argv[3] !== "stdio") {
   handoff();

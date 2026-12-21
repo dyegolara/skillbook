@@ -7,18 +7,16 @@ import { existsSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, test } from "node:test";
-import { runLaunchFixture } from "../harness/run_fixture.mjs";
-import { hcRecordingFixture } from "./flow_scenarios.mjs";
-import { stageSentinel } from "../scripts/launch-stage.mjs";
 import { spawn as nodeSpawn } from "node:child_process";
-import { launchStage } from "../scripts/launch-stage.mjs";
+import { runLaunchFixture } from "../harness/run_fixture.mjs";
+import { launchStage, stageSentinel } from "../scripts/launch-stage.mjs";
 import { sentinelSeen, sleep, stripAnsi } from "../scripts/host-place.mjs";
 import { findHcPlaceByTitle, hcClose, hcRead } from "../scripts/host-hc.mjs";
 import { FIXTURE } from "../harness/fixture_data.mjs";
-import { FLOW_NAMES, flowHostKind, runFlow } from "./flow_scenarios.mjs";
-import { startThrowawayKepler } from "./kepler_lab.mjs";
+import { FLOW_NAMES, flowHostKind, hcRecordingFixture, runFlow } from "./flow_scenarios.mjs";
+import { closeKeplerTerminal, createKeplerTask, startThrowawayKepler } from "./kepler_lab.mjs";
 import { reachApi, readKeplerApiBase, waitForSentinel } from "../scripts/host-kepler.mjs";
-import { buildStubChainEnv, parseMuxHosts, throwawayHcHome } from "./mux_hosts.mjs";
+import { INTEGRATION_SPEC, buildStubChainEnv, parseMuxHosts, throwawayHcHome } from "./mux_hosts.mjs";
 import { startThrowawayHc } from "./hc_lab.mjs";
 
 const HOSTS = parseMuxHosts();
@@ -29,7 +27,6 @@ function skipUnselected(t, host) {
   t.skip(`${host} not in the mux filter`);
   return true;
 }
-const SPEC = "359";
 
 describe("mux integration", { concurrency: 1 }, () => {
   test("mux filter default is hc, kepler, and none", () => {
@@ -43,8 +40,6 @@ describe("mux integration", { concurrency: 1 }, () => {
     assert.deepEqual(parseMuxHosts({ MUX_HOSTS: "kepler" }), ["kepler"]);
     assert.deepEqual(parseMuxHosts({ MUX_HOSTS: "none" }), ["none"]);
     assert.deepEqual(parseMuxHosts({ MUX_HOSTS: " none, hc " }), ["none", "hc"]);
-    assert.deepEqual(parseMuxHosts({ MUX_HOST: "kepler" }), ["kepler"]);
-    assert.deepEqual(parseMuxHosts({ MUX_HOSTS: "hc", MUX_HOST: "kepler" }), ["hc"]);
   });
 
   test("mux filter rejects a host it does not know", () => {
@@ -66,7 +61,7 @@ describe("mux integration", { concurrency: 1 }, () => {
     if (skipUnselected(t, "kepler")) return;
     const handoff = join(tmpdir(), `handoff-kepler-${process.pid}.md`);
     const { env } = buildStubChainEnv({ handoffPath: handoff });
-    const out = await runLaunchFixture({ stage: "dev-flow", env, terminalEnv: env });
+    const out = await runLaunchFixture({ stage: "dev-flow", env, terminalEnv: env, execute: true });
     assert.equal(out.error, null);
     assert.equal(out.result?.path, "api");
     assert.ok(out.calls.some((call) => call.method === "POST" && call.path === "/terminal/start"));
@@ -103,29 +98,22 @@ describe("mux integration", { concurrency: 1 }, () => {
       assert.equal(foreign.status, 401);
       t.diagnostic("GET /terminal/list -> 200; with a foreign Origin -> 401");
 
-      // An empty data directory has no task, so a place needs one first (ADR-0028).
-      const task = await post("/api/tasks", { name: "skillbook lab", prompt: "", projectId: null, worktrees: [] });
-      assert.equal(task.status, 200);
-      const { id: taskId, folderPath } = await task.json();
+      const { flags, worktreePath: folderPath } = await createKeplerTask(apiBase, "skillbook lab");
       t.diagnostic("POST /api/tasks -> 200");
 
-      const reached = await reachApi({
-        dataDir: lab.dataDir,
-        worktreePath: folderPath,
-        flags: { taskId, worktreeId: "", repoId: "" },
-      });
+      const reached = await reachApi({ dataDir: lab.dataDir, worktreePath: folderPath, flags });
       assert.equal(reached.ok, true);
       const started = await post("/terminal/start", {
         ...reached.ids,
         worktreePath: folderPath,
-        label: `chain #${SPEC}: lab`,
+        label: `chain #${INTEGRATION_SPEC}: lab`,
       });
       assert.equal(started.status, 200);
       ({ terminalId } = await started.json());
       assert.ok(terminalId);
       t.diagnostic("POST /terminal/start on the task -> 200");
 
-      const sentinel = stageSentinel(SPEC, "dev-flow");
+      const sentinel = stageSentinel(INTEGRATION_SPEC, "dev-flow");
       assert.equal((await post("/terminal/input", { terminalId, input: `echo '${sentinel}'\r` })).status, 200);
 
       const buffer = await fetch(`${apiBase}/terminal/buffer?terminalId=${encodeURIComponent(terminalId)}`);
@@ -136,13 +124,7 @@ describe("mux integration", { concurrency: 1 }, () => {
       assert.ok(sentinelSeen(text, sentinel));
       t.diagnostic(`/ws read on the place returned ${text.length} chars holding the start line "${sentinel}"`);
     } finally {
-      if (terminalId) {
-        await fetch(`${apiBase}/terminal/close`, {
-          method: "POST",
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify({ terminalId }),
-        }).catch(() => {});
-      }
+      if (terminalId) await closeKeplerTerminal(apiBase, terminalId).catch(() => {});
       await lab.stop();
     }
   });
@@ -156,7 +138,7 @@ describe("mux integration", { concurrency: 1 }, () => {
     try {
       const result = await launchStage({
         stage: "dev-flow",
-        spec: SPEC,
+        spec: INTEGRATION_SPEC,
         pointers: FIXTURE.pointers,
         flags: FIXTURE.ids,
         deps: {
@@ -191,7 +173,7 @@ describe("mux integration", { concurrency: 1 }, () => {
 
       const launched = await launchStage({
         stage: "dev-flow",
-        spec: SPEC,
+        spec: INTEGRATION_SPEC,
         pointers: FIXTURE.pointers,
         flags: FIXTURE.ids,
         deps: { ...deps, keplerReadable: async () => false },
@@ -200,7 +182,7 @@ describe("mux integration", { concurrency: 1 }, () => {
       assert.equal(launched.reused, false);
       assert.equal(launched.missingSpace, false);
       const text = stripAnsi(await hcRead(launched.terminalId, deps));
-      assert.ok(sentinelSeen(text, stageSentinel(SPEC, "dev-flow")), "the place shows the start line");
+      assert.ok(sentinelSeen(text, stageSentinel(INTEGRATION_SPEC, "dev-flow")), "the place shows the start line");
 
       const found = await findHcPlaceByTitle({ label: launched.label, worktreePath, deps });
       assert.equal(found?.placeId, launched.terminalId);
@@ -227,7 +209,7 @@ describe("mux integration", { concurrency: 1 }, () => {
     const { env } = buildStubChainEnv({ handoffPath: handoff });
     const result = await launchStage({
       stage: "dev-flow",
-      spec: SPEC,
+      spec: INTEGRATION_SPEC,
       pointers: FIXTURE.pointers,
       flags: FIXTURE.ids,
       deps: {
@@ -240,7 +222,7 @@ describe("mux integration", { concurrency: 1 }, () => {
     });
     assert.equal(result.path, "none");
     const log = readFileSync(result.log, "utf8");
-    assert.match(log, new RegExp(stageSentinel(SPEC, "dev-flow")));
+    assert.match(log, new RegExp(stageSentinel(INTEGRATION_SPEC, "dev-flow")));
     assert.ok(existsSync(handoff));
   });
 
