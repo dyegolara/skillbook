@@ -307,7 +307,7 @@ export function buildRetryWrapper(
       `--agent "$chain_agent" --outcome "$chain_outcome";`,
   ].join("");
   return (
-    `NODE_BIN="\${CHAIN_NODE:-${shellQuote(execPath)}}"; ` +
+    `NODE_BIN=\${CHAIN_NODE:-${shellQuote(execPath)}}; ` +
     `printf '%s\\n' ${shellQuote(sentinel)}; ` +
     `${assignments ? `export ${assignments}; ` : ""}` +
     `chain_slot=1; chain_total=${slots.length}; chain_outcome=0; chain_status=1; chain_reason=''; ` +

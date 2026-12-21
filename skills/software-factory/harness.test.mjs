@@ -1,5 +1,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { spawn, spawnSync } from "node:child_process";
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { DEFAULTS, PROVIDER_KEY_VARS } from "./scripts/env-defaults.mjs";
 import {
   DEFAULT_KEY_ENV,
@@ -25,6 +29,10 @@ import {
   runGrillFixture,
   runLaunchFixture,
 } from "./harness/run_fixture.mjs";
+import { startFakeKeplerApi, statusSpawnOn } from "./harness/fake_kepler_api.mjs";
+import { writeExitStub, writeStubGrok } from "./harness/stub-grok.mjs";
+import { openStatusPlace } from "./scripts/open-status-place.mjs";
+import { decodeOneFrame, encodeTextFrame } from "./harness/kepler_fake_ws.mjs";
 
 // The fixture harness is the end-to-end behavior proof (spec #160, testing
 // seam 3): a real `launchStage` / `openGrillSession` call, a controlled
@@ -356,11 +364,6 @@ test("a launch whose sentinel never shows returns promptly instead of waiting ou
 });
 
 test("stub grok answers Kepler's ACP launch and writes the handoff when the prompt arrives", async () => {
-  const { spawnSync } = await import("node:child_process");
-  const { mkdtempSync, readFileSync, existsSync, rmSync } = await import("node:fs");
-  const { tmpdir } = await import("node:os");
-  const { join } = await import("node:path");
-  const { writeStubGrok } = await import("./harness/stub-grok.mjs");
   const root = mkdtempSync(join(tmpdir(), "skillbook-stub-acp-"));
   try {
     const grok = join(writeStubGrok(root), "grok");
@@ -392,6 +395,62 @@ test("stub grok answers Kepler's ACP launch and writes the handoff when the prom
     assert.deepEqual(JSON.parse(prompted.stdout), { jsonrpc: "2.0", id: 4, result: { stopReason: "end_turn" } });
     assert.equal(readFileSync(handoff, "utf8"), "# stub agent handoff\n");
   } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("the fake /ws codec carries a 64 KiB+ text frame in the 64-bit length form", () => {
+  const text = "x".repeat(70_000);
+  const frame = encodeTextFrame(text);
+  assert.equal(frame[1], 127);
+  const decoded = decodeOneFrame(frame);
+  assert.equal(decoded.opcode, 0x1);
+  assert.equal(decoded.payload.toString("utf8"), text);
+  assert.equal(decoded.total, frame.length);
+});
+
+test("the fake /ws codec consumes a control frame instead of stalling the text behind it", () => {
+  const close = Buffer.from([0x88, 0x02, 0x03, 0xe8]);
+  const buffer = Buffer.concat([close, encodeTextFrame("after")]);
+  const first = decodeOneFrame(buffer);
+  assert.equal(first.opcode, 0x8);
+  const second = decodeOneFrame(buffer.subarray(first.total));
+  assert.equal(second.payload.toString("utf8"), "after");
+});
+
+test("the Kepler status place lists a failed stage it reads over /ws", async () => {
+  const root = mkdtempSync(join(tmpdir(), "skillbook-status-"));
+  const api = await startFakeKeplerApi();
+  const { ids, worktreePath } = FIXTURE;
+  const post = async (path, body) =>
+    (await fetch(`${api.apiBase}${path}`, { method: "POST", body: JSON.stringify(body) })).json();
+  try {
+    const stage = await post("/terminal/start", { ...ids, worktreePath, label: "chain #164: dev-flow" });
+    await post("/terminal/input", {
+      terminalId: stage.terminalId,
+      input: "\r\nFAILED: chain #164 dev-flow gave up after 5 attempts\r\n",
+    });
+    await openStatusPlace({
+      spec: "164",
+      deps: { env: {}, apiBase: api.apiBase, worktreePath, statusSpawn: statusSpawnOn({ apiBase: api.apiBase, ids, worktreePath }) },
+    });
+    const list = await (await fetch(`${api.apiBase}/terminal/list`)).json();
+    const status = list.find((entry) => entry.label === "chain #164: status");
+    assert.ok(status, "the script opened the labelled status place");
+
+    // One pass of the loop the script typed into that place; `sleep` ends it, `gh` stays off the network.
+    const loop = api.inputs.find((entry) => entry.terminalId === status.id).input;
+    const bin = writeExitStub(root, "gh", 0);
+    const child = spawn("bash", ["-c", `sleep() { exit 0; }\ncd() { :; }\n${loop}`], {
+      env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, TERM: "dumb" },
+      stdio: ["ignore", "pipe", "ignore"],
+    });
+    let output = "";
+    child.stdout.on("data", (chunk) => (output += chunk));
+    await new Promise((resolve) => child.on("close", resolve));
+    assert.match(output, /-- failed stages:\n  chain #164: dev-flow\n/);
+  } finally {
+    await api.close();
     rmSync(root, { recursive: true, force: true });
   }
 });

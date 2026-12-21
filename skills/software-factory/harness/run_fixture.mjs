@@ -78,9 +78,10 @@ export async function runLaunchFixture({
   worktreePath = FIXTURE.worktreePath,
   fetchImpl = fetch,
   terminalEnv = env,
+  execute = false,
   replayFor,
 }) {
-  const api = await startFakeKeplerApi({ terminalEnv, replayFor });
+  const api = await startFakeKeplerApi({ terminalEnv, execute, replayFor });
   const spawnCalls = [];
   const spawnImpl = (...args) => {
     spawnCalls.push(args);

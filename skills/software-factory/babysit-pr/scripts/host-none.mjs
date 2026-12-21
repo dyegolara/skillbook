@@ -46,7 +46,7 @@ export async function launchOnNone({ stage, spec, pointers, deps = {} }) {
     place,
     sentinel,
     sleepImpl: deps.sleepImpl,
-    readBuffer: async (currentPlace) => readFileSync(currentPlace.logPath, "utf8"),
+    readPlaceText: async (currentPlace) => readFileSync(currentPlace.logPath, "utf8"),
     close: async () => {},
     openPlace,
     inject,

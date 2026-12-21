@@ -3,6 +3,9 @@
 SPEC="${SPEC:?SPEC is required}"
 WORKTREE="${WORKTREE:-$(pwd)}"
 API="http://$(cat ~/.kepler-server/data/server.host):$(cat ~/.kepler-server/data/server.port)"
+# Place text comes from the /ws attach reader packaged beside this script;
+# Kepler has no buffer route (ADR-0028).
+PLACE_TEXT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/kepler-ws-place-text.mjs"
 
 # Reuse an existing live status terminal; never create a duplicate. The
 # matched entry carries the id triple, so the reuse path needs no second
@@ -62,9 +65,8 @@ while true; do
   failed=0
   while IFS=$'\t' read -r tid tlabel; do
     [ -z "$tid" ] && continue
-    buffer=$(curl -s "$API/terminal/buffer?terminalId=$tid" \
-      | jq -r 'gsub("\u001b\\[[0-9;?]*[A-Za-z]"; "")' 2>/dev/null)
-    if printf '%s\n' "$buffer" | grep -Eq "(^|[^'])FAILED: chain #$SPEC "; then
+    text=$(node "$PLACE_TEXT" "$API" "$tid" 2>/dev/null)
+    if printf '%s\n' "$text" | grep -Eq "(^|[^'])FAILED: chain #$SPEC "; then
       echo "  $tlabel"
       failed=1
     fi
@@ -75,7 +77,7 @@ while true; do
 done
 LOOP_BODY
 )
-  LOOP=$(printf 'WORKTREE=%q\nAPI=%q\nSPEC=%q\n%s' "$WORKTREE" "$API" "$SPEC" "$LOOP")
+  LOOP=$(printf 'WORKTREE=%q\nAPI=%q\nSPEC=%q\nPLACE_TEXT=%q\n%s' "$WORKTREE" "$API" "$SPEC" "$PLACE_TEXT" "$LOOP")
 
   curl -s -X POST "$API/terminal/input" -H 'content-type: application/json' \
     -d "$(jq -n --arg id "$TERMINAL_ID" --arg input "$LOOP" '{terminalId: $id, input: ($input + "\n")}')"

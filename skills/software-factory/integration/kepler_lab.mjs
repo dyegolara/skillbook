@@ -16,6 +16,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { sleep } from "../scripts/host-place.mjs";
+import { requestJson } from "../scripts/host-kepler.mjs";
 
 const READY_TIMEOUT_MS = 60_000;
 
@@ -137,4 +138,27 @@ export async function startThrowawayKepler(serverRoot, { env = {} } = {}) {
     await stop();
     throw error;
   }
+}
+
+/**
+ * Create a task on a fresh server: an empty data directory has none, so a
+ * place needs one first (ADR-0028). Returns the id flags a launch takes and
+ * the task's folder, which is the worktree its places run in.
+ */
+export async function createKeplerTask(apiBase, name) {
+  const task = await requestJson(fetch, `${apiBase}/api/tasks`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ name, prompt: "", projectId: null, worktrees: [] }),
+  });
+  return { flags: { taskId: task.id, worktreeId: "", repoId: "" }, worktreePath: task.folderPath };
+}
+
+/** `POST /terminal/close` for one place; resolves the raw response. */
+export function closeKeplerTerminal(apiBase, terminalId) {
+  return fetch(`${apiBase}/terminal/close`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ terminalId }),
+  });
 }

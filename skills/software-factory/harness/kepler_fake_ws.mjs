@@ -1,5 +1,6 @@
 /**
- * Minimal WebSocket server hooks for fake_kepler_api.mjs (RFC 6455 text frames only),
+ * Minimal WebSocket server hooks for fake_kepler_api.mjs (RFC 6455 text frames, plus
+ * the close and ping control frames),
  * and an in-process client stand-in for unit tests that inject `WebSocketImpl`.
  */
 import { createHash } from "node:crypto";
@@ -8,26 +9,37 @@ function acceptKey(secKey) {
   return createHash("sha1").update(`${secKey}258EAFA5-E914-47DA-95CA-C5AB0DC85B11`).digest("base64");
 }
 
-function encodeTextFrame(text) {
-  const payload = Buffer.from(text, "utf8");
+function encodeFrame(opcode, payload) {
   const len = payload.length;
+  let header;
   if (len < 126) {
-    const header = Buffer.alloc(2);
-    header[0] = 0x81;
+    header = Buffer.alloc(2);
     header[1] = len;
-    return Buffer.concat([header, payload]);
+  } else if (len < 0x10000) {
+    header = Buffer.alloc(4);
+    header[1] = 126;
+    header.writeUInt16BE(len, 2);
+  } else {
+    header = Buffer.alloc(10);
+    header[1] = 127;
+    header.writeBigUInt64BE(BigInt(len), 2);
   }
-  const header = Buffer.alloc(4);
-  header[0] = 0x81;
-  header[1] = 126;
-  header.writeUInt16BE(len, 2);
+  header[0] = 0x80 | opcode;
   return Buffer.concat([header, payload]);
 }
 
-function decodeOneTextFrame(buffer) {
+export function encodeTextFrame(text) {
+  return encodeFrame(0x1, Buffer.from(text, "utf8"));
+}
+
+/**
+ * One whole frame off the front of `buffer`, or null while it is incomplete.
+ * Every opcode is decoded so a close or ping frame is consumed, not left at
+ * the head of the buffer stalling the text frames behind it.
+ */
+export function decodeOneFrame(buffer) {
   if (buffer.length < 2) return null;
   const opcode = buffer[0] & 0x0f;
-  if (opcode !== 0x1) return null;
   const masked = (buffer[1] & 0x80) !== 0;
   let len = buffer[1] & 0x7f;
   let offset = 2;
@@ -36,7 +48,9 @@ function decodeOneTextFrame(buffer) {
     len = buffer.readUInt16BE(2);
     offset = 4;
   } else if (len === 127) {
-    return null;
+    if (buffer.length < 10) return null;
+    len = Number(buffer.readBigUInt64BE(2));
+    offset = 10;
   }
   let mask;
   if (masked) {
@@ -51,10 +65,7 @@ function decodeOneTextFrame(buffer) {
     for (let i = 0; i < len; i += 1) unmasked[i] = payload[i] ^ mask[i % 4];
     payload = unmasked;
   }
-  return {
-    text: payload.toString("utf8"),
-    total: offset + len,
-  };
+  return { opcode, payload, total: offset + len };
 }
 
 /**
@@ -104,10 +115,14 @@ export function attachKeplerFakeWebSocket(server, hooks) {
       socket.on("data", (chunk) => {
         buffer = Buffer.concat([buffer, chunk]);
         for (;;) {
-          const frame = decodeOneTextFrame(buffer);
+          const frame = decodeOneFrame(buffer);
           if (frame === null) break;
           buffer = buffer.subarray(frame.total);
-          messageHandler(frame.text);
+          if (frame.opcode === 0x1) messageHandler(frame.payload.toString("utf8"));
+          else if (frame.opcode === 0x8) {
+            socket.end(encodeFrame(0x8, frame.payload.subarray(0, 2)));
+            return;
+          } else if (frame.opcode === 0x9) socket.write(encodeFrame(0xa, frame.payload));
         }
       });
     } catch {
@@ -119,8 +134,9 @@ export function attachKeplerFakeWebSocket(server, hooks) {
 /**
  * A WebSocket stand-in that answers each `terminal.attachView` the way Kepler
  * does: the replayed scrollback rides in the attach result (ADR-0028).
- * `replayFor(terminalId)` returns the replay text, an `{ error }` result, or an
- * Error to raise a socket error.
+ * `replayFor(terminalId, message)` returns the replay text, an `{ error }` (or
+ * any other) result body, an Error to raise a socket error, `{ close: true }`
+ * to close before answering, or `{ frames: [...] }` to send those raw frames.
  */
 export function fakeKeplerSocket(replayFor) {
   return class FakeKeplerSocket {
@@ -136,10 +152,16 @@ export function fakeKeplerSocket(replayFor) {
       for (const listener of this.listeners[type] ?? []) listener(event);
     }
     send(raw) {
-      const { requestId, terminalId } = JSON.parse(raw).data;
+      const message = JSON.parse(raw);
+      const { requestId, terminalId } = message.data;
       queueMicrotask(() => {
-        const replay = replayFor(terminalId);
+        const replay = replayFor(terminalId, message);
         if (replay instanceof Error) return this.emit("error", {});
+        if (replay?.close) return this.emit("close", { code: 1006 });
+        if (Array.isArray(replay?.frames)) {
+          for (const frame of replay.frames) this.emit("message", { data: JSON.stringify(frame) });
+          return;
+        }
         const data =
           typeof replay === "string"
             ? { requestId, attachment: { replay: { terminalId, fromSeq: 1, throughSeq: 1, data: replay } } }

@@ -22,9 +22,9 @@ Before choosing this depth, the throwaway env was checked by hand: hc 0.1.23 wit
 - The server refuses an agent launch whose env names its install tree (`Agent launch still references replaceable installation files (env KEPLER_SERVER_ROOT)`). The throwaway server's env drops `KEPLER_SERVER_ROOT`.
 - An agent adapter finds its agent's home through that agent's own variable (`GROK_HOME`, `CLAUDE_CONFIG_DIR`, and the others the server honors). Without one, it falls back to the login home from the password database, not `HOME`. A throwaway server without those variables listed the operator's own grok sessions. With `GROK_HOME` set, the server created a `hooks` directory there, so it writes into whatever agent home it resolves. The throwaway server sets each of these variables to a directory under its temp root.
 
-The Kepler status place stays stubbed on the lab server too. `kepler-status.sh` reads the default data directory under `HOME`, and a fresh chain there needs a session whose task has a repo and a worktree.
+The Kepler status place stays stubbed on the lab server. `kepler-status.sh` reads the default data directory under `HOME`, and a fresh chain there needs a session whose task has a repo and a worktree. On the fake the flow runs the real script and reads the status label back from the terminal list.
 
-
+**Considered options**:
 
 - Probe the server already running for the operator. Rejected. The test would read and write that server's data.
 - Send `server.token` on every request. Rejected. The chain does not send it. Loopback is the grant the chain uses.
