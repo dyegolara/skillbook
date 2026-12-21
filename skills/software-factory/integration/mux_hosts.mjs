@@ -1,7 +1,7 @@
 /**
  * mux_hosts.mjs — mux filter parsing and xai-only chain env for integration runs.
  */
-import { mkdtempSync } from "node:fs";
+import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DEFAULTS, LAUNCH_STAGES, PROVIDER_KEY_VARS } from "../scripts/env-defaults.mjs";
@@ -59,14 +59,24 @@ export const STUB_MODELS = Object.freeze({
 /** A placeholder Provider key: the stubs read none, the slot checks want one set. */
 const STUB_KEY = "integration-stub-key";
 
+/** What the status loop prints for the one open sub-issue the stub `gh` lists. */
+export const STUB_TICKET_LINE = "#1 OPEN Stub ticket";
+
+/** A `gh` that lists one open sub-issue of the spec, so no place asks GitHub. */
+function writeStubGh(bin) {
+  const issues = [{ number: 1, state: "OPEN", title: "Stub ticket", parent: { number: Number(INTEGRATION_SPEC) } }];
+  writeFileSync(join(bin, "gh"), `#!/bin/sh\necho '${JSON.stringify(issues)}'\n`, { mode: 0o755 });
+}
+
 /**
- * xai-only slot env plus stub agents on PATH, isolated from the operator's
+ * xai-only slot env plus stub agents and a stub `gh` on PATH, isolated from the operator's
  * hosts (`isolateEnv`). Returns cleanup via the temp root.
  */
 export function buildStubChainEnv({ handoffPath } = {}) {
   const root = mkdtempSync(join(tmpdir(), "skillbook-mux-stub-"));
   const grokBin = writeStubGrok(root);
   const piBin = writeExitStub(root, "pi", 1);
+  writeStubGh(grokBin);
   const env = isolateEnv({
     DEV_ENV_PROVIDER: "xai",
     DEV_ENV_MODEL_GRILL: STUB_MODELS.xai,

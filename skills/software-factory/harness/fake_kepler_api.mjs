@@ -17,7 +17,8 @@
  * first action — the `CHAIN-STAGE-START:` sentinel line — follows it, so the
  * helper's post-injection check passes. With `execute: true` the fake runs the
  * script with `terminalEnv`, the way a Kepler place runs it, and the script's
- * own output (sentinel included) is what follows the injected line; a sent
+ * own output (sentinel included) is what follows the injected line; a typed
+ * loop (the status place's) runs for one pass the same way; a sent
  * prompt likewise runs the session's agent over ACP (the `grok` adapter is the
  * one the suite's stub agent speaks).
  * The scrollback is read only over `/ws`: the attach result carries it, the
@@ -94,10 +95,11 @@ export function runInjectedScript(scriptPath, env) {
 }
 
 /**
- * A `statusSpawn` that runs the real status script against the fake: a
- * throwaway HOME names the fake's address the way the server's data directory
- * does, and a session of this conversation carries the id triple. It spawns
- * asynchronously because the fake answers from this same process.
+ * A `statusSpawn` that runs the real status script against the fake or a
+ * throwaway server: a throwaway HOME names that server's address the way the
+ * installed one's data directory does, and a session of this conversation
+ * carries the id triple. It spawns asynchronously because the fake answers from
+ * this same process.
  */
 export function statusSpawnOn({ apiBase, ids, worktreePath }) {
   return async (command, args, options) => {
@@ -111,7 +113,7 @@ export function statusSpawnOn({ apiBase, ids, worktreePath }) {
       const response = await fetch(`${apiBase}/agent/sessions`, {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ ...ids, worktreePath }),
+        body: JSON.stringify({ adapterId: "grok", ...ids, worktreePath }),
       });
       const { sessionId } = await response.json();
       const child = spawn(command, args, {
@@ -131,6 +133,23 @@ export function statusSpawnOn({ apiBase, ids, worktreePath }) {
       rmSync(home, { recursive: true, force: true });
     }
   };
+}
+
+/**
+ * Run one pass of a typed shell loop (the status script's) with `env`, as a
+ * place's shell would: its closing `sleep` ends the shell. Asynchronous,
+ * because the loop asks this same process for the terminal list.
+ */
+function runLoopPass(loop, env, onOutput) {
+  const child = spawn("bash", ["-c", `sleep() { exit 0; }\n${loop}`], {
+    env: isolateEnv({ ...process.env, ...env }),
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+  let stdout = "";
+  let stderr = "";
+  child.stdout.on("data", (chunk) => (stdout += chunk));
+  child.stderr.on("data", (chunk) => (stderr += chunk));
+  child.on("close", () => onOutput(`${stdout}${stderr}`.replace(/\r?\n/g, "\r\n")));
 }
 
 /** Extract the standalone sentinel line the wrapper prints from an injected input. */
@@ -224,6 +243,11 @@ export async function startFakeKeplerApi({
             if (sentinel) next = `${previous}${injected}\r\n${sentinel}\r\n`;
           }
           scrollback.set(body?.terminalId, next);
+          if (execute && injected.includes("while true; do")) {
+            runLoopPass(injected, terminalEnv, (output) =>
+              scrollback.set(body.terminalId, scrollback.get(body.terminalId) + output)
+            );
+          }
           return send(null);
         }
         if (route === "POST /terminal/close") {
