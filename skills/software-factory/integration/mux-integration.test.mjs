@@ -296,7 +296,7 @@ describe("mux integration", { concurrency: 1 }, () => {
       pointers: FIXTURE.pointers,
       flags: FIXTURE.ids,
       deps: {
-        env,
+        env: { ...env, CHAIN_SLEEP: ":" },
         keplerReadable: async () => false,
         worktreePath: FIXTURE.worktreePath,
         sleepImpl: sleep,
