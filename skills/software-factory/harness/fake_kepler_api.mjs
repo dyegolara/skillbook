@@ -47,6 +47,9 @@ import { stripAnsi } from "../scripts/host-place.mjs";
 
 const SCREEN = Object.freeze({ cols: 100, rows: 30 });
 
+/** The default limit for every child process the fake runs. */
+const CHILD_TIMEOUT_MS = 120_000;
+
 /**
  * The text an attach replays: the last 30 lines, blank rows up to the screen's
  * height, then the cursor position, in the bytes a 0.28.0 server sends.
@@ -89,7 +92,7 @@ export function runInjectedScript(scriptPath, env) {
   const ran = spawnSync("bash", [scriptPath], {
     env: isolateEnv({ ...process.env, CHAIN_SLEEP: ":", ...env }),
     encoding: "utf8",
-    timeout: 120_000,
+    timeout: CHILD_TIMEOUT_MS,
   });
   return `${ran.stdout ?? ""}${ran.stderr ?? ""}`.replace(/\r?\n/g, "\r\n");
 }
@@ -102,7 +105,7 @@ export function runInjectedScript(scriptPath, env) {
  * this same process. A script still running after `timeoutMs` is ended with
  * everything it started, and the spawn rejects.
  */
-export function statusSpawnOn({ apiBase, ids, worktreePath, timeoutMs = 120_000 }) {
+export function statusSpawnOn({ apiBase, ids, worktreePath, timeoutMs = CHILD_TIMEOUT_MS }) {
   return async (command, args, options) => {
     const home = mkdtempSync(join(tmpdir(), "skillbook-kepler-home-"));
     try {
@@ -133,7 +136,7 @@ export function statusSpawnOn({ apiBase, ids, worktreePath, timeoutMs = 120_000 
  * the child and every process holding its output are gone, with its status, its
  * output, and whether the limit ended it.
  */
-function spawnGroup(command, args, env, timeoutMs) {
+export function spawnGroup(command, args, env, timeoutMs) {
   const child = spawn(command, args, { env, stdio: ["ignore", "pipe", "pipe"], detached: true });
   const stop = () => {
     try {
@@ -193,7 +196,7 @@ function runAcpTurn(adapterId, { cwd, prompt }, env) {
     env: isolateEnv({ ...process.env, ...env }),
     input: lines.map((line) => JSON.stringify(line)).join("\n") + "\n",
     encoding: "utf8",
-    timeout: 120_000,
+    timeout: CHILD_TIMEOUT_MS,
   });
 }
 
@@ -214,7 +217,7 @@ export async function startFakeKeplerApi({
   anchor = null,
   terminalEnv = {},
   execute = false,
-  passTimeoutMs = 120_000,
+  passTimeoutMs = CHILD_TIMEOUT_MS,
   replayFor = (scrollback) => scrollback,
 } = {}) {
   const calls = [];
