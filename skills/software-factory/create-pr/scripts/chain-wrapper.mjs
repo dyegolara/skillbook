@@ -348,7 +348,7 @@ export function buildRetryWrapper(
     `chain_until=$(${nodeBin} -e 'process.stdout.write(new Date(Date.now()+Number(process.argv[1])*1000).toISOString())' "$chain_sleep"); ` +
     `printf '%s\\n' "WAITING: chain #${spec} ${stage} on $chain_provider usage limit until $chain_until"; ` +
     '${CHAIN_SLEEP:-sleep} "$chain_sleep"; chain_waited=$((chain_waited + chain_sleep)); ' +
-    'chain_mix=$(mktemp -t skillbook-chain); set -o pipefail; eval "$chain_command" 2>&1 | tee "$chain_mix"; chain_status=${PIPESTATUS[0]}; ' +
+    'chain_mix=$(mktemp "${TMPDIR:-/tmp}/skillbook-chain.XXXXXX"); set -o pipefail; eval "$chain_command" 2>&1 | tee "$chain_mix"; chain_status=${PIPESTATUS[0]}; ' +
     `[ "$chain_status" -eq 0 ] && { rm -f "$chain_mix"; chain_outcome=$chain_success; break 2; }; ` +
     `chain_limit=$(${nodeBin} ${usageLimitCli} classify --agent "$chain_agent" <"$chain_mix"); rm -f "$chain_mix"; ` +
     'echo "$chain_limit" | grep -q \'"limit":true\' || { chain_reason="exited $chain_status after usage-limit wait"; break; }; ' +

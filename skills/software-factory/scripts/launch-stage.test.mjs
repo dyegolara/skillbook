@@ -3011,40 +3011,40 @@ function writeStub(dir, name, body) {
 /**
  * A PATH whose `pi`, `sleep` and `node` are stubs: every invocation lands in
  * one event log, sleeps return immediately, and `pi` fails its first
- * `failTimes` calls. `node` (the wake helper) is stubbed too, so the wrapper's
- * wake line is observable without creating a Kepler session.
+ * `failTimes` calls, printing `failOutput`. `CHAIN_NODE` is the `node` stub,
+ * under `nodeDir` inside the stub directory; it logs the wake instead of
+ * creating a Kepler session and hands everything else to the real Node.
  */
-function stubEnvironment({ failTimes = 0, wakeStatus = 0 } = {}) {
+function stubEnvironment({ failTimes = 0, failOutput = "", wakeStatus = 0, nodeDir = "" } = {}) {
   const dir = mkdtempSync(join(tmpdir(), "launch-stage-stub-"));
   const log = join(dir, "events.log");
   const count = join(dir, "pi.count");
   writeStub(
     dir,
     "pi",
-    `#!/bin/sh\nn=0\n[ -f ${shellQuote(count)} ] && n=$(cat ${shellQuote(count)})\nn=$((n + 1))\necho "$n" > ${shellQuote(count)}\necho "pi attempt $n" >> ${shellQuote(log)}\n[ "$n" -le ${failTimes} ] && exit 1\nexit 0\n`
+    `#!/bin/sh\nn=0\n[ -f ${shellQuote(count)} ] && n=$(cat ${shellQuote(count)})\nn=$((n + 1))\necho "$n" > ${shellQuote(count)}\necho "pi attempt $n" >> ${shellQuote(log)}\n[ "$n" -le ${failTimes} ] && { ${failOutput && `echo ${shellQuote(failOutput)}; `}exit 1; }\nexit 0\n`
   );
   writeStub(dir, "sleep", `#!/bin/sh\necho "sleep $1" >> ${shellQuote(log)}\nexit 0\n`);
-  writeStub(
-    dir,
+  mkdirSync(join(dir, nodeDir), { recursive: true });
+  const node = writeStub(
+    join(dir, nodeDir),
     "node",
     `#!/bin/sh
 case "$1" in
-  *usage-limit*|*stalled-marker*) exec ${shellQuote(process.execPath)} "$@" ;;
+  *open-wake-session*) echo "wake $*" >> ${shellQuote(log)}; echo "wake-stub" >&2; exit ${wakeStatus} ;;
 esac
-echo "wake $*" >> ${shellQuote(log)}
-echo "wake-stub" >&2
-exit ${wakeStatus}
+exec ${shellQuote(process.execPath)} "$@"
 `
   );
   return {
     dir,
     log,
-    env: isolateEnv({ ...process.env, PATH: `${dir}:${process.env.PATH}`, CHAIN_NODE: "node" }),
+    env: isolateEnv({ ...process.env, PATH: `${dir}:${process.env.PATH}`, CHAIN_NODE: node }),
   };
 }
 
-function runWrapper(stage, spec, pointers, env, options = { workBegunSeconds: 0 }) {
-  return spawnSync("bash", ["-c", buildRetryWrapper(stage, spec, pointers, WORKTREE_PATH, WRAPPER_ENV, options)], {
+function runWrapper(stage, spec, pointers, env, { workBegunSeconds = 0, worktree = WORKTREE_PATH } = {}) {
+  return spawnSync("bash", ["-c", buildRetryWrapper(stage, spec, pointers, worktree, WRAPPER_ENV, { workBegunSeconds })], {
     encoding: "utf8",
     env,
   });
@@ -3238,6 +3238,25 @@ exit 0
   }
 });
 
+// The retry after a wait must capture its output too, or the second limit goes unseen.
+test("a usage limit hit again after a wait on the last slot waits again", () => {
+  const { dir, log, env } = stubEnvironment({ failTimes: 2, failOutput: "rate limit exceeded" });
+  try {
+    const result = runWrapper("dev-flow", "55", "pointers", env, { workBegunSeconds: 60 });
+    assert.equal(result.status, 0, result.stderr);
+    assert.deepEqual(readFileSync(log, "utf8").trim().split("\n"), [
+      "sleep 1",
+      "pi attempt 1",
+      "sleep 1800",
+      "pi attempt 2",
+      "sleep 1800",
+      "pi attempt 3",
+    ]);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test("after 5 failed attempts the wrapper prints the marker and actuates the wake", () => {
   const { dir, log, env } = stubEnvironment({ failTimes: 5 });
   try {
@@ -3423,58 +3442,24 @@ test("without CHAIN_NODE the wrapper runs its helpers on this Node binary", () =
   }
 });
 
-/**
- * Run the real wrapper with `CHAIN_NODE` under a directory with a space. The
- * agent is `piScript`; the wake is logged instead of run.
- */
-function runWithSpacedNodePath(piScript) {
-  const dir = mkdtempSync(join(tmpdir(), "launch-stage-node-space-"));
-  const log = join(dir, "events.log");
-  const worktree = join(dir, "worktree");
-  mkdirSync(join(dir, "a b"));
-  writeStub(dir, "pi", piScript(dir));
-  writeStub(dir, "sleep", "#!/bin/sh\nexit 0\n");
-  const node = writeStub(
-    join(dir, "a b"),
-    "node",
-    `#!/bin/sh
-case "$1" in
-  *open-wake-session*) echo "wake $*" >> ${shellQuote(log)}; exit 0 ;;
-esac
-exec ${shellQuote(process.execPath)} "$@"
-`
-  );
-  const env = isolateEnv({ ...process.env, PATH: `${dir}:${process.env.PATH}`, CHAIN_NODE: node });
-  const wrapper = buildRetryWrapper("dev-flow", "55", "pointers", worktree, {
-    DEV_ENV_PROVIDER: "openrouter",
-    DEV_ENV_MODEL_DEV_FLOW: "openrouter/one",
-  });
-  const result = spawnSync("bash", ["-c", wrapper], { encoding: "utf8", env });
-  return { dir, log, worktree, result };
-}
-
 test("a CHAIN_NODE path with a space still writes the stalled marker and starts the wake", () => {
-  const { dir, log, worktree, result } = runWithSpacedNodePath(() => "#!/bin/sh\nexit 3\n");
+  const { dir, log, env } = stubEnvironment({ failTimes: 1, nodeDir: "a b" });
+  const worktree = join(dir, "worktree");
   try {
+    const result = runWrapper("dev-flow", "55", "pointers", env, { workBegunSeconds: 60, worktree });
     assert.equal(result.status, 0, result.stderr);
     const marker = JSON.parse(readFileSync(join(worktree, ".scratch", "software-factory", "stalled-55.json"), "utf8"));
     assert.equal(marker.stage, "dev-flow");
-    assert.match(readFileSync(log, "utf8"), /^wake \S*open-wake-session\.mjs dev-flow 55 /);
+    assert.match(readFileSync(log, "utf8"), /^wake \S*open-wake-session\.mjs dev-flow 55 /m);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
 });
 
 test("a CHAIN_NODE path with a space still waits out a usage limit", () => {
-  const { dir, result } = runWithSpacedNodePath(
-    (stubDir) => `#!/bin/sh
-[ -f ${shellQuote(join(stubDir, "limited"))} ] && exit 0
-: > ${shellQuote(join(stubDir, "limited"))}
-echo "HTTP 429 rate limit exceeded"
-exit 1
-`
-  );
+  const { dir, env } = stubEnvironment({ failTimes: 1, failOutput: "HTTP 429 rate limit exceeded", nodeDir: "a b" });
   try {
+    const result = runWrapper("dev-flow", "55", "pointers", env, { workBegunSeconds: 60 });
     assert.equal(result.status, 0, result.stderr);
     assert.match(result.stdout, /WAITING: chain #55 dev-flow on openrouter usage limit until \d{4}-/);
     // No use of the Node path was split at its space.

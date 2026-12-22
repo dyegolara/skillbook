@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 /**
  * smoke-real-grok.mjs — one real Grok Build invocation for a person (ADR-0027).
- * Not part of npm test, test:integration, or CI.
+ * The real launch is not part of npm test, test:integration, or CI; npm test
+ * runs this script only with a missing or stub `grok`.
  *
  * The pin is the xai slot as the definition resolves it for dev-flow
  * (ADR-0006): `DEV_ENV_MODEL_DEV_FLOW` names the model, `DEV_ENV_EFFORT_DEV_FLOW`

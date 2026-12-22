@@ -24,6 +24,9 @@
   literal quotes around its Node path, so the path named no program. Each helper
   the wrapper runs through it failed: the usage-limit classifier, the stalled
   marker, and the wake after the last failure. They now run.
+- **Second usage limit** (#359): on the last Provider slot, the retry after a
+  usage-limit wait lost its output on GNU `mktemp`, so a second limit counted as
+  an ordinary failure. It now waits again.
 
 ## 3.3.0
 
