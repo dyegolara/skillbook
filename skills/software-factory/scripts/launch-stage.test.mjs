@@ -1435,43 +1435,51 @@ jq -r "$filter" "$STUB_DIR/issues.json"`);
   }
 });
 
+/** The environment the status script and its loop run in, with the stubs in `home`. */
+function statusEnv(home) {
+  return isolateEnv({
+    ...process.env,
+    PATH: `${home}:${process.env.PATH}`,
+    STUB_DIR: home,
+    SPEC: "55",
+    WORKTREE: home,
+    KEPLER_SESSION_ID: "s",
+  }, home);
+}
+
 /**
- * What the status loop prints until its `sleep` has been called `passes` times.
- * `places` maps each chain place's label to the body of the reader that stands
- * in for `node`; `listCall` is the body of the loop's `/terminal/list` call. All
- * of them can use `$STUB_DIR`. `onTyped` receives the input the script sends.
+ * The input the status script types into its place, run against stubs written in
+ * `home`. `places` maps each chain place's label to the body of the reader that
+ * stands in for `node`; `listCall` is the body of the loop's `/terminal/list`
+ * call. All of them can use `$STUB_DIR`.
  */
-function statusLoopOutput(places, { passes = 1, listCall = 'cat "$STUB_DIR/list.json"', onTyped } = {}) {
-  const home = mkdtempSync(join(tmpdir(), "kepler-status-failed-"));
-  try {
-    const stub = (name, body) => writeFileSync(join(home, name), `#!/usr/bin/env bash\n${body}\n`, { mode: 0o755 });
-    stub("gh", "echo '[]'");
-    // Until the loop has been typed, the script itself lists the terminals.
-    stub("curl", `case "$*" in
+function typedStatusInput(home, places = {}, listCall = 'cat "$STUB_DIR/list.json"') {
+  const stub = (name, body) => writeFileSync(join(home, name), `#!/usr/bin/env bash\n${body}\n`, { mode: 0o755 });
+  stub("gh", "echo '[]'");
+  // Until the loop has been typed, the script itself lists the terminals.
+  stub("curl", `case "$*" in
   *terminal/input*) printf '%s' "\${@: -1}" > "$STUB_DIR/input.json" ;;
   *terminal/list*) if [ -e "$STUB_DIR/input.json" ]; then ${listCall}; else cat "$STUB_DIR/list.json"; fi ;;
   *agent/sessions*) printf '[{"worktreePath":"%s","id":"s","repoId":"r","worktreeId":"w","taskId":"t"}]' "$WORKTREE" ;;
   *terminal/start*) echo '{"terminalId":"term"}' ;;
 esac`);
-    const cases = Object.values(places).map((body, i) => `  t${i}) ${body} ;;`);
-    stub("node", `case "$3" in\n${cases.join("\n")}\nesac`);
-    writeFileSync(join(home, "list.json"), JSON.stringify(
-      Object.keys(places).map((label, i) => ({ id: `t${i}`, worktreePath: home, label, exited: false }))
-    ));
-    const env = isolateEnv({
-      ...process.env,
-      PATH: `${home}:${process.env.PATH}`,
-      STUB_DIR: home,
-      SPEC: "55",
-      WORKTREE: home,
-      KEPLER_SESSION_ID: "s",
-    }, home);
-    const opened = spawnSync("bash", [fileURLToPath(new URL("./kepler-status.sh", import.meta.url))], { encoding: "utf8", env });
-    assert.equal(opened.status, 0, opened.stderr);
-    const { input } = JSON.parse(readFileSync(join(home, "input.json"), "utf8"));
-    onTyped?.(input);
+  const cases = Object.values(places).map((body, i) => `  t${i}) ${body} ;;`);
+  stub("node", `case "$3" in\n${cases.join("\n")}\nesac`);
+  writeFileSync(join(home, "list.json"), JSON.stringify(
+    Object.keys(places).map((label, i) => ({ id: `t${i}`, worktreePath: home, label, exited: false }))
+  ));
+  const opened = spawnSync("bash", [fileURLToPath(new URL("./kepler-status.sh", import.meta.url))], { encoding: "utf8", env: statusEnv(home) });
+  assert.equal(opened.status, 0, opened.stderr);
+  return JSON.parse(readFileSync(join(home, "input.json"), "utf8")).input;
+}
+
+/** What the status loop prints until its `sleep` has been called `passes` times. */
+function statusLoopOutput(places, { passes = 1, listCall } = {}) {
+  const home = mkdtempSync(join(tmpdir(), "kepler-status-failed-"));
+  try {
+    const input = typedStatusInput(home, places, listCall);
     const sleepStub = `slept=0; sleep() { echo "sleep $1"; slept=$((slept + 1)); [ $slept -lt ${passes} ] || exit 0; }`;
-    return spawnSync("bash", ["-c", `${sleepStub}\n${input}`], { encoding: "utf8", env, timeout: 30_000 }).stdout;
+    return spawnSync("bash", ["-c", `${sleepStub}\n${input}`], { encoding: "utf8", env: statusEnv(home), timeout: 30_000 }).stdout;
   } finally {
     rmSync(home, { recursive: true, force: true });
   }
@@ -1482,9 +1490,10 @@ function failedStages(places, options) {
   return /-- failed stages:\n([\s\S]*)sleep 30\n$/.exec(statusLoopOutput(places, options))?.[1];
 }
 
-test("no line the status script types into the place is a comment, which interactive zsh would run", () => {
-  let typed;
-  statusLoopOutput({}, { onTyped: (input) => { typed = input; } });
+test("no line the status script types into the place is a comment, which interactive zsh would run", (t) => {
+  const home = mkdtempSync(join(tmpdir(), "kepler-status-typed-"));
+  t.after(() => rmSync(home, { recursive: true, force: true }));
+  const typed = typedStatusInput(home);
   assert.match(typed, /^while true; do$/m);
   assert.deepEqual(typed.split("\n").filter((line) => line.trimStart().startsWith("#")), []);
 });
