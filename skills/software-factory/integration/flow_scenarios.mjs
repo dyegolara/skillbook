@@ -26,7 +26,7 @@ import { sentinelSeen, sleep, stripAnsi } from "../scripts/host-place.mjs";
 import { classifyHcForeground, hcExec, hcGetTerminal, hcRead } from "../scripts/host-hc.mjs";
 import { readKeplerApiBase, requestJson } from "../scripts/host-kepler.mjs";
 import { readTerminalPlaceText } from "../scripts/kepler-ws-place-text.mjs";
-import { INTEGRATION_SPEC, STUB_TICKET_LINE, buildStubChainEnv, firstMinuteSlotEnv } from "./mux_hosts.mjs";
+import { INTEGRATION_SPEC, MUX_LAB_VARS, STUB_TICKET_LINE, buildStubChainEnv, firstMinuteSlotEnv } from "./mux_hosts.mjs";
 import { startThrowawayHc } from "./hc_lab.mjs";
 import { createKeplerRepoTask, startThrowawayKepler } from "./kepler_lab.mjs";
 import { FIXTURE } from "../harness/fixture_data.mjs";
@@ -189,8 +189,8 @@ export function fakeHcRunner({ env }) {
 
 /** `fake`, `lab` (the real host from its lab env, ADR-0029), or `none`. */
 export function flowHostKind(host, env = process.env) {
-  if (host === "none") return "none";
-  const labVar = host === "kepler" ? "KEPLER_SERVER_ROOT" : "HC_LAB_BIN";
+  const labVar = MUX_LAB_VARS[host];
+  if (!labVar) return "none";
   return env[labVar] ? "lab" : "fake";
 }
 

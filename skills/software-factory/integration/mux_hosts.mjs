@@ -10,7 +10,10 @@ import { writeExitStub, writeStubGrok } from "../harness/stub-grok.mjs";
 
 export const INTEGRATION_SPEC = "359";
 
-export const ALL_MUX_HOSTS = ["hc", "kepler", "none"];
+/** Each host and the variable that puts its flows on the real one (ADR-0029). No host has no lab. */
+export const MUX_LAB_VARS = Object.freeze({ hc: "HC_LAB_BIN", kepler: "KEPLER_SERVER_ROOT", none: null });
+
+export const ALL_MUX_HOSTS = Object.keys(MUX_LAB_VARS);
 
 /**
  * The hosts a run covers: MUX_HOSTS as a comma list, any subset

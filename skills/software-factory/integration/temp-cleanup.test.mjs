@@ -12,9 +12,16 @@ import { fileURLToPath } from "node:url";
 import { isDeepStrictEqual } from "node:util";
 import { sleep } from "../scripts/host-place.mjs";
 import { isolateEnv, processesUnder } from "../harness/isolated_env.mjs";
+import { ALL_MUX_HOSTS, MUX_LAB_VARS, parseMuxHosts } from "./mux_hosts.mjs";
 
 const PACK = fileURLToPath(new URL("..", import.meta.url));
 const SUITE = "integration/mux-integration.test.mjs";
+/** The nested suite runs inherit MUX_HOSTS; a test that needs an unselected host is skipped. */
+const HOSTS = parseMuxHosts();
+const unless = (host) => ({ skip: HOSTS.includes(host) ? false : `${host} not in the mux filter` });
+const LAB_HOSTS = HOSTS.filter((host) => MUX_LAB_VARS[host]);
+/** The host whose flows the single-flow interruptions happen in. */
+const ONE_HOST = HOSTS.includes("kepler") ? "kepler" : HOSTS[0];
 
 /** What a run left under its own TMPDIR: files, and processes still running. */
 const leftovers = (own) => ({ left: readdirSync(own), running: processesUnder(own) });
@@ -31,7 +38,9 @@ async function runWithOwnTmp(t, args, vars = {}, during, { detached = false } = 
   const own = join(root, "t");
   mkdirSync(own);
   // This runner's own context would make a nested `node --test` skip its files.
-  const { NODE_TEST_CONTEXT: _context, KEPLER_SERVER_ROOT: _tree, HC_LAB_BIN: _hc, MUX_HOSTS: _hosts, ...inherited } = process.env;
+  // Without the lab variables, every nested run is on the fakes.
+  const inherited = { ...process.env };
+  for (const name of ["NODE_TEST_CONTEXT", ...Object.values(MUX_LAB_VARS)]) delete inherited[name];
   const child = spawn(process.execPath, args, {
     cwd: PACK,
     env: isolateEnv({ ...inherited, TMPDIR: own, ...vars }),
@@ -81,8 +90,17 @@ function signalGroup(child, signal) {
 }
 
 describe("temp leftovers", { concurrency: true }, () => {
+  test(`a passing ${SUITE} covers only the selected hosts and leaves nothing`, async (t) => {
+    const { code, output, left, running } = await runWithOwnTmp(t, ["--test", SUITE]);
+    assert.equal(code, 0, output);
+    for (const host of ALL_MUX_HOSTS) {
+      assert.equal(output.includes(`${host} not in the mux filter`), !HOSTS.includes(host), `${host}: ${output}`);
+    }
+    assert.deepEqual({ left, running }, CLEAN);
+  });
+
+  // The pack's own suites and fixture: the mux filter does not apply to them.
   for (const args of [
-    ["--test", SUITE],
     ["--test", "harness.test.mjs"],
     ["--test", "scripts/launch-stage.test.mjs"],
     ["--test", "scripts/host-place.test.mjs"],
@@ -96,9 +114,10 @@ describe("temp leftovers", { concurrency: true }, () => {
     });
   }
 
-  test("a suite whose lab hosts cannot start fails and leaves nothing", async (t) => {
+  const noLabHost = { skip: LAB_HOSTS.length ? false : "no host with a lab in the mux filter" };
+  test("a suite whose lab hosts cannot start fails and leaves nothing", noLabHost, async (t) => {
     const { code, output, left, running } = await runWithOwnTmp(t, ["--test", SUITE], {
-      MUX_HOSTS: "hc,kepler",
+      MUX_HOSTS: LAB_HOSTS.join(","),
       KEPLER_SERVER_ROOT: "/nonexistent/kepler",
       HC_LAB_BIN: "/nonexistent/hc",
     });
@@ -113,7 +132,8 @@ describe("temp leftovers", { concurrency: true }, () => {
     const bash = join(bin, "bash");
     writeFileSync(bash, `#!/bin/sh\ngrep -ho 'CHAIN-STAGE-START: chain #[0-9]* [a-z-]*' "$1" | head -n 1\nexit 1\n`);
     chmodSync(bash, 0o755);
-    const pattern = "^(kepler fake|hc fake|none host|flow chainStart on none)";
+    const host = HOSTS.includes("none") ? "none" : HOSTS[0];
+    const pattern = `^(kepler fake|hc fake|none host|flow chainStart on ${host})`;
     const { code, output, left, running } = await runWithOwnTmp(t, ["--test", `--test-name-pattern=${pattern}`, SUITE], {
       PATH: `${bin}:${process.env.PATH}`,
     });
@@ -125,7 +145,7 @@ describe("temp leftovers", { concurrency: true }, () => {
   test("a suite whose runner is gone while a flow runs fails and leaves nothing", async (t) => {
     // The context a runner gives a suite's process, whose results then go to a pipe nobody reads.
     const { code, own } = await runWithOwnTmp(t, [SUITE], { NODE_TEST_CONTEXT: "child-v8" }, async (child, own) => {
-      await flowRunning(own, "kepler-chainStart");
+      await flowRunning(own, `${ONE_HOST}-chainStart`);
       child.stdout.destroy();
     });
     assert.notEqual(code, 0);
@@ -133,7 +153,7 @@ describe("temp leftovers", { concurrency: true }, () => {
   });
 
   for (const signal of ["SIGINT", "SIGTERM"]) {
-    test(`a lab run ended by ${signal} leaves no file and no process`, async (t) => {
+    test(`a lab run ended by ${signal} leaves no file and no process`, unless("kepler"), async (t) => {
       // A server that starts a place runtime and never reports ready, so the run waits on it.
       const tree = mkdtempSync(join(tmpdir(), "stuck-tree-"));
       t.after(() => rmSync(tree, { recursive: true, force: true }));
@@ -160,7 +180,7 @@ describe("temp leftovers", { concurrency: true }, () => {
       ["runner only", (child) => child.kill(signal)],
     ]) {
       for (const flow of ["kepler-chainStart", "kepler-wake", "hc-nextStage", "none-chainStart"]) {
-        test(`${signal} to the ${target} during ${flow} leaves nothing`, async (t) => {
+        test(`${signal} to the ${target} during ${flow} leaves nothing`, unless(flow.split("-")[0]), async (t) => {
           const interrupt = async (child, own) => {
             await flowRunning(own, flow);
             send(child, signal);
@@ -174,7 +194,7 @@ describe("temp leftovers", { concurrency: true }, () => {
 
     test(`${signal} repeated during the cleanup does not stop it`, async (t) => {
       const interrupt = async (child, own) => {
-        await flowRunning(own, "kepler-nextStage");
+        await flowRunning(own, `${ONE_HOST}-nextStage`);
         for (const deadline = Date.now() + 15_000; signalGroup(child, signal) && Date.now() < deadline; ) await sleep(5);
       };
       const { code, own, output } = await runWithOwnTmp(t, ["--test", SUITE], {}, interrupt, { detached: true });

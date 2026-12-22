@@ -37,7 +37,7 @@ const AGENT_HOME_VARS = Object.freeze([
 ]);
 
 /** The agent CLIs the server looks for on `PATH`, by binary name (0.28.0). */
-const AGENT_BINARIES = Object.freeze([
+export const AGENT_BINARIES = Object.freeze([
   "agy",
   "auggie",
   "claude",
