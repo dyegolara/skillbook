@@ -31,5 +31,6 @@ if (prompt === "") {
     pointers: prompt,
   });
   const result = spawnSync(argv[0], argv.slice(1), { stdio: "inherit", env: process.env });
+  if (result.error) console.error(result.error.message);
   process.exitCode = result.status ?? 1;
 }
