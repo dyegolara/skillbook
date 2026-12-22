@@ -31,6 +31,12 @@
   output says. A stage that only mentioned a usage limit, such as one working on
   this code, ran again: at once on the next filled Provider slot, or after a wait
   on the last one.
+- **Old reset time** (#422): the reset time of a usage limit can be read from an
+  old timestamp in the output, such as a log prefix. A passed reset gave a
+  one-second wait every time, so the agent was relaunched about once a second
+  until six hours of waiting were used up. It is still retried after one second
+  the first time; hit again after a wait, it now waits thirty minutes, up to the
+  same cap.
 
 ## 3.3.0
 

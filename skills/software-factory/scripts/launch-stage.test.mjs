@@ -3258,6 +3258,29 @@ test("a usage limit hit again after a wait on the last slot waits again", () => 
   }
 });
 
+// An old timestamp, such as a log prefix, reads as a reset that has passed.
+test("a past reset printed again after a wait waits thirty minutes up to the six-hour cap", () => {
+  // The stub stops failing after 20 launches, so a wrapper that keeps
+  // retrying each second ends the test instead of holding it.
+  const failOutput = "2020-01-01T00:00:00Z rate limit exceeded";
+  const { dir, log, env } = stubEnvironment({ failTimes: 20, failOutput });
+  const worktree = join(dir, "worktree");
+  try {
+    const result = runWrapper("dev-flow", "55", "pointers", env, { workBegunSeconds: 60, worktree });
+    assert.equal(result.status, 0, result.stderr);
+    const logLines = readFileSync(log, "utf8").trim().split("\n");
+    // The start-line hold, the one-second retry, then 30-minute waits and what is left of six hours.
+    assert.deepEqual(
+      logLines.filter((line) => line.startsWith("sleep ")),
+      ["sleep 1", "sleep 1", ...Array(11).fill("sleep 1800"), "sleep 1799"]
+    );
+    assert.equal(logLines.filter((line) => line.startsWith("pi ")).length, 14);
+    assert.ok(result.stdout.includes("FAILED: launch error: usage limit cap on openrouter\n"), result.stdout);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 // A stage that works on this code prints the limit words and still succeeds.
 for (const [slots, wrapperEnv] of [
   ["one filled slot", WRAPPER_ENV],

@@ -234,7 +234,9 @@ The retry wrapper's hold when an attempt exits non-zero with a recognised
 usage-limit or exhausted-balance signal and no later slot is filled. It prints
 `WAITING: chain #<spec> <stage> on <provider> usage limit until <UTC time>`
 and sleeps until a parsed reset plus two minutes, or thirty minutes when no
-reset parses, capped at six hours total, then retries the same slot.
+reset parses, capped at six hours total, then retries the same slot. When that
+time has already passed, the first retry comes after one second; a limit hit
+again after a wait, with the time still passed, waits thirty minutes.
 _Avoid_: rate-limit crash, limit give-up.
 
 ### pstack pack

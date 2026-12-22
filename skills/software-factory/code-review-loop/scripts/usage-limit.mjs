@@ -93,7 +93,10 @@ export function computeUsageLimitWaitSeconds({ resetIso, nowMs, waitedSeconds })
   if (remainingCap === 0) return 0;
   let targetMs = nowMs + FALLBACK_WAIT_SECONDS * 1000;
   if (resetIso) {
-    targetMs = new Date(resetIso).getTime() + RESET_PADDING_SECONDS * 1000;
+    const resetMs = new Date(resetIso).getTime() + RESET_PADDING_SECONDS * 1000;
+    // A passed reset is retried once. Hit again after a wait, it is not a
+    // usable reset (an old log timestamp), so the fallback wait applies.
+    if (resetMs > nowMs || waitedSeconds === 0) targetMs = resetMs;
   }
   const sleepMs = Math.max(0, targetMs - nowMs);
   const sleepSeconds = Math.min(remainingCap, Math.ceil(sleepMs / 1000));
