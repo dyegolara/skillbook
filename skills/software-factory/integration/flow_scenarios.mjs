@@ -200,9 +200,10 @@ export function flowHostKind(host, env = process.env) {
  * the place text, the place label, and the close result. The fakes answer
  * those reads the way the real host does — a fake lists what it opened and
  * runs what a place would run — so every witness is the same on fake and lab.
- * `stop` tears the host down.
+ * `stop` tears the host down. `hcTimeoutMs` is the limit for each `hc` call on
+ * the hc lab.
  */
-export async function startFlowHost(host, { env }) {
+export async function startFlowHost(host, { env, hcTimeoutMs }) {
   const kind = flowHostKind(host);
   const lines = [];
   const write = (line) => lines.push(line);
@@ -296,12 +297,8 @@ export async function startFlowHost(host, { env }) {
     let lab = null;
     if (kind === "lab") {
       // A throwaway core; the places it opens inherit `env` (the stub agent on PATH).
-      lab = startThrowawayHc(process.env.HC_LAB_BIN, { env });
-      deps = {
-        ...base,
-        env: { ...lab.env, HC_TERMINAL_ID: lab.hostAddress },
-        worktreePath: lab.worktreePath,
-      };
+      lab = startThrowawayHc(process.env.HC_LAB_BIN, { env, timeoutMs: hcTimeoutMs });
+      deps = { ...base, ...lab.deps };
     } else {
       deps = { ...base, env: { ...env, HC_TERMINAL_ID: "t-host" }, hcRunner: fakeHcRunner({ env }) };
     }
@@ -687,7 +684,10 @@ export async function runFlow(host, flowName, handoffPath) {
     }
     return observer.kind;
   } finally {
-    await observer.stop();
-    rmSync(root, { recursive: true, force: true });
+    try {
+      await observer.stop();
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
   }
 }

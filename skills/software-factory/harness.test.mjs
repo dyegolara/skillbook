@@ -36,6 +36,9 @@ import { writeExitStub, writeStubGrok } from "./harness/stub-grok.mjs";
 import { sleep } from "./scripts/host-place.mjs";
 import { openStatusPlace } from "./scripts/open-status-place.mjs";
 import { startThrowawayHc } from "./integration/hc_lab.mjs";
+import { startFlowHost } from "./integration/flow_scenarios.mjs";
+import { buildStubChainEnv } from "./integration/mux_hosts.mjs";
+import { hcExec } from "./scripts/host-hc.mjs";
 import { createKeplerRepoTask } from "./integration/kepler_lab.mjs";
 import { decodeOneFrame, encodeTextFrame } from "./harness/kepler_fake_ws.mjs";
 
@@ -625,11 +628,11 @@ test("a Kepler lab git call that never ends is reported as a timeout", async (t)
 
 /**
  * A stand-in for the hc binary, for the lab's own limits: it answers what
- * `startThrowawayHc` asks, and the `hangs` subcommand never ends in time.
- * `server start` first leaves a core running. `home()` is the lab's home, as
- * the stub saw it.
+ * `startThrowawayHc` asks, and the `hangs` subcommand never ends in time (or
+ * does `does` instead). `server start` first leaves a core running. `home()` is
+ * the lab's home, as the stub saw it.
  */
-function writeStuckHc(t, hangs) {
+function writeStuckHc(t, hangs, does = "exec sleep 20") {
   const root = mkdtempSync(join(tmpdir(), "skillbook-stuck-hc-"));
   const seen = join(root, "lab-home");
   const home = () => readFileSync(seen, "utf8").trim();
@@ -642,7 +645,7 @@ function writeStuckHc(t, hangs) {
     "#!/bin/sh",
     `echo "$HOME" > '${seen}'`,
     'if [ "$1 $2" = "server start" ]; then sleep 300 >/dev/null 2>&1 & fi',
-    `case "$1 $2" in "${hangs}"*) exec sleep 20 ;; esac`,
+    `case "$1 $2" in "${hangs}"*) ${does} ;; esac`,
     'if [ "$1 $2" = "server start" ]; then',
     '  dir="$XDG_STATE_HOME/herdr-core/$HC_SESSION"',
     '  mkdir -p "$dir" && : > "$dir/$HC_SESSION.sock"',
@@ -673,4 +676,53 @@ test("an hc server stop that never ends is reported, and the core is ended befor
     reported.mock.calls.map((call) => call.arguments),
     [["hc server stop: timed out after 2000 ms"]]
   );
+});
+
+/** The deps the hc flows run the chain with, on a lab whose binary is the stub `bin`. */
+async function startStubHcFlowHost(t, bin) {
+  const saved = process.env.HC_LAB_BIN;
+  const { root, env } = buildStubChainEnv();
+  t.after(() => {
+    if (saved === undefined) delete process.env.HC_LAB_BIN;
+    else process.env.HC_LAB_BIN = saved;
+    rmSync(root, { recursive: true, force: true });
+  });
+  process.env.HC_LAB_BIN = bin;
+  return startFlowHost("hc", { env, hcTimeoutMs: 2_000 });
+}
+
+test("an hc place call the flows make that never ends is killed and fails as a timeout", { timeout: 30_000 }, async (t) => {
+  // The call also leaves a process of another session holding its output.
+  const { bin, home } = writeStuckHc(t, "read ", 'echo $$ > "$HOME/hung.pid"; setsid sleep 300 & exec sleep 300');
+  const observer = await startStubHcFlowHost(t, bin);
+
+  await assert.rejects(observer.placeText({ terminalId: "t-place" }), /^Error: hc read: timed out after 2000 ms$/);
+  const hung = Number(readFileSync(join(home(), "hung.pid"), "utf8"));
+  assert.throws(() => process.kill(hung, 0), { code: "ESRCH" }, "the hung call is killed");
+  await assert.rejects(observer.stop(), /^Error: hc read: timed out after 2000 ms$/);
+  assert.deepEqual(processesUnder(home()), []);
+  assert.equal(existsSync(home()), false);
+});
+
+test("an hc call timeout the chain swallows still fails when the lab stops", { timeout: 30_000 }, async (t) => {
+  const { bin, home } = writeStuckHc(t, "get t-host");
+  const observer = await startStubHcFlowHost(t, bin);
+
+  // Host detection reads a failed `hc get` as "no hc here" and goes on.
+  const opened = await openStatusPlace({ spec: "164", deps: observer.deps });
+  assert.equal(opened.path, "none");
+  await assert.rejects(observer.stop(), /^Error: hc get: timed out after 2000 ms$/);
+  assert.equal(existsSync(home()), false);
+});
+
+test("an hc call the flows make that exits non-zero is a result, run in the deps' environment", async (t) => {
+  const does = `echo "$HC_TERMINAL_ID: $*"; echo 'hc: no terminal' >&2; exit 3`;
+  const observer = await startStubHcFlowHost(t, writeStuckHc(t, "read ", does).bin);
+
+  assert.deepEqual(await hcExec(["read", "t-gone", "--json"], observer.deps), {
+    status: 3,
+    stdout: "t-host: read t-gone --json\n",
+    stderr: "hc: no terminal\n",
+  });
+  await observer.stop();
 });
