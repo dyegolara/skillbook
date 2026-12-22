@@ -46,14 +46,15 @@ export function processesUnder(root) {
 }
 
 /**
- * Kill every process that names the throwaway directory `root`, until none is
- * left. Synchronous, so an exit handler can run it. `pkill` covers a system
- * with no /proc.
+ * Kill every process but this one that names the throwaway directory `root`,
+ * until none is left. Synchronous, so an exit handler can run it. `pgrep` covers
+ * a system with no /proc; `pkill` would also kill a parent that names `root`,
+ * and this process is `pkill`'s parent.
  */
 export function killProcessesUnder(root) {
   for (let round = 0; round < 10; round += 1) {
-    spawnSync("pkill", ["-KILL", "-f", root], { env: isolateEnv(process.env) });
-    const left = processesUnder(root);
+    const listed = spawnSync("pgrep", ["-f", root], { env: isolateEnv(process.env), encoding: "utf8" }).stdout ?? "";
+    const left = [...processesUnder(root), ...listed.split("\n")].filter((pid) => pid && Number(pid) !== process.pid);
     if (left.length === 0) break;
     for (const pid of left) {
       try {
