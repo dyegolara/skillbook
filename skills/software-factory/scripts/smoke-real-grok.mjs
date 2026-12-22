@@ -5,12 +5,12 @@
  *
  * The pin is the xai slot as the definition resolves it for dev-flow
  * (ADR-0006): `DEV_ENV_MODEL_DEV_FLOW` names the model, `DEV_ENV_EFFORT_DEV_FLOW`
- * the effort, with the stage's suggested effort when unset. There is no
+ * the effort, and an unset effort passes no flag (ADR-0019). There is no
  * suggested xai model, so an unset model stops before Grok runs.
  */
 import { spawnSync } from "node:child_process";
 import { buildAgentCommand } from "./agent-commands.mjs";
-import { DEFAULTS, resolveProviderSlots } from "./env-defaults.mjs";
+import { resolveProviderSlots } from "./env-defaults.mjs";
 
 const STAGE = "DEV_FLOW";
 const PROVIDER = "xai";
@@ -27,7 +27,7 @@ if (prompt === "") {
   const argv = buildAgentCommand(slot.agent, {
     provider: PROVIDER,
     model: slot.model,
-    effort: slot.effort ?? DEFAULTS.stages[STAGE].effort,
+    effort: slot.effort,
     pointers: prompt,
   });
   const result = spawnSync(argv[0], argv.slice(1), { stdio: "inherit", env: process.env });

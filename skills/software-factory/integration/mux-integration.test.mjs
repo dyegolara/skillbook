@@ -33,7 +33,7 @@ import {
   runFlow,
   startFlowHost,
 } from "./flow_scenarios.mjs";
-import { closeKeplerTerminal, createKeplerTask, startThrowawayKepler } from "./kepler_lab.mjs";
+import { AGENT_BINARIES, closeKeplerTerminal, createKeplerTask, startThrowawayKepler } from "./kepler_lab.mjs";
 import { reachApi, readKeplerApiBase } from "../scripts/host-kepler.mjs";
 import { providerAgent } from "../scripts/env-defaults.mjs";
 import { openWakeSession } from "../scripts/open-wake-session.mjs";
@@ -62,9 +62,6 @@ const OPERATOR_VARS = Object.freeze({
   DBUS_SESSION_BUS_ADDRESS: "unix:path=/operator/bus",
 });
 
-/** The agent CLIs an operator's machine may have on PATH: every one a Kepler server looks for. */
-const AGENT_CLIS = ["agy", "auggie", "claude", "codex", "copilot", "cursor-agent", "grok", "opencode", "pi"];
-
 function writeExecutable(path, body) {
   writeFileSync(path, body);
   chmodSync(path, 0o755);
@@ -91,7 +88,7 @@ async function asOperator(t) {
   for (const dir of [data, bin]) mkdirSync(dir, { recursive: true });
   writeFileSync(join(data, "server.host"), "127.0.0.1");
   writeFileSync(join(data, "server.port"), String(kepler.address().port));
-  for (const name of ["hc", ...AGENT_CLIS]) {
+  for (const name of ["hc", ...AGENT_BINARIES]) {
     writeExecutable(join(bin, name), `#!/bin/sh\necho "${name} $*" >> '${log}'\necho '{}'\n`);
   }
   const saved = { ...process.env };
@@ -404,7 +401,7 @@ describe("mux integration", { concurrency: 1 }, () => {
     mkdirSync(join(tree, "bin"), { recursive: true });
     writeExecutable(
       join(tree, "bin", "node"),
-      `#!/bin/sh\nenv > '${dump}'\nfor cli in ${AGENT_CLIS.join(" ")}; do "$cli" --version; done\necho 'KEPLER_READY {"host":"127.0.0.1","port":1}'\nexec sleep 60\n`
+      `#!/bin/sh\nenv > '${dump}'\nfor cli in ${AGENT_BINARIES.join(" ")}; do "$cli" --version; done\necho 'KEPLER_READY {"host":"127.0.0.1","port":1}'\nexec sleep 60\n`
     );
     const lab = await startThrowawayKepler(tree);
     try {
@@ -435,7 +432,7 @@ describe("mux integration", { concurrency: 1 }, () => {
     }
   });
 
-  for (const host of ["kepler", "hc", "none"]) {
+  for (const host of ALL_MUX_HOSTS) {
     for (const flow of FLOW_NAMES) {
       test(`flow ${flow} on ${host} (fake/lab as configured)`, async (t) => {
         if (skipUnselected(t, host)) return;

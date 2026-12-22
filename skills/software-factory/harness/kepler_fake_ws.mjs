@@ -5,7 +5,8 @@
  */
 import { createHash } from "node:crypto";
 
-function acceptKey(secKey) {
+/** The server's handshake answer; the client computes its own, so a wrong one still shows. */
+export function acceptKey(secKey) {
   return createHash("sha1").update(`${secKey}258EAFA5-E914-47DA-95CA-C5AB0DC85B11`).digest("base64");
 }
 

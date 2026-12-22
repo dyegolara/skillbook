@@ -94,12 +94,17 @@ live call
 
    | Test | Operations |
    |---|---|
-   | `KEPLER_SERVER_ROOT lab test` | `GET /terminal/list`, also with a foreign `Origin` (401); `POST /terminal/start` and `/terminal/input`; `GET /terminal/buffer` (404); the `/ws` place-text read, which must return the start line |
+   | `KEPLER_SERVER_ROOT lab test` | `POST /api/tasks`; `GET /terminal/list`, also with a foreign `Origin` (401); `POST /terminal/start` and `/terminal/input`; `GET /terminal/buffer` (404); the `/ws` place-text read, which must return the start line; `POST /terminal/close` at the end (answer not checked) |
+   | setup of each `flow … on kepler` | `POST /api/repos`, `GET /git/worktrees`, and `POST /api/tasks` |
+   | each `flow … on kepler` | `POST /terminal/start` and `/terminal/input`; the `/ws` place-text read; `GET /terminal/list` for the place label |
+   | `flow resume on kepler` | `GET /terminal/list` finds the reviewer's place, and the second round goes into it with `POST /terminal/input` |
    | `flow close on kepler` | `POST /terminal/close`: the closed place is no longer open in `GET /terminal/list` |
+   | `flow statusPlace on kepler` | `POST /agent/sessions`, for a session that stands for this conversation; then `kepler-status.sh`: `GET /terminal/list`, `GET /agent/sessions` for the ids, `POST /terminal/start` and `/terminal/input`; its loop in the place calls `GET /terminal/list` and reads `/ws` |
    | `flow wake on kepler` | `POST /agent/sessions`, `/agent/rename-session`, and `/agent/send-prompt`; `GET /agent/sessions` for the label |
-   | `flow grillPlace on kepler` | the same, plus `POST /agent/session-config-option` (only that it answers without an error) |
+   | `flow grillPlace on kepler` | the same as the wake, plus `POST /agent/session-config-option` (only that it answers without an error) |
 
-   The run does not call `/terminal/resize`, `DELETE /agent/session`, or
+   These are all the operations the helpers and `kepler-status.sh` call. The
+   run does not call `/terminal/resize`, `DELETE /agent/session`, or
    `GET /agent/session-history`, and does not check every field listed above.
    Use steps 2 and 3 for those and for a new endpoint.
 2. Find the operation in the route table. In build 0.28.0 the table is in the

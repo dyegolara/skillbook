@@ -7,13 +7,12 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { execFile } from "node:child_process";
-import { createHash } from "node:crypto";
 import { createServer } from "node:http";
 import { setImmediate as nextTurn } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { startFakeKeplerApi } from "../harness/fake_kepler_api.mjs";
 import { isolateEnv } from "../harness/isolated_env.mjs";
-import { decodeOneFrame, encodeTextFrame, fakeKeplerSocket } from "../harness/kepler_fake_ws.mjs";
+import { acceptKey, decodeOneFrame, encodeTextFrame, fakeKeplerSocket } from "../harness/kepler_fake_ws.mjs";
 import { readTerminalPlaceText } from "./kepler-ws-place-text.mjs";
 
 // Node 18 has no global WebSocket: every read in this file runs without one.
@@ -186,10 +185,9 @@ async function startRawServer(t, onFrame, { accept } = {}) {
   server.on("connection", (socket) => sockets.add(socket));
   server.on("upgrade", (request, socket) => {
     socket.on("error", () => {});
-    const key = `${request.headers["sec-websocket-key"]}258EAFA5-E914-47DA-95CA-C5AB0DC85B11`;
     socket.write(
       "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n" +
-        `Sec-WebSocket-Accept: ${accept ?? createHash("sha1").update(key).digest("base64")}\r\n\r\n`
+        `Sec-WebSocket-Accept: ${accept ?? acceptKey(request.headers["sec-websocket-key"])}\r\n\r\n`
     );
     let buffer = Buffer.alloc(0);
     socket.on("data", (chunk) => {
