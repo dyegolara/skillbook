@@ -27,6 +27,10 @@
 - **Second usage limit** (#359): on the last Provider slot, the retry after a
   usage-limit wait lost its output on GNU `mktemp`, so a second limit counted as
   an ordinary failure. It now waits again.
+- **Successful stage** (#421): a stage that exits 0 is a success, whatever its
+  output says. A stage that only mentioned a usage limit, such as one working on
+  this code, ran again: at once on the next filled Provider slot, or after a wait
+  on the last one.
 
 ## 3.3.0
 

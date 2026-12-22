@@ -1,7 +1,7 @@
 import { execPath } from "node:process";
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
@@ -3011,18 +3011,19 @@ function writeStub(dir, name, body) {
 /**
  * A PATH whose `pi`, `sleep` and `node` are stubs: every invocation lands in
  * one event log, sleeps return immediately, and `pi` fails its first
- * `failTimes` calls, printing `failOutput`. `CHAIN_NODE` is the `node` stub,
+ * `failTimes` calls, printing `failOutput`, and prints `successOutput` on the
+ * calls after them. `CHAIN_NODE` is the `node` stub,
  * under `nodeDir` inside the stub directory; it logs the wake instead of
  * creating a Kepler session and hands everything else to the real Node.
  */
-function stubEnvironment({ failTimes = 0, failOutput = "", wakeStatus = 0, nodeDir = "" } = {}) {
+function stubEnvironment({ failTimes = 0, failOutput = "", successOutput = "", wakeStatus = 0, nodeDir = "" } = {}) {
   const dir = mkdtempSync(join(tmpdir(), "launch-stage-stub-"));
   const log = join(dir, "events.log");
   const count = join(dir, "pi.count");
   writeStub(
     dir,
     "pi",
-    `#!/bin/sh\nn=0\n[ -f ${shellQuote(count)} ] && n=$(cat ${shellQuote(count)})\nn=$((n + 1))\necho "$n" > ${shellQuote(count)}\necho "pi attempt $n" >> ${shellQuote(log)}\n[ "$n" -le ${failTimes} ] && { ${failOutput && `echo ${shellQuote(failOutput)}; `}exit 1; }\nexit 0\n`
+    `#!/bin/sh\nn=0\n[ -f ${shellQuote(count)} ] && n=$(cat ${shellQuote(count)})\nn=$((n + 1))\necho "$n" > ${shellQuote(count)}\necho "pi attempt $n" >> ${shellQuote(log)}\n[ "$n" -le ${failTimes} ] && { ${failOutput && `echo ${shellQuote(failOutput)}; `}exit 1; }\n${successOutput && `echo ${shellQuote(successOutput)}\n`}exit 0\n`
   );
   writeStub(dir, "sleep", `#!/bin/sh\necho "sleep $1" >> ${shellQuote(log)}\nexit 0\n`);
   mkdirSync(join(dir, nodeDir), { recursive: true });
@@ -3256,6 +3257,28 @@ test("a usage limit hit again after a wait on the last slot waits again", () => 
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+// A stage that works on this code prints the limit words and still succeeds.
+for (const [slots, wrapperEnv] of [
+  ["one filled slot", WRAPPER_ENV],
+  ["two filled slots", TWO_SLOTS],
+]) {
+  test(`a stage that exits 0 runs once with ${slots}, whatever its output says`, () => {
+    const output = "HTTP 429 rate limit exceeded: usage limit";
+    const { dir, log, env } = stubEnvironment({ successOutput: output });
+    const captures = join(dir, "captures");
+    mkdirSync(captures);
+    try {
+      const result = runSlotWrapper("dev-flow", "55", "pointers", { ...env, TMPDIR: captures }, wrapperEnv);
+      assert.equal(result.status, 0, result.stderr);
+      assert.equal(result.stdout, `${stageSentinel("55", "dev-flow")}\n${output}\n`);
+      assert.deepEqual(readFileSync(log, "utf8").trim().split("\n"), ["sleep 1", "pi attempt 1"]);
+      assert.deepEqual(readdirSync(captures), []);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+}
 
 test("after 5 failed attempts the wrapper prints the marker and actuates the wake", () => {
   const { dir, log, env } = stubEnvironment({ failTimes: 5 });
