@@ -72,14 +72,14 @@ function writeStubGh(bin) {
 }
 
 /**
- * xai-only slot env plus stub agents and a stub `gh` on PATH, isolated from the operator's
- * hosts (`isolateEnv`). Returns cleanup via the temp root.
+ * xai-only slot env plus stub agents and a stub `gh` in `bin`, first on PATH, isolated from
+ * the operator's hosts (`isolateEnv`). Removing `root` is the caller's: nothing here does it.
  */
 export function buildStubChainEnv({ handoffPath } = {}) {
   const root = mkdtempSync(join(tmpdir(), "skillbook-mux-stub-"));
-  const grokBin = writeStubGrok(root);
-  const piBin = writeExitStub(root, "pi", 1);
-  writeStubGh(grokBin);
+  const bin = writeStubGrok(root);
+  writeExitStub(root, "pi", 1); // the same `bin`
+  writeStubGh(bin);
   const env = isolateEnv({
     DEV_ENV_PROVIDER: "xai",
     DEV_ENV_MODEL_GRILL: STUB_MODELS.xai,
@@ -87,18 +87,18 @@ export function buildStubChainEnv({ handoffPath } = {}) {
     [PROVIDER_KEY_VARS.xai]: STUB_KEY,
     [PROVIDER_KEY_VARS.openrouter]: STUB_KEY,
     STUB_AGENT_HANDOFF_PATH: handoffPath,
-    PATH: `${grokBin}:${piBin}:${process.env.PATH}`,
+    PATH: `${bin}:${process.env.PATH}`,
   });
   for (const key of Object.values(LAUNCH_STAGES)) {
     env[`DEV_ENV_MODEL_${key}`] = STUB_MODELS.xai;
     env[`DEV_ENV_EFFORT_${key}`] = DEFAULTS.stages[key].effort;
   }
-  return { root, env, grokBin, piBin };
+  return { root, env, bin };
 }
 
 /** Two-slot order: openrouter/`pi` fails fast, xai/`grok` stub succeeds. */
 export function firstMinuteSlotEnv(handoffPath) {
-  const { root, env, grokBin, piBin } = buildStubChainEnv({ handoffPath });
+  const { root, env } = buildStubChainEnv({ handoffPath });
   return {
     root,
     env: {
@@ -110,7 +110,6 @@ export function firstMinuteSlotEnv(handoffPath) {
       DEV_ENV_PROVIDER_FALLBACK_2: "xai",
       DEV_ENV_MODEL_FALLBACK_2_DEV_FLOW: STUB_MODELS.xai,
       DEV_ENV_EFFORT_FALLBACK_2_DEV_FLOW: DEFAULTS.stages.DEV_FLOW.effort,
-      PATH: `${piBin}:${grokBin}:${process.env.PATH}`,
     },
   };
 }

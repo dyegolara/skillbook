@@ -1,7 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { spawn, spawnSync } from "node:child_process";
+import { once } from "node:events";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DEFAULTS, PROVIDER_KEY_VARS } from "./scripts/env-defaults.mjs";
@@ -525,6 +526,45 @@ test("a status script that never ends fails the status place at its time limit",
   await until(() => processesUnder(root).length === 0);
   assert.deepEqual(processesUnder(root), []);
   assert.equal(existsSync(readFileSync(homeSeen, "utf8").trim()), false, "the script's throwaway home is removed");
+});
+
+test("killing under a removed directory does not bring it back", () => {
+  const root = mkdtempSync(join(tmpdir(), "skillbook-gone-"));
+  rmSync(root, { recursive: true });
+  killProcessesUnder(root);
+  assert.equal(existsSync(root), false);
+});
+
+test("killing under a directory ends each process that names it, in argv or environment, and not the caller", { timeout: 30_000 }, async (t) => {
+  const root = mkdtempSync(join(tmpdir(), "skillbook-named-"));
+  const sleepers = [
+    spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)", root], { env: isolateEnv(process.env), stdio: "ignore" }),
+    spawn("sleep", ["300"], { env: isolateEnv({ ...process.env, NAMED: root }), stdio: "ignore" }),
+  ];
+  t.after(() => {
+    for (const child of sleepers) child.kill("SIGKILL");
+    rmSync(root, { recursive: true, force: true });
+  });
+  const ends = sleepers.map((child) => once(child, "exit"));
+  await Promise.all(sleepers.map((child) => once(child, "spawn")));
+  killProcessesUnder(root);
+  assert.deepEqual(await Promise.all(ends), [[null, "SIGKILL"], [null, "SIGKILL"]]);
+});
+
+test("a process whose temp directory is already gone still exits cleanly and leaves nothing", (t) => {
+  const outer = mkdtempSync(join(tmpdir(), "skillbook-exit-"));
+  t.after(() => rmSync(outer, { recursive: true, force: true }));
+  const script = `
+    import { rmSync } from "node:fs";
+    import { tmpdir } from "node:os";
+    import { ownTempRoot } from "${new URL("./harness/isolated_env.mjs", import.meta.url)}";
+    ownTempRoot();
+    rmSync(tmpdir(), { recursive: true, force: true });
+  `;
+  const env = isolateEnv({ ...process.env, TMPDIR: outer });
+  const ran = spawnSync(process.execPath, ["--input-type=module", "-e", script], { env, encoding: "utf8", ...CHILD_LIMIT });
+  assert.equal(ran.status, 0, ran.stderr);
+  assert.deepEqual(readdirSync(outer), []);
 });
 
 /**

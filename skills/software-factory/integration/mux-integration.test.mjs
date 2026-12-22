@@ -343,11 +343,11 @@ describe("mux integration", { concurrency: 1 }, () => {
       const dumps = join(operator.root, "dumps");
       const worktreePath = join(operator.root, "worktree");
       for (const dir of [dumps, worktreePath]) mkdirSync(dir);
-      const { root, env, grokBin } = buildStubChainEnv();
+      const { root, env, bin } = buildStubChainEnv();
       t.after(() => rmSync(root, { recursive: true, force: true }));
       // Before any launch: without a HOME here, the stage would read the login home.
       assert.ok(host !== "none" || env.HOME, "the no-host stage env carries a HOME");
-      writeExecutable(join(grokBin, "grok"), `#!/bin/sh\nenv > '${dumps}'/$$\nexit 1\n`);
+      writeExecutable(join(bin, "grok"), `#!/bin/sh\nenv > '${dumps}'/$$\nexit 1\n`);
 
       const observer = await startFlowHost(host, { env });
       // The give-up path writes its stalled marker in the worktree.
