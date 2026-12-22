@@ -266,6 +266,8 @@ export function buildResumeCommand({ stage, spec, pointers, worktreePath, env = 
  * The retry wrapper injected into the stage terminal (ADR-0019, ADR-0020): the
  * sentinel's line and its hold (`START_LINE_HOLD_SECONDS`) before the first
  * attempt, then the filled slots in order.
+ * An attempt that exits 0 ends the run as a success; only the output of a
+ * failed attempt is read for a usage limit.
  * Each slot runs up to `RETRY_ATTEMPTS` times with the doubling backoff. A
  * program that exits non-zero inside its first `workBegunSeconds` of life
  * failed before the stage began its work: the wrapper steps to the next
@@ -338,6 +340,8 @@ export function buildRetryWrapper(
     "chain_started=$(date +%s); " +
     'chain_mix=$(mktemp "${TMPDIR:-/tmp}/skillbook-chain.XXXXXX"); ' +
     'set -o pipefail; eval "$chain_command" 2>&1 | tee "$chain_mix"; chain_status=${PIPESTATUS[0]}; ' +
+    // Exit 0 is success whatever the output says: a second run could commit twice.
+    `[ "$chain_status" -eq 0 ] && { rm -f "$chain_mix"; chain_outcome=$chain_success; break; }; ` +
     `chain_limit=$(${nodeBin} ${usageLimitCli} classify --agent "$chain_agent" <"$chain_mix"); rm -f "$chain_mix"; ` +
     'if echo "$chain_limit" | grep -q \'"limit":true\'; then ' +
     'if [ "$chain_slot" -lt "$chain_total" ]; then chain_reason="usage limit on $chain_provider"; chain_outcome=$chain_slot_step; break; fi; ' +
@@ -356,7 +360,6 @@ export function buildRetryWrapper(
     '[ "$chain_outcome" -eq "$chain_success" ] && break; ' +
     "[ \"$chain_outcome\" -eq \"$chain_slot_step\" ] && break; " +
     "fi; " +
-    '[ "$chain_status" -eq 0 ] && { chain_outcome=$chain_success; break; }; ' +
     'chain_elapsed=$(( $(date +%s) - chain_started )); ' +
     `if [ "$chain_begun" -eq 0 ] && [ "$chain_elapsed" -lt ${workBegunSeconds} ]; then ` +
     'chain_reason="exited $chain_status before work began"; chain_outcome=$chain_slot_step; break; fi; ' +
