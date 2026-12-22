@@ -52,7 +52,7 @@ export function processesUnder(root) {
  */
 export function killProcessesUnder(root) {
   for (let round = 0; round < 10; round += 1) {
-    spawnSync("pkill", ["-KILL", "-f", root], { env: isolateEnv(process.env, root) });
+    spawnSync("pkill", ["-KILL", "-f", root], { env: isolateEnv(process.env) });
     const left = processesUnder(root);
     if (left.length === 0) break;
     for (const pid of left) {
@@ -88,6 +88,9 @@ export function ownTempRoot() {
     killProcessesUnder(root);
     rmSync(root, { recursive: true, force: true, maxRetries: 5 });
   });
+  // The kill above runs with this process's home. Made now, not in that handler:
+  // a removed `root` would fail it there. Its own removal runs after the handler.
+  processHome();
 }
 
 /** `HOME` and the XDG dirs under `home`, created. The caller owns removing `home`. */
