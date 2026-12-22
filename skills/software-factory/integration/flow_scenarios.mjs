@@ -3,8 +3,9 @@
  *
  * Every flow asserts what an observer sees, read back through the host's own
  * read (Kepler `/ws` place text, `hc read`/`hc get`, the no-host log): the
- * start line, the handoff file the stub agent writes, the place label, and
- * the closed place. With no host there is no place, so no label to read.
+ * start line, the handoff file the stub agent writes, and the place label.
+ * With no host there is no place, so no label to read. The `close` flow also
+ * asserts the closed place.
  * Nothing here reads a fake's internals, so the same witnesses hold on a real
  * host.
  */
