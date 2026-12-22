@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DEFAULTS, PROVIDER_KEY_VARS } from "./scripts/env-defaults.mjs";
@@ -34,6 +34,8 @@ import { isolateEnv, killProcessesUnder, ownTempRoot, processesUnder } from "./h
 import { writeExitStub, writeStubGrok } from "./harness/stub-grok.mjs";
 import { sleep } from "./scripts/host-place.mjs";
 import { openStatusPlace } from "./scripts/open-status-place.mjs";
+import { startThrowawayHc } from "./integration/hc_lab.mjs";
+import { createKeplerRepoTask } from "./integration/kepler_lab.mjs";
 import { decodeOneFrame, encodeTextFrame } from "./harness/kepler_fake_ws.mjs";
 
 ownTempRoot();
@@ -490,6 +492,32 @@ test("the Kepler status place lists a failed stage it reads over /ws", async () 
   }
 });
 
+test("a status script that never ends fails the status place at its time limit", { timeout: 30_000 }, async (t) => {
+  const root = mkdtempSync(join(tmpdir(), "skillbook-stuck-"));
+  const api = await startFakeKeplerApi();
+  t.after(async () => {
+    killProcessesUnder(root);
+    await api.close();
+    rmSync(root, { recursive: true, force: true });
+  });
+  // The script's first `curl` never answers, so the script waits on a child of its own.
+  const bin = join(root, "bin");
+  const homeSeen = join(root, "home-seen");
+  mkdirSync(bin);
+  writeFileSync(join(bin, "curl"), `#!/bin/sh\necho "$HOME" > '${homeSeen}'\nexec sleep 300\n`, { mode: 0o755 });
+  const { ids, worktreePath } = FIXTURE;
+  const statusSpawn = statusSpawnOn({ apiBase: api.apiBase, ids, worktreePath, timeoutMs: 1_000 });
+  const env = { PATH: `${bin}:${process.env.PATH}` };
+
+  await assert.rejects(
+    openStatusPlace({ spec: "164", deps: { env, apiBase: api.apiBase, worktreePath, statusSpawn } }),
+    /the status script ran past its 1000 ms limit/
+  );
+  await until(() => processesUnder(root).length === 0);
+  assert.deepEqual(processesUnder(root), []);
+  assert.equal(existsSync(readFileSync(homeSeen, "utf8").trim()), false, "the script's throwaway home is removed");
+});
+
 /**
  * A fake whose status pass never ends: its reader prints a line, then stays
  * alive. Resolves once the reader runs; `root` names every process of the pass.
@@ -528,4 +556,59 @@ test("a status pass that never ends is ended at its time limit", { timeout: 30_0
   const { root } = await startEndlessPass(t, { passTimeoutMs: 1_000 });
   await until(() => processesUnder(root).length === 0);
   assert.deepEqual(processesUnder(root), []);
+});
+
+test("a Kepler lab git call that never ends is reported as a timeout", async (t) => {
+  const root = mkdtempSync(join(tmpdir(), "skillbook-git-"));
+  const path = process.env.PATH;
+  t.after(() => {
+    process.env.PATH = path;
+    rmSync(root, { recursive: true, force: true });
+  });
+  writeFileSync(join(root, "git"), "#!/bin/sh\nexec sleep 20\n", { mode: 0o755 });
+  process.env.PATH = `${root}:${path}`;
+  // The first `git` call hangs, so the task is never created and no server is asked.
+  await assert.rejects(
+    createKeplerRepoTask("http://127.0.0.1:1", "stuck", join(root, "repo"), { timeoutMs: 1_000 }),
+    /^Error: git init .*: timed out after 1000 ms$/
+  );
+});
+
+/**
+ * A stand-in for the hc binary, for the lab's own limits: it answers what
+ * `startThrowawayHc` asks, and the `hangs` subcommand never ends in time.
+ */
+function writeStuckHc(t, hangs) {
+  const root = mkdtempSync(join(tmpdir(), "skillbook-stuck-hc-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const bin = join(root, "hc");
+  const script = [
+    "#!/bin/sh",
+    `case "$1 $2" in "${hangs}"*) exec sleep 20 ;; esac`,
+    'if [ "$1 $2" = "server start" ]; then',
+    '  dir="$XDG_STATE_HOME/herdr-core/$HC_SESSION"',
+    '  mkdir -p "$dir" && : > "$dir/$HC_SESSION.sock"',
+    `  echo '{"live":0,"finished":0}'`,
+    "else",
+    `  echo '{"address":"t-host"}'`,
+    "fi",
+  ];
+  writeFileSync(bin, `${script.join("\n")}\n`, { mode: 0o755 });
+  return bin;
+}
+
+test("an hc lab call that never ends is reported as a timeout", (t) => {
+  const bin = writeStuckHc(t, "server start");
+  assert.throws(() => startThrowawayHc(bin, { timeoutMs: 2_000 }), /hc server: timed out after 2000 ms/);
+});
+
+test("an hc server stop that never ends is reported, and the lab's home is still removed", (t) => {
+  const lab = startThrowawayHc(writeStuckHc(t, "server stop"), { timeoutMs: 2_000 });
+  const reported = t.mock.method(console, "error", () => {});
+  lab.stop();
+  assert.equal(existsSync(lab.env.HOME), false);
+  assert.deepEqual(
+    reported.mock.calls.map((call) => call.arguments),
+    [["hc server stop: timed out after 2000 ms"]]
+  );
 });

@@ -24,6 +24,7 @@ import { sleep } from "../scripts/host-place.mjs";
 import { requestJson } from "../scripts/host-kepler.mjs";
 
 const READY_TIMEOUT_MS = 60_000;
+const GIT_TIMEOUT_MS = 60_000;
 
 /** The agent-home variables the server reads, one directory each under `home`. */
 const AGENT_HOME_VARS = Object.freeze([
@@ -155,12 +156,15 @@ export async function createKeplerTask(apiBase, name) {
 /**
  * `createKeplerTask` on a worktree, the way a chain's task is: makes a git repo
  * with one commit at `repoPath`, registers it, and creates the task on its
- * checkout (ADR-0028). All three id flags are filled.
+ * checkout (ADR-0028). All three id flags are filled. A `git` call still running
+ * after `timeoutMs` is killed.
  */
-export async function createKeplerRepoTask(apiBase, name, repoPath) {
+export async function createKeplerRepoTask(apiBase, name, repoPath, { timeoutMs = GIT_TIMEOUT_MS } = {}) {
   const identity = ["-c", "user.name=lab", "-c", "user.email=lab@example.com"];
   for (const args of [["init", "-q", repoPath], ["-C", repoPath, ...identity, "commit", "-q", "--allow-empty", "-m", "lab"]]) {
-    const ran = spawnSync("git", args, { env: isolateEnv(process.env), encoding: "utf8" });
+    const env = isolateEnv(process.env);
+    const ran = spawnSync("git", args, { env, encoding: "utf8", timeout: timeoutMs, killSignal: "SIGKILL" });
+    if (ran.error?.code === "ETIMEDOUT") throw new Error(`git ${args.join(" ")}: timed out after ${timeoutMs} ms`);
     if (ran.status !== 0) throw new Error(`git ${args.join(" ")}: ${ran.stderr}`);
   }
   const { id: repoId } = await postJson(`${apiBase}/api/repos`, { path: repoPath, name: "lab" });

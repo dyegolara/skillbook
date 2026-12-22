@@ -2,7 +2,8 @@
  * hc_lab.mjs — a throwaway hc core from the binary in HC_LAB_BIN (ADR-0029).
  * The core runs in a throwaway HOME with its own HC_SESSION and none of the
  * variables that point at the operator's core. `stop` stops that core, then
- * removes the home, on failure too.
+ * removes the home, on failure too. A call still running after `timeoutMs` is
+ * killed.
  */
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
@@ -12,13 +13,15 @@ import { join } from "node:path";
 import { HC_OUTSIDE_VARS } from "../harness/isolated_env.mjs";
 import { throwawayHcHome } from "./mux_hosts.mjs";
 
+const HC_TIMEOUT_MS = 60_000;
+
 /**
  * @param {string} bin the hc binary
- * @param {{ env?: Object }} [options] extra variables for the core, and so for
+ * @param {{ env?: Object, timeoutMs?: number }} [options] `env`: extra variables for the core, and so for
  *   every place it opens (the stub agent's `PATH` travels this way)
  * @returns {{ env: Object, worktreePath: string, hostAddress: string, hc: (argv: string[]) => Object, stop: () => void }}
  */
-export function startThrowawayHc(bin, { env: extra = {} } = {}) {
+export function startThrowawayHc(bin, { env: extra = {}, timeoutMs = HC_TIMEOUT_MS } = {}) {
   const home = throwawayHcHome();
   const { root } = home;
   const hcDir = join(root, "hc-bin");
@@ -30,14 +33,21 @@ export function startThrowawayHc(bin, { env: extra = {} } = {}) {
   for (const name of HC_OUTSIDE_VARS.filter((name) => name !== "HC_SESSION")) {
     assert.equal(env[name], undefined, `${name} must not reach the throwaway core`);
   }
+  const run = (argv, cwd) =>
+    spawnSync(join(hcDir, "hc"), argv, { env, cwd, encoding: "utf8", timeout: timeoutMs, killSignal: "SIGKILL" });
+  const timedOut = (ran) => ran.error?.code === "ETIMEDOUT";
   const hc = (argv) => {
-    const out = spawnSync(join(hcDir, "hc"), argv, { env, cwd: root, encoding: "utf8" });
+    const out = run(argv, root);
+    assert.ok(!timedOut(out), `hc ${argv[0]}: timed out after ${timeoutMs} ms`);
     assert.equal(out.status, 0, `hc ${argv[0]}: ${out.stderr}`);
     return out.stdout.trim() ? JSON.parse(out.stdout) : {};
   };
   const stop = () => {
     // A started core outlives the test unless stopped; stop it before the dir goes.
-    if (existsSync(home.socket)) spawnSync(join(hcDir, "hc"), ["server", "stop", "--json"], { env, cwd: tmpdir() });
+    // Reported, not thrown: the home still goes, and a start that failed keeps its own error.
+    if (existsSync(home.socket) && timedOut(run(["server", "stop", "--json"], tmpdir()))) {
+      console.error(`hc server stop: timed out after ${timeoutMs} ms`);
+    }
     rmSync(root, { recursive: true, force: true });
   };
   try {
