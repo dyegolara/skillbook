@@ -1,16 +1,17 @@
 /**
  * hc_lab.mjs — a throwaway hc core from the binary in HC_LAB_BIN (ADR-0029).
  * The core runs in a throwaway HOME with its own HC_SESSION and none of the
- * variables that point at the operator's core. `stop` stops that core, then
- * removes the home, on failure too. A call still running after `timeoutMs` is
- * killed.
+ * variables that point at the operator's core. `stop` stops that core, kills
+ * every process that still names the home in its argv or environment (a core
+ * that did not stop, or one a timed-out start left), then removes the home, on
+ * failure too. A call still running after `timeoutMs` is killed.
  */
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, rmSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { HC_OUTSIDE_VARS } from "../harness/isolated_env.mjs";
+import { HC_OUTSIDE_VARS, killProcessesUnder } from "../harness/isolated_env.mjs";
 import { throwawayHcHome } from "./mux_hosts.mjs";
 
 const HC_TIMEOUT_MS = 60_000;
@@ -43,11 +44,12 @@ export function startThrowawayHc(bin, { env: extra = {}, timeoutMs = HC_TIMEOUT_
     return out.stdout.trim() ? JSON.parse(out.stdout) : {};
   };
   const stop = () => {
-    // A started core outlives the test unless stopped; stop it before the dir goes.
+    // A started core outlives the test unless stopped; end it before the dir goes.
     // Reported, not thrown: the home still goes, and a start that failed keeps its own error.
     if (existsSync(home.socket) && timedOut(run(["server", "stop", "--json"], tmpdir()))) {
       console.error(`hc server stop: timed out after ${timeoutMs} ms`);
     }
+    killProcessesUnder(root);
     rmSync(root, { recursive: true, force: true });
   };
   try {

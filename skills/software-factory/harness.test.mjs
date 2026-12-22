@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { spawn, spawnSync } from "node:child_process";
+import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -29,7 +29,7 @@ import {
   runGrillFixture,
   runLaunchFixture,
 } from "./harness/run_fixture.mjs";
-import { startFakeKeplerApi, statusSpawnOn } from "./harness/fake_kepler_api.mjs";
+import { spawnGroup, startFakeKeplerApi, statusSpawnOn } from "./harness/fake_kepler_api.mjs";
 import { isolateEnv, killProcessesUnder, ownTempRoot, processesUnder } from "./harness/isolated_env.mjs";
 import { writeExitStub, writeStubGrok } from "./harness/stub-grok.mjs";
 import { sleep } from "./scripts/host-place.mjs";
@@ -39,6 +39,11 @@ import { createKeplerRepoTask } from "./integration/kepler_lab.mjs";
 import { decodeOneFrame, encodeTextFrame } from "./harness/kepler_fake_ws.mjs";
 
 ownTempRoot();
+
+/** The limit for one child process a test starts itself. */
+const CHILD_TIMEOUT_MS = 30_000;
+/** `spawnSync` options for a child that starts none of its own; `spawnGroup` is for one that does. */
+const CHILD_LIMIT = Object.freeze({ timeout: CHILD_TIMEOUT_MS, killSignal: "SIGKILL" });
 
 // The fixture harness is the end-to-end behavior proof (spec #160, testing
 // seam 3): a real `launchStage` / `openGrillSession` call, a controlled
@@ -376,6 +381,7 @@ test("stub grok prints nothing, writes the handoff, and exits 0 on a wrapper lau
     const run = spawnSync(join(writeStubGrok(root), "grok"), ["-p", "the stage prompt"], {
       env: isolateEnv({ ...process.env, STUB_AGENT_HANDOFF_PATH: handoff }),
       encoding: "utf8",
+      ...CHILD_LIMIT,
     });
     assert.equal(run.status, 0);
     assert.equal(run.stdout, "");
@@ -401,6 +407,7 @@ test("stub grok answers Kepler's ACP launch and writes the handoff when the prom
       input: lines.map((line) => JSON.stringify(line)).join("\n") + "\n",
       env: isolateEnv({ ...process.env, STUB_AGENT_HANDOFF_PATH: handoff }),
       encoding: "utf8",
+      ...CHILD_LIMIT,
     });
     assert.equal(beforePrompt.status, 0);
     assert.deepEqual(beforePrompt.stdout.trim().split("\n").map((line) => JSON.parse(line)), [
@@ -414,6 +421,7 @@ test("stub grok answers Kepler's ACP launch and writes the handoff when the prom
       input: `${JSON.stringify({ jsonrpc: "2.0", id: 4, method: "session/prompt", params: { sessionId: "stub-session", prompt: [{ type: "text", text: "the notice" }] } })}\n`,
       env: isolateEnv({ ...process.env, STUB_AGENT_HANDOFF_PATH: handoff }),
       encoding: "utf8",
+      ...CHILD_LIMIT,
     });
     assert.deepEqual(JSON.parse(prompted.stdout), { jsonrpc: "2.0", id: 4, result: { stopReason: "end_turn" } });
     assert.equal(readFileSync(handoff, "utf8"), "# stub agent handoff\nthe notice\n");
@@ -478,14 +486,15 @@ test("the Kepler status place lists a failed stage it reads over /ws", async () 
     // One pass of the loop the script typed into that place; `sleep` ends it, `gh` stays off the network.
     const loop = api.inputs.find((entry) => entry.terminalId === status.id).input;
     const bin = writeExitStub(root, "gh", 0);
-    const child = spawn("bash", ["-c", `sleep() { exit 0; }\ncd() { :; }\n${loop}`], {
-      env: isolateEnv({ ...process.env, PATH: `${bin}:${process.env.PATH}`, TERM: "dumb" }),
-      stdio: ["ignore", "pipe", "ignore"],
-    });
-    let output = "";
-    child.stdout.on("data", (chunk) => (output += chunk));
-    await new Promise((resolve) => child.on("close", resolve));
-    assert.match(output, /-- failed stages:\n  chain #164: dev-flow\n/);
+    const pass = spawnGroup(
+      "bash",
+      ["-c", `sleep() { exit 0; }\ncd() { :; }\n${loop}`],
+      isolateEnv({ ...process.env, PATH: `${bin}:${process.env.PATH}`, TERM: "dumb" }),
+      CHILD_TIMEOUT_MS
+    );
+    const { stdout, timedOut } = await pass.ended;
+    assert.equal(timedOut, false, `the pass ran past its ${CHILD_TIMEOUT_MS} ms limit`);
+    assert.match(stdout, /-- failed stages:\n  chain #164: dev-flow\n/);
   } finally {
     await api.close();
     rmSync(root, { recursive: true, force: true });
@@ -577,13 +586,22 @@ test("a Kepler lab git call that never ends is reported as a timeout", async (t)
 /**
  * A stand-in for the hc binary, for the lab's own limits: it answers what
  * `startThrowawayHc` asks, and the `hangs` subcommand never ends in time.
+ * `server start` first leaves a core running. `home()` is the lab's home, as
+ * the stub saw it.
  */
 function writeStuckHc(t, hangs) {
   const root = mkdtempSync(join(tmpdir(), "skillbook-stuck-hc-"));
-  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const seen = join(root, "lab-home");
+  const home = () => readFileSync(seen, "utf8").trim();
+  t.after(() => {
+    if (existsSync(seen)) killProcessesUnder(home());
+    rmSync(root, { recursive: true, force: true });
+  });
   const bin = join(root, "hc");
   const script = [
     "#!/bin/sh",
+    `echo "$HOME" > '${seen}'`,
+    'if [ "$1 $2" = "server start" ]; then sleep 300 >/dev/null 2>&1 & fi',
     `case "$1 $2" in "${hangs}"*) exec sleep 20 ;; esac`,
     'if [ "$1 $2" = "server start" ]; then',
     '  dir="$XDG_STATE_HOME/herdr-core/$HC_SESSION"',
@@ -594,18 +612,22 @@ function writeStuckHc(t, hangs) {
     "fi",
   ];
   writeFileSync(bin, `${script.join("\n")}\n`, { mode: 0o755 });
-  return bin;
+  return { bin, home };
 }
 
-test("an hc lab call that never ends is reported as a timeout", (t) => {
-  const bin = writeStuckHc(t, "server start");
+test("an hc lab start that never ends is a timeout, and the core it forked is ended with the home", (t) => {
+  const { bin, home } = writeStuckHc(t, "server start");
   assert.throws(() => startThrowawayHc(bin, { timeoutMs: 2_000 }), /hc server: timed out after 2000 ms/);
+  assert.deepEqual(processesUnder(home()), []);
+  assert.equal(existsSync(home()), false);
 });
 
-test("an hc server stop that never ends is reported, and the lab's home is still removed", (t) => {
-  const lab = startThrowawayHc(writeStuckHc(t, "server stop"), { timeoutMs: 2_000 });
+test("an hc server stop that never ends is reported, and the core is ended before the home goes", (t) => {
+  const lab = startThrowawayHc(writeStuckHc(t, "server stop").bin, { timeoutMs: 2_000 });
+  assert.notDeepEqual(processesUnder(lab.env.HOME), [], "the core is running");
   const reported = t.mock.method(console, "error", () => {});
   lab.stop();
+  assert.deepEqual(processesUnder(lab.env.HOME), []);
   assert.equal(existsSync(lab.env.HOME), false);
   assert.deepEqual(
     reported.mock.calls.map((call) => call.arguments),
