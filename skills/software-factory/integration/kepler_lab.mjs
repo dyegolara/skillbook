@@ -122,6 +122,7 @@ export async function startThrowawayKepler(serverRoot, { env = {} } = {}) {
       rl.on("line", (line) => {
         if (!line.startsWith("KEPLER_READY ")) return;
         rl.close();
+        child.stdout.resume(); // `close` pauses it; an unread pipe blocks a server that logs on.
         const { host, port } = JSON.parse(line.slice("KEPLER_READY ".length));
         resolve({ host, port });
       });

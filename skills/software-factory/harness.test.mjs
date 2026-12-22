@@ -39,7 +39,7 @@ import { startThrowawayHc } from "./integration/hc_lab.mjs";
 import { startFlowHost } from "./integration/flow_scenarios.mjs";
 import { buildStubChainEnv } from "./integration/mux_hosts.mjs";
 import { hcExec } from "./scripts/host-hc.mjs";
-import { createKeplerRepoTask } from "./integration/kepler_lab.mjs";
+import { createKeplerRepoTask, startThrowawayKepler } from "./integration/kepler_lab.mjs";
 import { decodeOneFrame, encodeTextFrame } from "./harness/kepler_fake_ws.mjs";
 
 ownTempRoot();
@@ -631,6 +631,23 @@ test("a Kepler lab git call that never ends is reported as a timeout", async (t)
     createKeplerRepoTask("http://127.0.0.1:1", "stuck", join(root, "repo"), { timeoutMs: 1_000 }),
     /^Error: git init .*: timed out after 1000 ms$/
   );
+});
+
+test("a Kepler lab server that logs after its ready line is not blocked", { timeout: 30_000 }, async (t) => {
+  const tree = mkdtempSync(join(tmpdir(), "skillbook-chatty-tree-"));
+  t.after(() => rmSync(tree, { recursive: true, force: true }));
+  const logged = join(tree, "logged");
+  mkdirSync(join(tree, "bin"));
+  // The tree's `node` is a shell script: ready, then far more than an unread pipe holds.
+  writeFileSync(
+    join(tree, "bin", "node"),
+    `#!/bin/sh\necho 'KEPLER_READY {"host":"127.0.0.1","port":1}'\nyes 'log line' | head -c 4194304\ntouch '${logged}'\nexec sleep 20\n`,
+    { mode: 0o755 }
+  );
+  const lab = await startThrowawayKepler(tree);
+  t.after(lab.stop);
+  await until(() => existsSync(logged));
+  assert.ok(existsSync(logged), "the server wrote all of its log");
 });
 
 /**
