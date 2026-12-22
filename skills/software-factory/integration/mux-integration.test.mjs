@@ -273,9 +273,9 @@ describe("mux integration", { concurrency: 1 }, () => {
     const handoff = join(tmpdir(), `handoff-hc-probe-${process.pid}.md`);
     const { root: stubRoot, env: chainEnv } = buildStubChainEnv({ handoffPath: handoff });
     const lab = startThrowawayHc(bin, { env: chainEnv });
-    const { env, hc, worktreePath } = lab;
+    const { hc, worktreePath } = lab;
     try {
-      const deps = { env: { ...env, HC_TERMINAL_ID: lab.hostAddress }, worktreePath, sleepImpl: sleep };
+      const deps = { ...lab.deps, sleepImpl: sleep };
 
       const launched = await launchStage({
         stage: "dev-flow",
@@ -303,9 +303,12 @@ describe("mux integration", { concurrency: 1 }, () => {
       assert.deepEqual(listed, [lab.hostAddress]);
       hc(["kill", lab.hostAddress]);
     } finally {
-      lab.stop();
-      rmSync(stubRoot, { recursive: true, force: true });
-      rmSync(handoff, { force: true });
+      try {
+        lab.stop();
+      } finally {
+        rmSync(stubRoot, { recursive: true, force: true });
+        rmSync(handoff, { force: true });
+      }
     }
   });
 
