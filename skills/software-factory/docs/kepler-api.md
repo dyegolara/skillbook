@@ -143,7 +143,7 @@ live call
    ```
 
    The agent CLIs on this server are stubs, so it cannot show a real agent's
-   models or effort levels.
+   models or efforts.
 4. Read the answer:
    - In build 0.28.0, an unknown path under `/api/`, `/git/`, `/agent/`,
      `/sync/`, `/terminal/`, or `/tunnel/` gets a JSON 404,
