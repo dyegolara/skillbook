@@ -1,7 +1,7 @@
 import { execPath } from "node:process";
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { chmodSync, cpSync, existsSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
@@ -1054,10 +1054,10 @@ test("the wrapper actuates the wake through the sibling helper's absolute path a
   assert.ok(wrapper.includes('NODE_BIN=${CHAIN_NODE:-'));
   assert.ok(
     wrapper.includes(
-      `$NODE_BIN ${shellQuote(wakePath)} dev-flow 55 ${shellQuote(resume)} --agent "$chain_agent" --outcome "$chain_outcome";`
+      `"$NODE_BIN" ${shellQuote(wakePath)} dev-flow 55 ${shellQuote(resume)} --agent "$chain_agent" --outcome "$chain_outcome";`
     )
   );
-  assert.ok(!wrapper.includes(`$NODE_BIN ${shellQuote(wakePath)} dev-flow 55 ${shellQuote(buildStageCommand("dev-flow", "pointers", WRAPPER_ENV))};`));
+  assert.ok(!wrapper.includes(`"$NODE_BIN" ${shellQuote(wakePath)} dev-flow 55 ${shellQuote(buildStageCommand("dev-flow", "pointers", WRAPPER_ENV))};`));
 });
 
 // --- stepping across the Provider order (ADR-0019, ADR-0020) ---
@@ -3418,6 +3418,67 @@ test("without CHAIN_NODE the wrapper runs its helpers on this Node binary", () =
     );
     assert.equal(result.status, 0, result.stderr);
     assert.doesNotMatch(result.stderr, /not found|No such file/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+/**
+ * Run the real wrapper with `CHAIN_NODE` under a directory with a space. The
+ * agent is `piScript`; the wake is logged instead of run.
+ */
+function runWithSpacedNodePath(piScript) {
+  const dir = mkdtempSync(join(tmpdir(), "launch-stage-node-space-"));
+  const log = join(dir, "events.log");
+  const worktree = join(dir, "worktree");
+  mkdirSync(join(dir, "a b"));
+  writeStub(dir, "pi", piScript(dir));
+  writeStub(dir, "sleep", "#!/bin/sh\nexit 0\n");
+  const node = writeStub(
+    join(dir, "a b"),
+    "node",
+    `#!/bin/sh
+case "$1" in
+  *open-wake-session*) echo "wake $*" >> ${shellQuote(log)}; exit 0 ;;
+esac
+exec ${shellQuote(process.execPath)} "$@"
+`
+  );
+  const env = isolateEnv({ ...process.env, PATH: `${dir}:${process.env.PATH}`, CHAIN_NODE: node });
+  const wrapper = buildRetryWrapper("dev-flow", "55", "pointers", worktree, {
+    DEV_ENV_PROVIDER: "openrouter",
+    DEV_ENV_MODEL_DEV_FLOW: "openrouter/one",
+  });
+  const result = spawnSync("bash", ["-c", wrapper], { encoding: "utf8", env });
+  return { dir, log, worktree, result };
+}
+
+test("a CHAIN_NODE path with a space still writes the stalled marker and starts the wake", () => {
+  const { dir, log, worktree, result } = runWithSpacedNodePath(() => "#!/bin/sh\nexit 3\n");
+  try {
+    assert.equal(result.status, 0, result.stderr);
+    const marker = JSON.parse(readFileSync(join(worktree, ".scratch", "software-factory", "stalled-55.json"), "utf8"));
+    assert.equal(marker.stage, "dev-flow");
+    assert.match(readFileSync(log, "utf8"), /^wake \S*open-wake-session\.mjs dev-flow 55 /);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("a CHAIN_NODE path with a space still waits out a usage limit", () => {
+  const { dir, result } = runWithSpacedNodePath(
+    (stubDir) => `#!/bin/sh
+[ -f ${shellQuote(join(stubDir, "limited"))} ] && exit 0
+: > ${shellQuote(join(stubDir, "limited"))}
+echo "HTTP 429 rate limit exceeded"
+exit 1
+`
+  );
+  try {
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(result.stdout, /WAITING: chain #55 dev-flow on openrouter usage limit until \d{4}-/);
+    // No use of the Node path was split at its space.
+    assert.doesNotMatch(result.stderr, /\/a: /);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
