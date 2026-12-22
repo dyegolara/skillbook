@@ -20,6 +20,10 @@
   had not failed. When the terminal list itself cannot be read, both terminal
   sections show `(unreadable)`. The fix-ticket list works again: it shows the
   spec's open tickets, where the `gh` call used to fail and list none.
+- **Wrapper Node path** (#359): with `CHAIN_NODE` unset, the stage wrapper kept
+  literal quotes around its Node path, so the path named no program. Each helper
+  the wrapper runs through it failed: the usage-limit classifier, the stalled
+  marker, and the wake after the last failure. They now run.
 
 ## 3.3.0
 
