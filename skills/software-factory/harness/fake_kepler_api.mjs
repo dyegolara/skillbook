@@ -99,9 +99,10 @@ export function runInjectedScript(scriptPath, env) {
  * throwaway server: a throwaway HOME names that server's address the way the
  * installed one's data directory does, and a session of this conversation
  * carries the id triple. It spawns asynchronously because the fake answers from
- * this same process.
+ * this same process. A script still running after `timeoutMs` is ended with
+ * everything it started, and the spawn rejects.
  */
-export function statusSpawnOn({ apiBase, ids, worktreePath }) {
+export function statusSpawnOn({ apiBase, ids, worktreePath, timeoutMs = 120_000 }) {
   return async (command, args, options) => {
     const home = mkdtempSync(join(tmpdir(), "skillbook-kepler-home-"));
     try {
@@ -116,19 +117,10 @@ export function statusSpawnOn({ apiBase, ids, worktreePath }) {
         body: JSON.stringify({ adapterId: "grok", ...ids, worktreePath }),
       });
       const { sessionId } = await response.json();
-      const child = spawn(command, args, {
-        env: isolateEnv({ ...process.env, ...options.env, WORKTREE: worktreePath, KEPLER_SESSION_ID: sessionId }, home),
-        stdio: ["ignore", "pipe", "pipe"],
-      });
-      let stdout = "";
-      let stderr = "";
-      child.stdout.on("data", (chunk) => (stdout += chunk));
-      child.stderr.on("data", (chunk) => (stderr += chunk));
-      const status = await new Promise((resolve, reject) => {
-        child.on("error", reject);
-        child.on("close", resolve);
-      });
-      return { status, stdout, stderr };
+      const env = isolateEnv({ ...process.env, ...options.env, WORKTREE: worktreePath, KEPLER_SESSION_ID: sessionId }, home);
+      const { timedOut, ...result } = await spawnGroup(command, args, env, timeoutMs).ended;
+      if (timedOut) throw new Error(`the status script ran past its ${timeoutMs} ms limit and was ended: ${result.stderr}`);
+      return result;
     } finally {
       rmSync(home, { recursive: true, force: true });
     }
@@ -136,38 +128,46 @@ export function statusSpawnOn({ apiBase, ids, worktreePath }) {
 }
 
 /**
- * Run one pass of a typed shell loop (the status script's) with `env`, as a
- * place's shell would: its closing `sleep` ends the shell. Asynchronous,
- * because the loop asks this same process for the terminal list.
- *
- * The pass leads its own process group, so `stop`, which also runs after
- * `timeoutMs`, ends the readers it started with it. `ended` resolves once the
- * pass and every process holding its output are gone.
+ * Spawn a child that leads its own process group, so `stop`, which also runs
+ * after `timeoutMs`, ends everything it started with it. `ended` resolves, once
+ * the child and every process holding its output are gone, with its status, its
+ * output, and whether the limit ended it.
  */
-function runLoopPass(loop, env, timeoutMs, onOutput) {
-  const child = spawn("bash", ["-c", `sleep() { exit 0; }\n${loop}`], {
-    env: isolateEnv({ ...process.env, ...env }),
-    stdio: ["ignore", "pipe", "pipe"],
-    detached: true,
-  });
+function spawnGroup(command, args, env, timeoutMs) {
+  const child = spawn(command, args, { env, stdio: ["ignore", "pipe", "pipe"], detached: true });
   const stop = () => {
     try {
       process.kill(-child.pid, "SIGKILL");
     } catch {} // It ended first.
   };
-  const limit = setTimeout(stop, timeoutMs);
+  let timedOut = false;
+  const limit = setTimeout(() => {
+    timedOut = true;
+    stop();
+  }, timeoutMs);
   let stdout = "";
   let stderr = "";
   child.stdout.on("data", (chunk) => (stdout += chunk));
   child.stderr.on("data", (chunk) => (stderr += chunk));
-  const ended = new Promise((resolve) => {
-    child.on("close", () => {
+  const ended = new Promise((resolve, reject) => {
+    child.on("error", reject);
+    child.on("close", (status) => {
       clearTimeout(limit);
-      onOutput(`${stdout}${stderr}`.replace(/\r?\n/g, "\r\n"));
-      resolve();
+      resolve({ status, stdout, stderr, timedOut });
     });
   });
   return { stop, ended };
+}
+
+/**
+ * Run one pass of a typed shell loop (the status script's) with `env`, as a
+ * place's shell would: its closing `sleep` ends the shell. Asynchronous,
+ * because the loop asks this same process for the terminal list.
+ */
+function runLoopPass(loop, env, timeoutMs, onOutput) {
+  const pass = spawnGroup("bash", ["-c", `sleep() { exit 0; }\n${loop}`], isolateEnv({ ...process.env, ...env }), timeoutMs);
+  const ended = pass.ended.then(({ stdout, stderr }) => onOutput(`${stdout}${stderr}`.replace(/\r?\n/g, "\r\n")));
+  return { stop: pass.stop, ended };
 }
 
 /** Extract the standalone sentinel line the wrapper prints from an injected input. */
