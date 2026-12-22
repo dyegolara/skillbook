@@ -23,7 +23,16 @@ import { launchStage, stageSentinel } from "../scripts/launch-stage.mjs";
 import { sentinelSeen, sleep, stripAnsi } from "../scripts/host-place.mjs";
 import { findHcPlaceByTitle, hcClose, hcGetTerminal, hcRead, openHcPlace } from "../scripts/host-hc.mjs";
 import { FIXTURE } from "../harness/fixture_data.mjs";
-import { FLOW_NAMES, fakeHcRunner, flowHostKind, keplerStartLine, runFlow, startFlowHost } from "./flow_scenarios.mjs";
+import {
+  FLOW_NAMES,
+  assertResumes,
+  deliveredResumeCommand,
+  fakeHcRunner,
+  flowHostKind,
+  keplerStartLine,
+  runFlow,
+  startFlowHost,
+} from "./flow_scenarios.mjs";
 import { closeKeplerTerminal, createKeplerTask, startThrowawayKepler } from "./kepler_lab.mjs";
 import { reachApi, readKeplerApiBase } from "../scripts/host-kepler.mjs";
 import { providerAgent } from "../scripts/env-defaults.mjs";
@@ -361,6 +370,8 @@ describe("mux integration", { concurrency: 1 }, () => {
         // The wake helper ran, found no host, and printed its fallback.
         assert.match(text, /open-wake-session: no multiplexer is hosting this conversation/);
         assert.equal(readdirSync(dumps).length, 1, "the stub agent ran once, for the stage");
+        // The command the wrapper itself built and printed starts the stage again.
+        await assertResumes(deliveredResumeCommand(text), worktreePath);
 
         // A place opened on the agent itself: Kepler's ACP turn, hc's program launch.
         if (host !== "none") {
