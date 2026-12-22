@@ -45,10 +45,10 @@ export function sentinelSeenAfter(buffer, sentinel, injectedLine) {
   const lines = stripAnsi(buffer).replace(/(\S)\r\1/g, "$1").split("\n");
   // One search over all the text: a search per row grows with its square.
   const rows = lines.map((line) => line.replace(/\s/g, ""));
-  const found = rows.join("").indexOf(typed);
-  if (found < 0) return false;
-  let length = 0;
-  const typedRow = rows.findIndex((row) => (length += row.length) >= found + typed.length);
+  const typedStart = rows.join("").indexOf(typed);
+  if (typedStart < 0) return false;
+  let charsThroughRow = 0;
+  const typedRow = rows.findIndex((row) => (charsThroughRow += row.length) >= typedStart + typed.length);
   return sentinelSeen(lines.slice(typedRow + 1).join("\n"), sentinel);
 }
 
