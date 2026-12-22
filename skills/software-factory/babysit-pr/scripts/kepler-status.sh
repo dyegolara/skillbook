@@ -45,6 +45,10 @@ if [ -z "$EXISTING" ]; then
       '{repoId: $repoId, worktreeId: $worktreeId, taskId: $taskId, worktreePath: $worktreePath, label: $terminalLabel}')" \
     | jq -r .terminalId)
 
+  # The terminal list gets one bounded read per pass. It is empty text when the
+  # call fails, takes over 5 s, or answers something else; a chain with no
+  # terminals is []. These comments stay outside the typed loop: interactive zsh
+  # would run them as commands.
   # The places are read at the same time: each read ends by its own timeout, so
   # any number of silent places holds a pass up for one timeout, not one each.
   LOOP=$(cat <<'LOOP_BODY'
@@ -61,8 +65,6 @@ while true; do
     | jq -r --argjson spec "$SPEC" '.[] | select(.parent.number == $spec) | "#\(.number) \(.state) \(.title[0:60])"'
   echo
   echo "-- chain terminals:"
-  # One bounded read per pass. The list is empty text when the call fails, takes
-  # over 5 s, or answers something else; a chain with no terminals is [].
   list=$(curl -sf --max-time 5 "$API/terminal/list" | jq -c arrays 2>/dev/null)
   if [ -n "$list" ]; then grep -o '"label":"chain[^"]*"' <<<"$list"; else echo "  (unreadable)"; fi
   echo

@@ -426,7 +426,7 @@ export async function findLabeledTerminal({ apiBase, fetchImpl = fetch, worktree
  * A later `code-review-loop` round reuses an existing labeled terminal when
  * one is already on the worktree (ADR-0024): inject only, no second start.
  *
- * @param {{ stage: string, spec: number|string, label: string, pointers: string, ids: TaskIds, worktreePath: string, apiBase: string, fetchImpl?: typeof fetch, sleepImpl?: (ms: number) => Promise<void>, env?: Object }} options
+ * @param {{ stage: string, spec: number|string, label: string, pointers: string, ids: TaskIds, worktreePath: string, apiBase: string, fetchImpl?: typeof fetch, WebSocketImpl?: typeof WebSocket, sleepImpl?: (ms: number) => Promise<void>, env?: Object }} options
  */
 export async function launchInTerminal({
   stage,

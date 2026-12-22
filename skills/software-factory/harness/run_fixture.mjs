@@ -62,7 +62,7 @@ export function rejectingFetch(message) {
 /**
  * Run one real stage launch against the fake API.
  *
- * @param {{ stage: string, env: Object, spec?: string, pointers?: string, ids?: Object, worktreePath?: string, fetchImpl?: typeof fetch, replayFor?: (scrollback: string) => string }} options
+ * @param {{ stage: string, env: Object, spec?: string, pointers?: string, ids?: Object, worktreePath?: string, fetchImpl?: typeof fetch, terminalEnv?: Object, execute?: boolean, replayFor?: (scrollback: string) => string }} options
  * @returns {Promise<{ apiBase: string, calls: Array<Object>, inputs: Array<Object>, attaches: Array<string>, input: string|null, script: string|null, spawnCalls: Array<Array<unknown>>, result: Object|null, error: Error|null }>}
  */
 export async function runLaunchFixture({
