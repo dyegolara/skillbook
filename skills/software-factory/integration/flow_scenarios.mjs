@@ -11,15 +11,17 @@
 import assert from "node:assert/strict";
 import { spawn as nodeSpawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
-import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { delimiter, join } from "node:path";
 import { buildResumeCommand, launchStage, stageLabel, stageSentinel } from "../scripts/launch-stage.mjs";
 import { openGrillSession } from "../scripts/open-grill-session.mjs";
 import { openStatusPlace } from "../scripts/open-status-place.mjs";
 import { openWakeSession, wakeLabel } from "../scripts/open-wake-session.mjs";
 import { providerAgent } from "../scripts/env-defaults.mjs";
 import { injectedScriptPath, runInjectedScript, startFakeKeplerApi, statusSpawnOn } from "../harness/fake_kepler_api.mjs";
-import { isolateEnv } from "../harness/isolated_env.mjs";
+import { isolateEnv, killProcessesUnder } from "../harness/isolated_env.mjs";
+import { writeStubGrok } from "../harness/stub-grok.mjs";
 import { sentinelSeen, sleep, stripAnsi } from "../scripts/host-place.mjs";
 import { classifyHcForeground, hcExec, hcGetTerminal, hcRead } from "../scripts/host-hc.mjs";
 import { readKeplerApiBase, requestJson } from "../scripts/host-kepler.mjs";
@@ -455,6 +457,62 @@ async function launchAndWitness(observer, stage, handoffPath) {
   return result;
 }
 
+/** What the resumed launch and its wrapper run, besides the agent. */
+const RESUME_TOOLS = ["bash", "date", "grep", "mktemp", "rm", "sleep", "tee"];
+
+/** The resume command in what a wake left: the line after its "exact command:". */
+export function deliveredResumeCommand(text) {
+  const command = /with this exact command:\s*\n\s*(\S.*)/.exec(text.replaceAll("\r", ""))?.[1];
+  assert.ok(command, `no resume command in: ${text}`);
+  return command;
+}
+
+/**
+ * Run a dev-flow resume command the way the maintainer does, from a shell
+ * outside the worktree, and assert that the stage starts again there with
+ * `FIXTURE.pointers`.
+ *
+ * The shell has a temp directory and home of its own, no host, no pins but the
+ * command's, and a PATH whose only agent is the stub. The log must be in that
+ * temp directory, and the stub's handoff path is relative, so it lands in the
+ * directory the command changed to: no earlier launch can supply either.
+ */
+export async function assertResumes(command, worktreePath) {
+  const root = mkdtempSync(join(tmpdir(), "resume-"));
+  try {
+    const temp = join(root, "tmp");
+    mkdirSync(temp);
+    const bin = writeStubGrok(root);
+    symlinkSync(process.execPath, join(bin, "node"));
+    for (const tool of RESUME_TOOLS) {
+      const found = process.env.PATH.split(delimiter).map((dir) => join(dir, tool)).find((path) => existsSync(path));
+      assert.ok(found, `${tool} is on PATH`);
+      symlinkSync(found, join(bin, tool));
+    }
+    const handoffName = "resumed-handoff.md";
+    const handoffPath = join(worktreePath, handoffName);
+    assert.ok(!existsSync(handoffPath), "no handoff file before the resume");
+
+    const env = isolateEnv(
+      { PATH: bin, TMPDIR: temp, CHAIN_SLEEP: ":", STUB_AGENT_HANDOFF_PATH: handoffName },
+      join(root, "home")
+    );
+    const ran = spawnSync("bash", ["-c", command], { cwd: root, env, encoding: "utf8", timeout: 60_000 });
+    const output = `${ran.stdout}${ran.stderr}`;
+    assert.equal(ran.status, 0, `the resume command failed: ${output}`);
+
+    const log = /; log (\S+)\n/.exec(ran.stdout)?.[1];
+    assert.ok(log?.startsWith(temp), `the resumed run names its own log: ${output}`);
+    assert.ok(sentinelSeen(readFileSync(log, "utf8"), stageSentinel(INTEGRATION_SPEC, "dev-flow")), "resumed start line");
+    const received = await handoffWritten(handoffPath);
+    assert.ok(received.split("\n").includes(FIXTURE.pointers), `the resumed agent lacks the pointers: ${received}`);
+  } finally {
+    // The resumed stage is detached: end what is left of it before its files go.
+    killProcessesUnder(root);
+    rmSync(root, { recursive: true, force: true });
+  }
+}
+
 /**
  * The Kepler status place as an observer sees it: one open place with the
  * label and the chain's ids, whose screen shows a pass of the status loop. The
@@ -566,10 +624,10 @@ export async function runFlow(host, flowName, handoffPath) {
       case "wake": {
         await launchAndWitness(observer, "dev-flow", handoffPath);
         const { pointers } = FIXTURE;
-        const { worktreePath } = observer;
+        // The fakes' worktree is only a name; the command needs one to change to.
+        const worktreePath = join(root, "worktree");
+        mkdirSync(worktreePath);
         const resumeCommand = buildResumeCommand({ stage: "dev-flow", spec, pointers, worktreePath, env });
-        const helper = / && node '([^']+)' dev-flow 359 /.exec(resumeCommand)?.[1];
-        assert.ok(helper && existsSync(helper), `the resume command names a helper that exists: ${resumeCommand}`);
         const wake = await agentWitness(["WAKE NOTICE", resumeCommand], () =>
           openWakeSession({
             stage: "dev-flow",
@@ -589,6 +647,9 @@ export async function runFlow(host, flowName, handoffPath) {
           assert.equal(await observer.placeLabel(wake), wakeLabel(spec, "dev-flow"));
           if (host === "kepler") assert.ok(wake.sessionId);
         }
+        // Run what the wake delivered, not the string it was given.
+        const notice = host === "none" ? observer.lines.join("\n") : readFileSync(handoffPath, "utf8");
+        await assertResumes(deliveredResumeCommand(notice), worktreePath);
         break;
       }
       case "grillPlace": {
