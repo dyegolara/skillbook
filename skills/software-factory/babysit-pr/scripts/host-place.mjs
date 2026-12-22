@@ -43,9 +43,13 @@ export function sentinelSeen(buffer, sentinel) {
 export function sentinelSeenAfter(buffer, sentinel, injectedLine) {
   const typed = injectedLine.replace(/\s/g, "");
   const lines = stripAnsi(buffer).replace(/(\S)\r\1/g, "$1").split("\n");
-  let above = "";
-  const typedRow = lines.findIndex((line) => (above += line.replace(/\s/g, "")).includes(typed));
-  return typedRow >= 0 && sentinelSeen(lines.slice(typedRow + 1).join("\n"), sentinel);
+  // One search over all the text: a search per row grows with its square.
+  const rows = lines.map((line) => line.replace(/\s/g, ""));
+  const found = rows.join("").indexOf(typed);
+  if (found < 0) return false;
+  let length = 0;
+  const typedRow = rows.findIndex((row) => (length += row.length) >= found + typed.length);
+  return sentinelSeen(lines.slice(typedRow + 1).join("\n"), sentinel);
 }
 
 // CSI sequences (colors, cursor movement) and OSC sequences (terminal title).

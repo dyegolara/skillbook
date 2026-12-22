@@ -307,7 +307,7 @@ export function buildRetryWrapper(
     .join(" ");
   const sleepCases = RETRY_SLEEPS_SECONDS.map((seconds, index) => `${index + 1}) sleep ${seconds};;`).join(" ");
   const providerFailure = "printf '%s\\n' \"FAILED: provider '$chain_provider': $chain_reason\"; ";
-  const nodeBin = "$NODE_BIN";
+  const nodeBin = '"$NODE_BIN"'; // quoted: a Node path may have a space
   const usageLimitCli = shellQuote(fileURLToPath(new URL("./usage-limit.mjs", import.meta.url)));
   const stalledCli = shellQuote(fileURLToPath(new URL("./stalled-marker.mjs", import.meta.url)));
   const marker = [
