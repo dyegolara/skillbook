@@ -25,7 +25,7 @@ import { fileURLToPath } from "node:url";
 import { openGrillSession } from "../scripts/open-grill-session.mjs";
 import { launchStage } from "../scripts/launch-stage.mjs";
 import { isolateEnv, ownTempRoot } from "./isolated_env.mjs";
-import { startFakeKeplerApi } from "./fake_kepler_api.mjs";
+import { injectedScriptPath, startFakeKeplerApi } from "./fake_kepler_api.mjs";
 import {
   FALLBACK_SCENARIO,
   FIXTURE,
@@ -35,12 +35,6 @@ import {
   MISSING_KEY_CASES,
   launchRuns,
 } from "./fixture_data.mjs";
-
-/** The script file an injected `bash '<path>'` line names, shell-unquoted. */
-export function injectedScriptPath(input) {
-  const match = /^bash '((?:[^']|'\\'')*)'\n?$/.exec(String(input ?? ""));
-  return match ? match[1].replaceAll("'\\''", "'") : null;
-}
 
 /**
  * The stage's command as the retry wrapper embeds it: the shell-quoted
