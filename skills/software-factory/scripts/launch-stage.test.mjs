@@ -1439,9 +1439,9 @@ jq -r "$filter" "$STUB_DIR/issues.json"`);
  * What the status loop prints until its `sleep` has been called `passes` times.
  * `places` maps each chain place's label to the body of the reader that stands
  * in for `node`; `listCall` is the body of the loop's `/terminal/list` call. All
- * of them can use `$STUB_DIR`.
+ * of them can use `$STUB_DIR`. `onTyped` receives the input the script sends.
  */
-function statusLoopOutput(places, { passes = 1, listCall = 'cat "$STUB_DIR/list.json"' } = {}) {
+function statusLoopOutput(places, { passes = 1, listCall = 'cat "$STUB_DIR/list.json"', onTyped } = {}) {
   const home = mkdtempSync(join(tmpdir(), "kepler-status-failed-"));
   try {
     const stub = (name, body) => writeFileSync(join(home, name), `#!/usr/bin/env bash\n${body}\n`, { mode: 0o755 });
@@ -1469,6 +1469,7 @@ esac`);
     const opened = spawnSync("bash", [fileURLToPath(new URL("./kepler-status.sh", import.meta.url))], { encoding: "utf8", env });
     assert.equal(opened.status, 0, opened.stderr);
     const { input } = JSON.parse(readFileSync(join(home, "input.json"), "utf8"));
+    onTyped?.(input);
     const sleepStub = `slept=0; sleep() { echo "sleep $1"; slept=$((slept + 1)); [ $slept -lt ${passes} ] || exit 0; }`;
     return spawnSync("bash", ["-c", `${sleepStub}\n${input}`], { encoding: "utf8", env, timeout: 30_000 }).stdout;
   } finally {
@@ -1480,6 +1481,13 @@ esac`);
 function failedStages(places, options) {
   return /-- failed stages:\n([\s\S]*)sleep 30\n$/.exec(statusLoopOutput(places, options))?.[1];
 }
+
+test("no line the status script types into the place is a comment, which interactive zsh would run", () => {
+  let typed;
+  statusLoopOutput({}, { onTyped: (input) => { typed = input; } });
+  assert.match(typed, /^while true; do$/m);
+  assert.deepEqual(typed.split("\n").filter((line) => line.trimStart().startsWith("#")), []);
+});
 
 test("the status loop comes back for another pass after 30 seconds", () => {
   const output = statusLoopOutput({ "chain #55: dev-flow": "echo 'FAILED: chain #55 dev-flow gave up'" }, { passes: 3 });
