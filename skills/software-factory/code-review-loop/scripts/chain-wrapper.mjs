@@ -170,6 +170,17 @@ export const VERIFY_TIMEOUT_MS = 5000;
 export const VERIFY_MAX_RELAUNCHES = 1;
 
 /**
+ * How long the wrapper waits, silent, between the start line and the first
+ * command. A read may show only the screen, so a stage that fills it at once
+ * would scroll the start line away between two polls and be relaunched while
+ * it runs. The hold outlasts one poll interval and the reads on either side of
+ * it. Whole seconds, because POSIX `sleep` takes no fraction. The wrapper is
+ * the same on every host, so the no-host log, which keeps the start line, gets
+ * the hold too. `CHAIN_SLEEP` replaces the `sleep` command.
+ */
+export const START_LINE_HOLD_SECONDS = 1;
+
+/**
  * The `chain #<spec> <stage>` core, built by the two emitted shapes that use
  * it: the sentinel (`CHAIN-STAGE-START: chain #N S`) and the FAILED marker
  * (`FAILED: chain #N S gave up after N attempts`).
@@ -253,7 +264,10 @@ export function buildResumeCommand({ stage, spec, pointers, worktreePath, env = 
 
 /**
  * The retry wrapper injected into the stage terminal (ADR-0019, ADR-0020): the
- * sentinel's line before the first attempt, then the filled slots in order.
+ * sentinel's line and its hold (`START_LINE_HOLD_SECONDS`) before the first
+ * attempt, then the filled slots in order.
+ * An attempt that exits 0 ends the run as a success; only the output of a
+ * failed attempt is read for a usage limit.
  * Each slot runs up to `RETRY_ATTEMPTS` times with the doubling backoff. A
  * program that exits non-zero inside its first `workBegunSeconds` of life
  * failed before the stage began its work: the wrapper steps to the next
@@ -295,7 +309,7 @@ export function buildRetryWrapper(
     .join(" ");
   const sleepCases = RETRY_SLEEPS_SECONDS.map((seconds, index) => `${index + 1}) sleep ${seconds};;`).join(" ");
   const providerFailure = "printf '%s\\n' \"FAILED: provider '$chain_provider': $chain_reason\"; ";
-  const nodeBin = "$NODE_BIN";
+  const nodeBin = '"$NODE_BIN"'; // quoted: a Node path may have a space
   const usageLimitCli = shellQuote(fileURLToPath(new URL("./usage-limit.mjs", import.meta.url)));
   const stalledCli = shellQuote(fileURLToPath(new URL("./stalled-marker.mjs", import.meta.url)));
   const marker = [
@@ -307,8 +321,10 @@ export function buildRetryWrapper(
       `--agent "$chain_agent" --outcome "$chain_outcome";`,
   ].join("");
   return (
-    `NODE_BIN="\${CHAIN_NODE:-${shellQuote(execPath)}}"; ` +
+    `NODE_BIN=\${CHAIN_NODE:-${shellQuote(execPath)}}; ` +
     `printf '%s\\n' ${shellQuote(sentinel)}; ` +
+    // Nothing prints between the start line and the end of the hold.
+    `\${CHAIN_SLEEP:-sleep} ${START_LINE_HOLD_SECONDS}; ` +
     `${assignments ? `export ${assignments}; ` : ""}` +
     `chain_slot=1; chain_total=${slots.length}; chain_outcome=0; chain_status=1; chain_reason=''; ` +
     // The wrapper's outcome codes, named once so the comparisons read.
@@ -324,6 +340,8 @@ export function buildRetryWrapper(
     "chain_started=$(date +%s); " +
     'chain_mix=$(mktemp "${TMPDIR:-/tmp}/skillbook-chain.XXXXXX"); ' +
     'set -o pipefail; eval "$chain_command" 2>&1 | tee "$chain_mix"; chain_status=${PIPESTATUS[0]}; ' +
+    // Exit 0 is success whatever the output says: a second run could commit twice.
+    `[ "$chain_status" -eq 0 ] && { rm -f "$chain_mix"; chain_outcome=$chain_success; break; }; ` +
     `chain_limit=$(${nodeBin} ${usageLimitCli} classify --agent "$chain_agent" <"$chain_mix"); rm -f "$chain_mix"; ` +
     'if echo "$chain_limit" | grep -q \'"limit":true\'; then ' +
     'if [ "$chain_slot" -lt "$chain_total" ]; then chain_reason="usage limit on $chain_provider"; chain_outcome=$chain_slot_step; break; fi; ' +
@@ -334,7 +352,7 @@ export function buildRetryWrapper(
     `chain_until=$(${nodeBin} -e 'process.stdout.write(new Date(Date.now()+Number(process.argv[1])*1000).toISOString())' "$chain_sleep"); ` +
     `printf '%s\\n' "WAITING: chain #${spec} ${stage} on $chain_provider usage limit until $chain_until"; ` +
     '${CHAIN_SLEEP:-sleep} "$chain_sleep"; chain_waited=$((chain_waited + chain_sleep)); ' +
-    'chain_mix=$(mktemp -t skillbook-chain); set -o pipefail; eval "$chain_command" 2>&1 | tee "$chain_mix"; chain_status=${PIPESTATUS[0]}; ' +
+    'chain_mix=$(mktemp "${TMPDIR:-/tmp}/skillbook-chain.XXXXXX"); set -o pipefail; eval "$chain_command" 2>&1 | tee "$chain_mix"; chain_status=${PIPESTATUS[0]}; ' +
     `[ "$chain_status" -eq 0 ] && { rm -f "$chain_mix"; chain_outcome=$chain_success; break 2; }; ` +
     `chain_limit=$(${nodeBin} ${usageLimitCli} classify --agent "$chain_agent" <"$chain_mix"); rm -f "$chain_mix"; ` +
     'echo "$chain_limit" | grep -q \'"limit":true\' || { chain_reason="exited $chain_status after usage-limit wait"; break; }; ' +
@@ -342,7 +360,6 @@ export function buildRetryWrapper(
     '[ "$chain_outcome" -eq "$chain_success" ] && break; ' +
     "[ \"$chain_outcome\" -eq \"$chain_slot_step\" ] && break; " +
     "fi; " +
-    '[ "$chain_status" -eq 0 ] && { chain_outcome=$chain_success; break; }; ' +
     'chain_elapsed=$(( $(date +%s) - chain_started )); ' +
     `if [ "$chain_begun" -eq 0 ] && [ "$chain_elapsed" -lt ${workBegunSeconds} ]; then ` +
     'chain_reason="exited $chain_status before work began"; chain_outcome=$chain_slot_step; break; fi; ' +

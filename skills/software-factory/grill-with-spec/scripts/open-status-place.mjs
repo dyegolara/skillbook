@@ -28,7 +28,7 @@ export async function openStatusPlace({ spec, deps = {} }) {
   }
   const script = fileURLToPath(new URL("./kepler-status.sh", import.meta.url));
   const run = deps.statusSpawn ?? spawnSync;
-  const result = run("bash", [script], {
+  const result = await run("bash", [script], {
     cwd: deps.worktreePath ?? process.cwd(),
     env: { ...(deps.env ?? process.env), SPEC: String(spec) },
     encoding: "utf8",

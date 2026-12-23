@@ -11,7 +11,11 @@ import { openGrillSession } from "./open-grill-session.mjs";
 import { openWakeSession } from "./open-wake-session.mjs";
 import { openStatusPlace } from "./open-status-place.mjs";
 import { detectHost } from "./host-place.mjs";
+import { isolateEnv, ownTempRoot } from "../harness/isolated_env.mjs";
 import { writeFakeHc } from "../harness/fake-hc.mjs";
+import { fakeKeplerSocket } from "../harness/kepler_fake_ws.mjs";
+
+ownTempRoot();
 
 const PROVIDER = DEFAULTS.stages.DEV_FLOW.model.split("/")[0];
 const AGENT = providerAgent(PROVIDER);
@@ -183,11 +187,9 @@ test("an injected Kepler fetch stays on Kepler while HC_TERMINAL_ID is set", asy
         if (path.endsWith("/terminal/input")) {
           return { ok: true, status: 200, text: async () => "null" };
         }
-        if (path.includes("/terminal/buffer")) {
-          return { ok: true, status: 200, text: async () => JSON.stringify(`${stageSentinel("55", "dev-flow")}\n`) };
-        }
         return { ok: false, status: 500, text: async () => "" };
       },
+      WebSocketImpl: fakeKeplerSocket(() => `${stageSentinel("55", "dev-flow")}\n`),
     },
   });
   const result = await launchMain(["dev-flow", "55", "pointers"], deps);
@@ -231,8 +233,8 @@ test("a registered fourth host is the only host the launch and the wake call", a
     async inject() {
       events.push("inject");
     },
-    async readBuffer() {
-      events.push("readBuffer");
+    async readPlaceText() {
+      events.push("readPlaceText");
       return `${stageSentinel("55", "dev-flow")}\n`;
     },
     async close() {
@@ -258,7 +260,7 @@ test("a registered fourth host is the only host the launch and the wake call", a
     route: "slotStep",
     deps: { env: slotEnv(), host, write: () => {} },
   });
-  assert.deepEqual(events, ["openPlace", "inject", "readBuffer", "wake"]);
+  assert.deepEqual(events, ["openPlace", "inject", "readPlaceText", "wake"]);
   const sources = ["launch-stage.mjs", "chain-wrapper.mjs", "host-place.mjs", "host-hc.mjs", "host-kepler.mjs", "host-none.mjs", "open-grill-session.mjs", "open-wake-session.mjs"]
     .filter((name) => existsSync(new URL(`./${name}`, import.meta.url)))
     .map((name) => readFileSync(new URL(`./${name}`, import.meta.url), "utf8"));
@@ -306,11 +308,8 @@ test("a PATH fake hc answers the adapter without a live multiplexer", () => {
       encoding: "utf8",
       cwd: new URL("../../../", import.meta.url).pathname,
       env: {
-        ...slotEnv(),
-        PATH: `${bin}:${process.env.PATH}`,
+        ...isolateEnv({ ...slotEnv(), PATH: `${bin}:${process.env.PATH}`, FAKE_HC_LOG: log }, dir),
         HC_TERMINAL_ID: "t-host",
-        FAKE_HC_LOG: log,
-        HOME: dir,
       },
     });
     assert.equal(result.status, 0, result.stderr);

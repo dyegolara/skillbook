@@ -8,16 +8,9 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { AGENT_COMMANDS } from "./agent-commands.mjs";
-import { confirmStarted } from "./host-place.mjs";
+import { confirmStarted, sleep } from "./host-place.mjs";
+import { readTerminalPlaceText } from "./kepler-ws-place-text.mjs";
 import {
-  SentinelTimeoutError,
-  sentinelSeen,
-  sleep,
-  stripAnsi,
-} from "./host-place.mjs";
-import {
-  VERIFY_MAX_RELAUNCHES,
-  VERIFY_POLL_INTERVAL_MS,
   VERIFY_TIMEOUT_MS,
   agentEnvironment,
   buildSlotCommand,
@@ -52,52 +45,6 @@ export function keplerAdapterId(agent, consequence) {
     throw error;
   }
   return adapterId;
-}
-
-
-/**
- * Read the terminal's scrollback: `GET /terminal/buffer` returns the text as a
- * bare JSON string with ANSI escapes. A non-string body is a hard error — an
- * empty or malformed read must never pass as "sentinel absent" and trigger a
- * relaunch against a terminal the helper cannot actually see.
- */
-export async function readTerminalBuffer({ apiBase, fetchImpl = fetch, terminalId }) {
-  const body = await requestJson(
-    fetchImpl,
-    `${apiBase}/terminal/buffer?terminalId=${encodeURIComponent(terminalId)}`
-  );
-  if (typeof body !== "string") {
-    throw new Error(`Kepler terminal buffer for ${terminalId} was not a JSON string`);
-  }
-  return stripAnsi(body);
-}
-
-/**
- * Poll the terminal buffer until the executed sentinel appears, then return.
- * The first read is immediate; each later read follows one poll interval, up
- * to the timeout's worth of polls. A timed-out wait throws
- * `SentinelTimeoutError` — the one failure the helper's post-injection check
- * treats as a wedge.
- * Every other failure (HTTP error, connection failure, malformed body) is a
- * hard error and propagates.
- */
-export async function waitForSentinel({
-  apiBase,
-  fetchImpl = fetch,
-  terminalId,
-  sentinel,
-  timeoutMs = VERIFY_TIMEOUT_MS,
-  pollIntervalMs = VERIFY_POLL_INTERVAL_MS,
-  sleepImpl = sleep,
-  relaunched = false,
-}) {
-  const polls = Math.max(1, Math.ceil(timeoutMs / pollIntervalMs));
-  for (let poll = 0; poll < polls; poll += 1) {
-    if (poll > 0) await sleepImpl(pollIntervalMs);
-    const buffer = await readTerminalBuffer({ apiBase, fetchImpl, terminalId });
-    if (sentinelSeen(buffer, sentinel)) return buffer;
-  }
-  throw new SentinelTimeoutError({ terminalId, sentinel, timeoutMs, relaunched });
 }
 
 export function readKeplerApiBase({ dataDir = KEPLER_DATA_DIR } = {}) {
@@ -479,7 +426,7 @@ export async function findLabeledTerminal({ apiBase, fetchImpl = fetch, worktree
  * A later `code-review-loop` round reuses an existing labeled terminal when
  * one is already on the worktree (ADR-0024): inject only, no second start.
  *
- * @param {{ stage: string, spec: number|string, label: string, pointers: string, ids: TaskIds, worktreePath: string, apiBase: string, fetchImpl?: typeof fetch, sleepImpl?: (ms: number) => Promise<void>, env?: Object }} options
+ * @param {{ stage: string, spec: number|string, label: string, pointers: string, ids: TaskIds, worktreePath: string, apiBase: string, fetchImpl?: typeof fetch, WebSocketImpl?: typeof WebSocket, sleepImpl?: (ms: number) => Promise<void>, env?: Object }} options
  */
 export async function launchInTerminal({
   stage,
@@ -490,6 +437,7 @@ export async function launchInTerminal({
   worktreePath,
   apiBase,
   fetchImpl = fetch,
+  WebSocketImpl,
   sleepImpl = sleep,
   env = process.env,
 }) {
@@ -524,9 +472,8 @@ export async function launchInTerminal({
     ? async () => placeOf(reuseReview.terminalId)
     : async () => placeOf(await startTerminal());
   const place = await openPlace();
-  const bufferBaseline = reused
-    ? stripAnsi(await readTerminalBuffer({ apiBase, fetchImpl, terminalId: place.terminalId }))
-    : undefined;
+  const readPlaceText = (current) =>
+    readTerminalPlaceText({ apiBase, terminalId: current.terminalId, WebSocketImpl, timeoutMs: VERIFY_TIMEOUT_MS });
   await inject(place);
   // The wrapper prints the sentinel immediately on execution, so a wait
   // that times out means the command never started. Closing, not
@@ -535,9 +482,9 @@ export async function launchInTerminal({
   const confirmed = await confirmStarted({
     place,
     sentinel,
-    bufferBaseline,
+    injectedLine: reused ? input : undefined,
     sleepImpl,
-    readBuffer: (current) => readTerminalBuffer({ apiBase, fetchImpl, terminalId: current.terminalId }),
+    readPlaceText,
     close: reused
       ? async () => {}
       : (current) =>

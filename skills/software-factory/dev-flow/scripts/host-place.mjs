@@ -32,19 +32,24 @@ export function sentinelSeen(buffer, sentinel) {
 }
 
 /**
- * Like `sentinelSeen`, but only on text appended after `priorBuffer`. An
- * identical sentinel already in the scrollback does not count as this injection
- * having run.
+ * Like `sentinelSeen`, but only below the line this injection typed, for a
+ * reused place whose screen may still show an earlier round's identical start
+ * line. Every launch types a fresh script path, so the typed line is unique to
+ * the launch, however the screen scrolled or the prompt was redrawn. A screen
+ * that does not show the typed line proves nothing, so it does not count. The
+ * comparison ignores whitespace because a long typed line wraps across rows, and
+ * drops the character bash repeats after a bare carriage return at the wrap.
  */
-export function sentinelSeenSince(buffer, sentinel, priorBuffer) {
-  const prior = String(priorBuffer ?? "");
-  const current = String(buffer);
-  if (prior === "") return sentinelSeen(current, sentinel);
-  if (current.length < prior.length) return false;
-  if (current.startsWith(prior)) {
-    return sentinelSeen(current.slice(prior.length), sentinel);
-  }
-  return false;
+export function sentinelSeenAfter(buffer, sentinel, injectedLine) {
+  const typed = injectedLine.replace(/\s/g, "");
+  const lines = stripAnsi(buffer).replace(/(\S)\r\1/g, "$1").split("\n");
+  // One search over all the text: a search per row grows with its square.
+  const rows = lines.map((line) => line.replace(/\s/g, ""));
+  const typedStart = rows.join("").indexOf(typed);
+  if (typedStart < 0) return false;
+  let charsThroughRow = 0;
+  const typedRow = rows.findIndex((row) => (charsThroughRow += row.length) >= typedStart + typed.length);
+  return sentinelSeen(lines.slice(typedRow + 1).join("\n"), sentinel);
 }
 
 // CSI sequences (colors, cursor movement) and OSC sequences (terminal title).
@@ -118,18 +123,19 @@ export async function chooseHost(deps = {}) {
 }
 
 /**
- * Poll `readBuffer` for the standalone sentinel. On timeout, close the place,
+ * Poll `readPlaceText` for the standalone sentinel. On timeout, close the place,
  * open another, inject once, and poll again. The constants are 250 ms, 5000 ms,
- * and one relaunch.
+ * and one relaunch. `injectedLine` is set for a reused place: only a start line
+ * below it counts (see `sentinelSeenAfter`).
  */
 export async function confirmStarted({
   place,
-  readBuffer,
+  readPlaceText,
   close,
   openPlace,
   inject,
   sentinel,
-  bufferBaseline,
+  injectedLine,
   sleepImpl = sleep,
   timeoutMs = VERIFY_TIMEOUT_MS,
   pollIntervalMs = VERIFY_POLL_INTERVAL_MS,
@@ -143,11 +149,11 @@ export async function confirmStarted({
       let seen = false;
       for (let poll = 0; poll < polls; poll += 1) {
         if (poll > 0) await sleepImpl(pollIntervalMs);
-        const buffer = stripAnsi(await readBuffer(current));
+        const text = stripAnsi(await readPlaceText(current));
         const matched =
-          bufferBaseline !== undefined
-            ? sentinelSeenSince(buffer, sentinel, bufferBaseline)
-            : sentinelSeen(buffer, sentinel);
+          injectedLine !== undefined
+            ? sentinelSeenAfter(text, sentinel, injectedLine)
+            : sentinelSeen(text, sentinel);
         if (matched) {
           seen = true;
           break;

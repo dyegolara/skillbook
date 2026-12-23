@@ -42,6 +42,18 @@ already on, and the stage does not stop to ask permission to commit. The user
 enters at the first skill only.
 _Avoid_: pipeline, workflow.
 
+**Place**:
+The new conversation a stage opens for the next assistant, in whatever is
+hosting this one. Skillbook does not name that place after the program that
+opened it (ADR-0022).
+_Avoid_: session, terminal, tab
+
+**Stub agent**:
+A local program the suite launches in place of a model. It writes a handoff
+file and exits 0. The start line comes from the wrapper, not from the stub.
+It is not a provider (ADR-0027).
+_Avoid_: fake provider, mock agent
+
 **Effort**:
 The reasoning effort of one stage on one slot. When that slot sends it, the
 launch passes it through the Agent's effort surface — the row's effort flag,
@@ -218,11 +230,13 @@ the terminal is finished, and reuse its name for the next launch of that stage
 _Avoid_: stale tab, empty session.
 
 **Usage-limit wait**:
-The retry wrapper's hold when a Provider prints a recognised usage-limit or
-exhausted-balance signal and no later slot is filled. It prints
+The retry wrapper's hold when an attempt exits non-zero with a recognised
+usage-limit or exhausted-balance signal and no later slot is filled. It prints
 `WAITING: chain #<spec> <stage> on <provider> usage limit until <UTC time>`
 and sleeps until a parsed reset plus two minutes, or thirty minutes when no
-reset parses, capped at six hours total, then retries the same slot.
+reset parses, capped at six hours total, then retries the same slot. When that
+time has already passed, the first retry comes after one second; a limit hit
+again after a wait, with the time still passed, waits thirty minutes.
 _Avoid_: rate-limit crash, limit give-up.
 
 ### pstack pack

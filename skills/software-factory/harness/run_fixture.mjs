@@ -4,7 +4,8 @@
  * loopback fake Kepler API with a controlled environment.
  *
  * `runLaunchFixture` calls the launch helper's public `launchStage` seam with
- * an explicit `deps.env` (never the ambient environment), the fake API's
+ * an explicit `deps.env` (never the ambient environment, and isolated from the
+ * operator's hosts by `isolateEnv`), the fake API's
  * `apiBase` and a recording `spawnImpl` — so the terminal command's pins are
  * observed in the fake's captured `/terminal/input` body and the temp script
  * it names, and a silent `nohup` fallback (which would run a real CLI) cannot
@@ -23,7 +24,8 @@ import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { openGrillSession } from "../scripts/open-grill-session.mjs";
 import { launchStage } from "../scripts/launch-stage.mjs";
-import { startFakeKeplerApi } from "./fake_kepler_api.mjs";
+import { isolateEnv, ownTempRoot } from "./isolated_env.mjs";
+import { injectedScriptPath, startFakeKeplerApi } from "./fake_kepler_api.mjs";
 import {
   FALLBACK_SCENARIO,
   FIXTURE,
@@ -33,12 +35,6 @@ import {
   MISSING_KEY_CASES,
   launchRuns,
 } from "./fixture_data.mjs";
-
-/** The script file an injected `bash '<path>'` line names, shell-unquoted. */
-export function injectedScriptPath(input) {
-  const match = /^bash '((?:[^']|'\\'')*)'\n?$/.exec(String(input ?? ""));
-  return match ? match[1].replaceAll("'\\''", "'") : null;
-}
 
 /**
  * The stage's command as the retry wrapper embeds it: the shell-quoted
@@ -66,8 +62,8 @@ export function rejectingFetch(message) {
 /**
  * Run one real stage launch against the fake API.
  *
- * @param {{ stage: string, env: Object, spec?: string, pointers?: string, ids?: Object, worktreePath?: string, fetchImpl?: typeof fetch }} options
- * @returns {Promise<{ apiBase: string, calls: Array<Object>, inputs: Array<Object>, input: string|null, script: string|null, spawnCalls: Array<Array<unknown>>, result: Object|null, error: Error|null }>}
+ * @param {{ stage: string, env: Object, spec?: string, pointers?: string, ids?: Object, worktreePath?: string, fetchImpl?: typeof fetch, terminalEnv?: Object, execute?: boolean, replayFor?: (scrollback: string) => string }} options
+ * @returns {Promise<{ apiBase: string, calls: Array<Object>, inputs: Array<Object>, attaches: Array<string>, input: string|null, script: string|null, spawnCalls: Array<Array<unknown>>, result: Object|null, error: Error|null }>}
  */
 export async function runLaunchFixture({
   stage,
@@ -78,8 +74,10 @@ export async function runLaunchFixture({
   worktreePath = FIXTURE.worktreePath,
   fetchImpl = fetch,
   terminalEnv = env,
+  execute = false,
+  replayFor,
 }) {
-  const api = await startFakeKeplerApi({ terminalEnv });
+  const api = await startFakeKeplerApi({ terminalEnv, execute, replayFor });
   const spawnCalls = [];
   const spawnImpl = (...args) => {
     spawnCalls.push(args);
@@ -96,7 +94,7 @@ export async function runLaunchFixture({
         flags: ids,
         deps: {
           apiBase: api.apiBase,
-          env,
+          env: isolateEnv(env),
           worktreePath,
           spawnImpl,
           fetchImpl,
@@ -114,6 +112,7 @@ export async function runLaunchFixture({
       apiBase: api.apiBase,
       calls: api.calls,
       inputs: api.inputs,
+      attaches: api.attaches,
       input,
       script: scriptPath === null ? null : readFileSync(scriptPath, "utf8"),
       spawnCalls,
@@ -145,7 +144,7 @@ export async function runGrillFixture({
       spec,
       prompt,
       flags: ids,
-      deps: { apiBase: api.apiBase, env, worktreePath, write: (line) => lines.push(line) },
+      deps: { apiBase: api.apiBase, env: isolateEnv(env), worktreePath, write: (line) => lines.push(line) },
     });
     return { apiBase: api.apiBase, calls: api.calls, lines, result };
   } finally {
@@ -154,6 +153,7 @@ export async function runGrillFixture({
 }
 
 async function main() {
+  ownTempRoot();
   for (const [name, scenario] of Object.entries(LAUNCH_SCENARIOS)) {
     for (const run of launchRuns(scenario)) {
       const out = await runLaunchFixture({ stage: run.stage, env: scenario.env });

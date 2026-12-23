@@ -1,0 +1,694 @@
+/**
+ * flow_scenarios.mjs — observable chain paths for mux integration (#364, #392, #393).
+ *
+ * Every flow asserts what an observer sees, read back through the host's own
+ * read (Kepler `/ws` place text, `hc read`/`hc get`, the no-host log): the
+ * start line, the handoff file the stub agent writes, and the place label.
+ * With no host there is no place, so no label to read. The `close` flow also
+ * asserts the closed place.
+ * Nothing here reads a fake's internals, so the same witnesses hold on a real
+ * host.
+ */
+import assert from "node:assert/strict";
+import { spawn as nodeSpawn, spawnSync } from "node:child_process";
+import { once } from "node:events";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { delimiter, join } from "node:path";
+import { buildResumeCommand, launchStage, stageLabel, stageSentinel } from "../scripts/launch-stage.mjs";
+import { openGrillSession } from "../scripts/open-grill-session.mjs";
+import { openStatusPlace } from "../scripts/open-status-place.mjs";
+import { openWakeSession, wakeLabel } from "../scripts/open-wake-session.mjs";
+import { providerAgent } from "../scripts/env-defaults.mjs";
+import { injectedScriptPath, runInjectedScript, startFakeKeplerApi, statusSpawnOn } from "../harness/fake_kepler_api.mjs";
+import { isolateEnv, killProcessesUnder } from "../harness/isolated_env.mjs";
+import { writeStubGrok } from "../harness/stub-grok.mjs";
+import { sentinelSeen, sleep, stripAnsi } from "../scripts/host-place.mjs";
+import { classifyHcForeground, hcExec, hcGetTerminal, hcRead } from "../scripts/host-hc.mjs";
+import { readKeplerApiBase, requestJson } from "../scripts/host-kepler.mjs";
+import { readTerminalPlaceText } from "../scripts/kepler-ws-place-text.mjs";
+import { INTEGRATION_SPEC, MUX_LAB_VARS, STUB_TICKET_LINE, buildStubChainEnv, firstMinuteSlotEnv } from "./mux_hosts.mjs";
+import { startThrowawayHc } from "./hc_lab.mjs";
+import { createKeplerRepoTask, startThrowawayKepler } from "./kepler_lab.mjs";
+import { FIXTURE } from "../harness/fixture_data.mjs";
+
+export const FLOW_NAMES = Object.freeze([
+  "chainStart",
+  "nextStage",
+  "firstMinuteSlot",
+  "resume",
+  "statusPlace",
+  "wake",
+  "grillPlace",
+  "babysit",
+  "close",
+]);
+
+/** How long an observer waits for the start line or the handoff file. */
+const OBSERVE_TIMEOUT_MS = 10_000;
+const OBSERVE_POLL_MS = 100;
+
+/** Poll `probe` until it returns a truthy value or the deadline passes. */
+export async function eventually(probe, what, timeoutMs = OBSERVE_TIMEOUT_MS) {
+  const deadline = Date.now() + timeoutMs;
+  for (;;) {
+    const value = await probe();
+    if (value) return value;
+    if (Date.now() >= deadline) assert.fail(`${what} not observed within ${timeoutMs}ms`);
+    await sleep(OBSERVE_POLL_MS);
+  }
+}
+
+const HANDOFF_TEXT = /stub agent handoff/;
+
+/** The handoff file the stub agent writes once the wrapper runs it; resolves its text. */
+function handoffWritten(handoffPath) {
+  return eventually(() => {
+    const text = existsSync(handoffPath) ? readFileSync(handoffPath, "utf8") : "";
+    return HANDOFF_TEXT.test(text) && text;
+  }, `stub agent handoff at ${handoffPath}`);
+}
+
+/** The start line in a Kepler place's text, read over `/ws`; resolves that text. */
+export function keplerStartLine({ apiBase, terminalId, sentinel, timeoutMs }) {
+  return eventually(
+    async () => {
+      const text = await readTerminalPlaceText({ apiBase, terminalId });
+      return sentinelSeen(text, sentinel) && text;
+    },
+    `start line "${sentinel}" in Kepler place ${terminalId}`,
+    timeoutMs
+  );
+}
+
+const SHELLS = new Set(["bash", "sh", "zsh"]);
+const isBareShell = (program) => program.length === 1 && SHELLS.has(program[0]);
+
+/**
+ * A stateful stand-in for the `hc` CLI behind `hcRunner`. Places are kept in
+ * a map: `run` opens one, `ls`/`get` list it with its title label, `send`
+ * types into it, `read` returns its text, `kill`/`rm` finish and remove it.
+ * A sent `bash '<script>'` line runs the script with `env` (the core's
+ * environment, isolated from the operator's), so the wrapper prints the start line and the stub agent on
+ * `PATH` writes the handoff file — the fake never writes either itself. A
+ * place opened on a program other than a bare shell runs that program the
+ * same way, so a wake or grill's agent writes the handoff too, and the place
+ * is `finished` because its program has ended.
+ */
+export function fakeHcRunner({ env }) {
+  const places = new Map();
+  let opened = 0;
+  const ok = (body) => ({ status: 0, stdout: body === undefined ? "" : JSON.stringify(body), stderr: "" });
+  const missing = (id) => ({ status: 1, stdout: "", stderr: `hc: no terminal ${id}` });
+  const find = (id) => places.get(id) ?? [...places.values()].find((place) => place.name === id);
+  const view = ({ address, name, cwd, state, labels, foreground }) => ({ address, name, cwd, state, labels, foreground });
+
+  return async (argv) => {
+    const [command, ...rest] = argv;
+    if (command === "get") {
+      const id = rest[0];
+      if (id === "t-host") return ok({ address: id, state: "live", labels: { "herdr.space": "sp0123456789abcdef0123456789abcd" } });
+      const place = find(id);
+      return place ? ok(view(place)) : missing(id);
+    }
+    if (command === "ls") {
+      const labelIdx = rest.indexOf("--label");
+      const want = labelIdx >= 0 ? String(rest[labelIdx + 1] ?? "").replace(/^title=/, "") : null;
+      const terminals = [...places.values()]
+        .filter((place) => want === null || place.labels.title === want)
+        .map(view);
+      return ok({ terminals });
+    }
+    if (command === "run") {
+      const dash = rest.indexOf("--");
+      const flags = dash >= 0 ? rest.slice(0, dash) : rest;
+      const program = dash >= 0 ? rest.slice(dash + 1) : [];
+      const flag = (name) => flags[flags.indexOf(name) + 1];
+      const labels = {};
+      flags.forEach((part, index) => {
+        if (part !== "--label") return;
+        const [key, ...value] = String(flags[index + 1]).split("=");
+        labels[key] = value.join("=");
+      });
+      const name = flag("--name");
+      if ([...places.values()].some((place) => place.name === name && place.state === "live")) {
+        return { status: 1, stdout: "", stderr: `hc: name ${name} taken` };
+      }
+      opened += 1;
+      const address = `t-place-${opened}`;
+      let text = "";
+      if (!isBareShell(program)) {
+        const ran = spawnSync(program[0], program.slice(1), {
+          env: isolateEnv({ ...process.env, ...env }),
+          encoding: "utf8",
+          timeout: 120_000,
+        });
+        text = `${ran.stdout ?? ""}${ran.stderr ?? ""}`.replace(/\r?\n/g, "\r\n");
+      }
+      places.set(address, {
+        address,
+        name,
+        cwd: flag("--cwd"),
+        // Any other program ran to its end above.
+        state: isBareShell(program) ? "live" : "finished",
+        labels,
+        foreground: { argv: program },
+        text,
+      });
+      return ok({ address, name });
+    }
+    if (command === "send") {
+      const args = rest.filter((part) => part !== "--force");
+      const [id, line] = args;
+      const place = find(id);
+      if (!place || place.state !== "live") return missing(id);
+      place.text += `${line}\r\n`;
+      const scriptPath = injectedScriptPath(line);
+      if (scriptPath !== null) place.text += runInjectedScript(scriptPath, env);
+      if (line === "exit") place.state = "finished";
+      return ok();
+    }
+    if (command === "read") {
+      const place = find(rest[0]);
+      return place ? ok({ text: place.text }) : missing(rest[0]);
+    }
+    if (command === "kill") {
+      const place = find(rest[0]);
+      if (!place) return missing(rest[0]);
+      place.state = "finished";
+      return ok({});
+    }
+    if (command === "rm") {
+      const place = find(rest[0]);
+      if (!place) return missing(rest[0]);
+      places.delete(place.address);
+      return ok({});
+    }
+    throw new Error(`unexpected hc ${argv.join(" ")}`);
+  };
+}
+
+/** `fake`, `lab` (the real host from its lab env, ADR-0029), or `none`. */
+export function flowHostKind(host, env = process.env) {
+  const labVar = MUX_LAB_VARS[host];
+  if (!labVar) return "none";
+  return env[labVar] ? "lab" : "fake";
+}
+
+/**
+ * The host a flow runs on: the deps the chain helpers take there, the task
+ * flags and worktree they act on, plus the reads an outside observer makes —
+ * the place text, the place label, and the close result. The fakes answer
+ * those reads the way the real host does — a fake lists what it opened and
+ * runs what a place would run — so every witness is the same on fake and lab.
+ * `stop` tears the host down. `hcTimeoutMs` is the limit for each `hc` call on
+ * the hc lab.
+ */
+export async function startFlowHost(host, { env, hcTimeoutMs }) {
+  const kind = flowHostKind(host);
+  const lines = [];
+  const write = (line) => lines.push(line);
+  const base = { env, worktreePath: FIXTURE.worktreePath, sleepImpl: sleep, write };
+  const noSpawn = () => ({ unref() {} });
+
+  if (host === "kepler") {
+    let lab = null;
+    let apiBase;
+    let flags = FIXTURE.ids;
+    let deps;
+    let fake = null;
+    if (kind === "lab") {
+      // A throwaway server; the places it opens inherit `env` (the stub agent on PATH).
+      lab = await startThrowawayKepler(process.env.KEPLER_SERVER_ROOT, { env });
+      try {
+        apiBase = readKeplerApiBase({ dataDir: lab.dataDir });
+        const task = await createKeplerRepoTask(apiBase, `skillbook flow #${INTEGRATION_SPEC}`, join(lab.root, "repo"));
+        flags = task.flags;
+        // The adapter finds the server through the throwaway data directory only.
+        deps = { ...base, worktreePath: task.worktreePath, dataDir: lab.dataDir };
+      } catch (error) {
+        await lab.stop();
+        throw error;
+      }
+    } else {
+      // The fake runs what a place would: the injected script and the prompted agent.
+      fake = await startFakeKeplerApi({
+        terminalEnv: env,
+        execute: true,
+        anchor: { ...FIXTURE.ids, label: stageLabel(INTEGRATION_SPEC, "dev-flow") },
+      });
+      apiBase = fake.apiBase;
+      deps = { ...base, apiBase };
+    }
+    const statusSpawn = statusSpawnOn({ apiBase, ids: flags, worktreePath: deps.worktreePath });
+    deps = { ...deps, statusSpawn, spawnImpl: noSpawn };
+    const getJson = (path) => requestJson(fetch, `${apiBase}${path}`);
+    return {
+      kind,
+      deps,
+      flags,
+      worktreePath: deps.worktreePath,
+      lines,
+      startLine: (result, sentinel) =>
+        keplerStartLine({ apiBase, terminalId: result.terminalId, sentinel }),
+      placesLabelled: async (label) =>
+        (await getJson("/terminal/list")).filter((entry) => entry.label === label && !entry.exited),
+      placeText: (result) => readTerminalPlaceText({ apiBase, terminalId: result.terminalId }),
+      async placeLabel(result) {
+        if (result.sessionId) {
+          return (await getJson("/agent/sessions")).find((entry) => entry.id === result.sessionId)?.label;
+        }
+        return (await getJson("/terminal/list")).find((entry) => entry.id === result.terminalId)?.label;
+      },
+      // The first place never gets its input, so the chain closes it and opens another.
+      stallFirstLaunch() {
+        let stalledId = null;
+        let relaunched = false;
+        const isOpen = async (id) =>
+          (await getJson("/terminal/list")).some((entry) => entry.id === id && !entry.exited && !entry.closing);
+        const fetchImpl = async (url, options) => {
+          if (!String(url).endsWith("/terminal/input")) return fetch(url, options);
+          if (stalledId !== null) {
+            relaunched = true;
+            return fetch(url, options);
+          }
+          stalledId = JSON.parse(options.body).terminalId;
+          assert.ok(await isOpen(stalledId), "the stalled place is open before the chain closes it");
+          return new Response("null");
+        };
+        return {
+          deps: { ...deps, fetchImpl, sleepImpl: (ms) => sleep(relaunched ? ms : 0) },
+          async assertClosed(result) {
+            assert.ok(relaunched, "the chain relaunched after the stall");
+            assert.notEqual(result.terminalId, stalledId);
+            assert.equal(await isOpen(stalledId), false, "the chain closed the stalled place");
+            assert.equal(await isOpen(result.terminalId), true, "the relaunched place stays open");
+          },
+        };
+      },
+      stop: async () => {
+        await fake?.close();
+        await lab?.stop();
+      },
+    };
+  }
+
+  if (host === "hc") {
+    let deps;
+    let lab = null;
+    if (kind === "lab") {
+      // A throwaway core; the places it opens inherit `env` (the stub agent on PATH).
+      lab = startThrowawayHc(process.env.HC_LAB_BIN, { env, timeoutMs: hcTimeoutMs });
+      deps = { ...base, ...lab.deps };
+    } else {
+      deps = { ...base, env: { ...env, HC_TERMINAL_ID: "t-host" }, hcRunner: fakeHcRunner({ env }) };
+    }
+    deps = { ...deps, keplerReadable: async () => false, spawnImpl: noSpawn };
+    return {
+      kind,
+      deps,
+      flags: FIXTURE.ids,
+      worktreePath: deps.worktreePath,
+      lines,
+      startLine: (result, sentinel) =>
+        eventually(async () => {
+          const text = stripAnsi(await hcRead(result.terminalId, deps));
+          return sentinelSeen(text, sentinel) && text;
+        }, `start line "${sentinel}" in hc place ${result.terminalId}`),
+      placeText: async (result) => stripAnsi(await hcRead(result.terminalId, deps)),
+      placeLabel: async (result) => (await hcGetTerminal(result.terminalId ?? result.placeId, deps)).terminal?.labels?.title,
+      // The first place never gets its input, so the chain closes it and opens another.
+      stallFirstLaunch() {
+        let stalledId = null;
+        let relaunched = false;
+        const stateOf = async (id) => (await hcGetTerminal(id, deps)).terminal?.state;
+        const hcRunner = async (argv) => {
+          if (argv[0] !== "send") return hcExec(argv, deps);
+          const id = argv.at(-2);
+          if (stalledId === null) {
+            stalledId = id;
+            assert.equal(await stateOf(id), "live", "the stalled place is open before the chain closes it");
+            return { status: 0, stdout: "", stderr: "" };
+          }
+          if (id !== stalledId) relaunched = true;
+          return hcExec(argv, deps);
+        };
+        return {
+          deps: { ...deps, hcRunner, sleepImpl: (ms) => sleep(relaunched ? ms : 0) },
+          async assertClosed(result) {
+            assert.ok(relaunched, "the chain relaunched after the stall");
+            assert.notEqual(result.terminalId, stalledId);
+            // A close removes the place. One that only finished is still listed.
+            assert.equal(await stateOf(stalledId), undefined, "the chain closed the stalled place");
+            assert.equal(await stateOf(result.terminalId), "live", "the relaunched place stays open");
+          },
+        };
+      },
+      stop: async () => lab?.stop(),
+    };
+  }
+
+  // No host: the stage runs detached with its output in a log file.
+  const exits = new Map();
+  const children = [];
+  const spawnImpl = (command, args, options) => {
+    const child = nodeSpawn(command, args, options);
+    children.push(child);
+    exits.set(
+      options.logPath,
+      new Promise((resolve) => child.on("exit", (code) => resolve(code)))
+    );
+    return child;
+  };
+  // The log keeps the start line, so the flows skip the wrapper's hold here.
+  const deps = { ...base, env: { ...env, CHAIN_SLEEP: ":" }, keplerReadable: async () => false, spawnImpl };
+  return {
+    kind,
+    deps,
+    flags: FIXTURE.ids,
+    worktreePath: FIXTURE.worktreePath,
+    lines,
+    startLine: (result, sentinel) =>
+      eventually(() => {
+        const text = readFileSync(result.log, "utf8");
+        return sentinelSeen(text, sentinel) && text;
+      }, `start line "${sentinel}" in ${result.log}`),
+    placeText: async (result) => readFileSync(result.log, "utf8"),
+    // The first stage never starts, so the chain closes its place and starts
+    // another. The stalled one leaves a line, so a close that drops the log shows.
+    stallFirstLaunch() {
+      const stalledLine = "stalled before the start line";
+      let stalledLog = null;
+      let relaunched = false;
+      return {
+        deps: {
+          ...deps,
+          sleepImpl: (ms) => sleep(relaunched ? ms : 0),
+          spawnImpl: (command, args, options) => {
+            if (stalledLog !== null) {
+              relaunched = true;
+              return spawnImpl(command, args, options);
+            }
+            stalledLog = options.logPath;
+            writeFileSync(stalledLog, `${stalledLine}\n`);
+            return { unref() {} };
+          },
+        },
+        async assertClosed(result) {
+          assert.ok(relaunched, "the chain relaunched after the stall");
+          assert.equal(result.log, stalledLog);
+          const text = stripAnsi(readFileSync(stalledLog, "utf8"));
+          assert.ok(text.includes(stalledLine), "close left the log in place");
+          assert.ok(sentinelSeen(text, stageSentinel(INTEGRATION_SPEC, "dev-flow")), "the log holds the start line");
+        },
+      };
+    },
+    /** Wait for the detached stage to finish; resolves its exit code. */
+    async stageExit(result) {
+      const exited = exits.get(result.log);
+      assert.ok(exited, "the no-host launch spawned the stage");
+      // The timer also keeps the loop alive: the detached child is unref'd.
+      let timer;
+      return Promise.race([
+        exited,
+        new Promise((_, reject) => {
+          timer = setTimeout(() => reject(new Error("the no-host stage did not finish")), OBSERVE_TIMEOUT_MS);
+        }),
+      ]).finally(() => clearTimeout(timer));
+    },
+    /** End a stage still running, so it writes no temp file after the run's cleanup. */
+    async stop() {
+      for (const child of children) {
+        if (child.pid === undefined || child.exitCode !== null || child.signalCode !== null) continue;
+        child.ref();
+        const exited = once(child, "exit");
+        try {
+          process.kill(-child.pid, "SIGKILL");
+        } catch {}
+        await exited;
+      }
+    },
+  };
+}
+
+/**
+ * Launch one stage on the host and assert its witness: the start line in the
+ * host's own read of the place, the handoff file from the stub agent, and the
+ * place label where there is a place.
+ */
+async function launchAndWitness(observer, stage, handoffPath) {
+  const spec = INTEGRATION_SPEC;
+  writeFileSync(handoffPath, "");
+  const result = await launchStage({
+    stage,
+    spec,
+    pointers: FIXTURE.pointers,
+    flags: observer.flags,
+    deps: observer.deps,
+  });
+  const sentinel = stageSentinel(spec, stage);
+  const label = stageLabel(spec, stage);
+  assert.ok(sentinelSeen(stripAnsi(await observer.startLine(result, sentinel)), sentinel), "start line");
+  await handoffWritten(handoffPath);
+  assert.equal(result.label, label);
+  if (observer.placeLabel) assert.equal(await observer.placeLabel(result), label);
+  return result;
+}
+
+/** What the resumed launch and its wrapper run, besides the agent. */
+const RESUME_TOOLS = ["bash", "date", "grep", "mktemp", "rm", "sleep", "tee"];
+
+/** The resume command in what a wake left: the line after its "exact command:". */
+export function deliveredResumeCommand(text) {
+  const command = /with this exact command:\s*\n\s*(\S.*)/.exec(text.replaceAll("\r", ""))?.[1];
+  assert.ok(command, `no resume command in: ${text}`);
+  return command;
+}
+
+/**
+ * Run a dev-flow resume command the way the maintainer does, from a shell
+ * outside the worktree, and assert that the stage starts again there with
+ * `FIXTURE.pointers`.
+ *
+ * The shell has a temp directory and home of its own, no host, no pins but the
+ * command's, and a PATH whose only agent is the stub. The log must be in that
+ * temp directory, and the stub's handoff path is relative, so it lands in the
+ * directory the command changed to: no earlier launch can supply either.
+ */
+export async function assertResumes(command, worktreePath) {
+  const root = mkdtempSync(join(tmpdir(), "resume-"));
+  try {
+    const temp = join(root, "tmp");
+    mkdirSync(temp);
+    const bin = writeStubGrok(root);
+    symlinkSync(process.execPath, join(bin, "node"));
+    for (const tool of RESUME_TOOLS) {
+      const found = process.env.PATH.split(delimiter).map((dir) => join(dir, tool)).find((path) => existsSync(path));
+      assert.ok(found, `${tool} is on PATH`);
+      symlinkSync(found, join(bin, tool));
+    }
+    const handoffName = "resumed-handoff.md";
+    const handoffPath = join(worktreePath, handoffName);
+    assert.ok(!existsSync(handoffPath), "no handoff file before the resume");
+
+    const env = isolateEnv(
+      { PATH: bin, TMPDIR: temp, CHAIN_SLEEP: ":", STUB_AGENT_HANDOFF_PATH: handoffName },
+      join(root, "home")
+    );
+    const ran = spawnSync("bash", ["-c", command], { cwd: root, env, encoding: "utf8", timeout: 60_000 });
+    const output = `${ran.stdout}${ran.stderr}`;
+    assert.equal(ran.status, 0, `the resume command failed: ${output}`);
+
+    const log = /; log (\S+)\n/.exec(ran.stdout)?.[1];
+    assert.ok(log?.startsWith(temp), `the resumed run names its own log: ${output}`);
+    assert.ok(sentinelSeen(readFileSync(log, "utf8"), stageSentinel(INTEGRATION_SPEC, "dev-flow")), "resumed start line");
+    const received = await handoffWritten(handoffPath);
+    assert.ok(received.split("\n").includes(FIXTURE.pointers), `the resumed agent lacks the pointers: ${received}`);
+  } finally {
+    // The resumed stage is detached: end what is left of it before its files go.
+    killProcessesUnder(root);
+    rmSync(root, { recursive: true, force: true });
+  }
+}
+
+/**
+ * The Kepler status place as an observer sees it: one open place with the
+ * label and the chain's ids, whose screen shows a pass of the status loop. The
+ * loop lists the same label, the stage's place, and the stub `gh`'s ticket.
+ * Opening it again reuses the place.
+ */
+async function assertKeplerStatusPlace(observer, label) {
+  const spec = INTEGRATION_SPEC;
+  const places = await observer.placesLabelled(label);
+  assert.equal(places.length, 1, "one open status place");
+  const [{ id, repoId, worktreeId, taskId, worktreePath }] = places;
+  assert.deepEqual({ repoId, worktreeId, taskId, worktreePath }, { ...observer.flags, worktreePath: observer.worktreePath });
+
+  // The typed loop is on the screen too, with its variables unexpanded.
+  const pass = new RegExp(`== chain #${spec} \\(software-factory\\) ==\\n[\\s\\S]*-- failed stages:\\n +\\S.*`);
+  const screen = await eventually(async () => {
+    const text = stripAnsi(await observer.placeText({ terminalId: id })).replaceAll("\r", "");
+    return pass.exec(text)?.[0];
+  }, "a pass of the status loop in the place text");
+  assert.match(screen, new RegExp(`-- fix tickets:\\n${STUB_TICKET_LINE}\\n`));
+  for (const listed of [label, stageLabel(spec, "dev-flow")]) assert.ok(screen.includes(`"label":"${listed}"`), screen);
+  assert.match(screen, /-- failed stages:\n {2}\(none\)$/);
+
+  await openStatusPlace({ spec, deps: observer.deps });
+  assert.deepEqual((await observer.placesLabelled(label)).map((place) => place.id), [id], "the status place is reused");
+}
+
+/**
+ * The hc status place as an observer sees it: its label, and a live place on a
+ * bare shell. Until the shell has started, hc may report another foreground.
+ */
+async function assertHcStatusPlace(observer, place, label) {
+  assert.equal(await observer.placeLabel(place), label);
+  await eventually(async () => {
+    const { terminal } = await hcGetTerminal(place.placeId, observer.deps);
+    return terminal?.state === "live" && classifyHcForeground(terminal.foreground) === "bare-shell";
+  }, `a live bare shell in hc status place ${place.placeId}`);
+}
+
+/**
+ * Run one named flow on a host (`kepler` | `hc` | `none`): on the real host
+ * when its lab env is set (`KEPLER_SERVER_ROOT`, `HC_LAB_BIN`), on the fake
+ * otherwise (ADR-0027, ADR-0029). Returns the host kind it ran on.
+ */
+export async function runFlow(host, flowName, handoffPath) {
+  assert.ok(FLOW_NAMES.includes(flowName), `unknown flow ${flowName}`);
+  const spec = INTEGRATION_SPEC;
+  const { root, env } =
+    flowName === "firstMinuteSlot" ? firstMinuteSlotEnv(handoffPath) : buildStubChainEnv({ handoffPath });
+  const observer = await startFlowHost(host, { env });
+  /**
+   * A wake or grill that runs the stub agent: the prompt reaches the agent,
+   * which writes it into the handoff, and it holds each of `carries`. With no
+   * host there is no place to run it in, and the observer sees the printed
+   * fallback instead.
+   */
+  const agentWitness = async (carries, open) => {
+    writeFileSync(handoffPath, "");
+    const result = await open();
+    if (host !== "none") {
+      const received = await handoffWritten(handoffPath);
+      for (const part of carries) assert.ok(received.includes(part), `the agent's prompt lacks "${part}": ${received}`);
+    }
+    return result;
+  };
+
+  try {
+    switch (flowName) {
+      case "chainStart":
+        await launchAndWitness(observer, "dev-flow", handoffPath);
+        break;
+      case "firstMinuteSlot": {
+        // The first slot's agent fails before work begins; the wrapper says so, then the next slot runs.
+        const launched = await launchAndWitness(observer, "dev-flow", handoffPath);
+        const failedFirst = `FAILED: provider '${env.DEV_ENV_PROVIDER_FALLBACK_1}': exited 1 before work began`;
+        await eventually(
+          async () => stripAnsi(await observer.placeText(launched)).includes(failedFirst),
+          `"${failedFirst}" in the place text`
+        );
+        break;
+      }
+      case "nextStage":
+        await launchAndWitness(observer, "dev-flow", handoffPath);
+        await launchAndWitness(observer, "implement-spec", handoffPath);
+        break;
+      case "resume": {
+        // A later review round goes back into the reviewer's place; with no host there is no place to reuse.
+        const first = await launchAndWitness(observer, "code-review-loop", handoffPath);
+        const again = await launchAndWitness(observer, "code-review-loop", handoffPath);
+        if (host !== "none") {
+          assert.equal(again.reused, true);
+          assert.equal(again.terminalId, first.terminalId);
+        }
+        break;
+      }
+      case "statusPlace": {
+        await launchAndWitness(observer, "dev-flow", handoffPath);
+        const place = await openStatusPlace({ spec, deps: observer.deps });
+        const label = stageLabel(spec, "status");
+        assert.equal(place.label, label);
+        if (host === "hc") await assertHcStatusPlace(observer, place, label);
+        if (host === "kepler") await assertKeplerStatusPlace(observer, label);
+        if (host === "none") {
+          assert.equal(place.path, "none");
+          assert.ok(observer.lines.includes("open-status-place: no multiplexer is hosting this conversation"));
+        }
+        break;
+      }
+      case "wake": {
+        await launchAndWitness(observer, "dev-flow", handoffPath);
+        const { pointers } = FIXTURE;
+        // The fakes' worktree is only a name; the command needs one to change to.
+        const worktreePath = join(root, "worktree");
+        mkdirSync(worktreePath);
+        const resumeCommand = buildResumeCommand({ stage: "dev-flow", spec, pointers, worktreePath, env });
+        const wake = await agentWitness(["WAKE NOTICE", resumeCommand], () =>
+          openWakeSession({
+            stage: "dev-flow",
+            spec,
+            resumeCommand,
+            agent: providerAgent("xai"),
+            route: "slotStep",
+            flags: observer.flags,
+            deps: observer.deps,
+          })
+        );
+        if (host === "none") {
+          // No place to label: the observer sees the resume command printed.
+          assert.equal(wake.path, "fallback");
+          assert.ok(observer.lines.includes(resumeCommand));
+        } else {
+          assert.equal(await observer.placeLabel(wake), wakeLabel(spec, "dev-flow"));
+          if (host === "kepler") assert.ok(wake.sessionId);
+        }
+        // Run what the wake delivered, not the string it was given.
+        const notice = host === "none" ? observer.lines.join("\n") : readFileSync(handoffPath, "utf8");
+        await assertResumes(deliveredResumeCommand(notice), worktreePath);
+        break;
+      }
+      case "grillPlace": {
+        await launchAndWitness(observer, "code-review-loop", handoffPath);
+        const grill = await agentWitness([FIXTURE.reEntryPrompt], () =>
+          openGrillSession({
+            spec,
+            prompt: FIXTURE.reEntryPrompt,
+            flags: observer.flags,
+            deps: observer.deps,
+          })
+        );
+        if (observer.placeLabel) assert.equal(await observer.placeLabel(grill), stageLabel(spec, "grill-with-spec"));
+        if (host === "kepler") assert.ok(grill.sessionId);
+        if (host === "none") {
+          assert.equal(grill.path, "pause");
+          assert.ok(observer.lines.some((line) => line.includes(FIXTURE.reEntryPrompt)));
+        }
+        break;
+      }
+      case "babysit":
+        await launchAndWitness(observer, "babysit-pr", handoffPath);
+        break;
+      case "close": {
+        // The chain closes a place itself when the start line never shows. A
+        // failed close rejects the launch, so a launch that returns is the success result.
+        const stall = observer.stallFirstLaunch();
+        const launched = await launchAndWitness({ ...observer, deps: stall.deps }, "dev-flow", handoffPath);
+        await stall.assertClosed(launched);
+        if (host === "none") assert.equal(await observer.stageExit(launched), 0);
+        break;
+      }
+      default:
+        throw new Error(`unhandled flow ${flowName}`);
+    }
+    return observer.kind;
+  } finally {
+    try {
+      await observer.stop();
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  }
+}

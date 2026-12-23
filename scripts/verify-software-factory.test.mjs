@@ -734,6 +734,22 @@ test("rejects a packaged helper that drifts from its shared source", () => {
   assert.ok(verify(pack).some((problem) => problem.includes("code-review-loop/scripts/launch-stage.mjs: differs")));
 });
 
+test("rejects a packaged /ws place-text reader that drifts from its shared source", () => {
+  const pack = makeRepo();
+  writeFileSync(join(pack, "babysit-pr/scripts/kepler-ws-place-text.mjs"), "export function readPlaceText() { /* drifted */ }\n");
+  assert.deepEqual(verify(pack), [
+    "skills/software-factory/babysit-pr/scripts/kepler-ws-place-text.mjs: differs from the shared helper source",
+  ]);
+});
+
+test("rejects a skill packaging the Kepler host module without its /ws place-text reader", () => {
+  const pack = makeRepo();
+  rmSync(join(pack, "dev-flow/scripts/kepler-ws-place-text.mjs"), { force: true });
+  assert.ok(
+    verify(pack).includes("skills/software-factory/dev-flow/scripts/kepler-ws-place-text.mjs: missing packaged helper")
+  );
+});
+
 test("rejects an invocation of a helper outside the installed skill folder", () => {
   const pack = makeRepo({
     skillOverrides: {

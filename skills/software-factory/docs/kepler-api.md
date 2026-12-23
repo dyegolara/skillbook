@@ -1,31 +1,44 @@
 # Kepler local API — the endpoints the pack wraps
 
-The Kepler server exposes a plain HTTP API on loopback, no auth. The helpers
-read its address from `~/.kepler-server/data/server.host` and `server.port`
-(`readKeplerApiBase()` in
+The Kepler server exposes an HTTP API on loopback, plus a `/ws` connection.
+Access is conditional: a loopback caller with no token and no cross-site
+`Origin` header is accepted, and a foreign `Origin` gets 401
+([ADR 0029](../../../docs/adr/0029-lab-probes-use-a-throwaway-server.md)). The
+helpers send no token. They read the server's address from
+`~/.kepler-server/data/server.host` and `server.port` (`readKeplerApiBase()` in
 [`../scripts/launch-stage.mjs`](../scripts/launch-stage.mjs)). This surface
 is internal to Kepler, not a published contract: everything below was verified
-by probe (2026-10-08/10, build 0.12.0); re-verify with the probe
-recipe when Kepler's build moves.
+by probe (2026-10-08/10, build 0.12.0, except where an entry names a later
+build or an ADR); re-verify with the probe recipe when Kepler's build moves.
 
 ## Terminal API — `launch-stage.mjs`
 
 - `GET /terminal/list` → array of terminals; each carries `id`, `label`,
   `worktreePath`, `repoId`, `worktreeId`, `taskId`, `exited`, `closing`,
   `lastActiveAt`. The id source for new terminals.
-- `POST /terminal/start` — body: `repoId`, `worktreeId`, `taskId`,
-  `worktreePath` (all four required) plus `label`, `shell`, `cols`, `rows`
-  (optional) → `{terminalId}`. A missing id gives a SQLite binding error;
-  inconsistent ids give "Worktree … does not belong to task …".
+- `POST /terminal/start` — body: `taskId` (an existing task), `worktreeId` and
+  `repoId`, plus `label`, `shell`, `cols`, `rows` (optional) → `{terminalId}`.
+  `worktreeId` and `repoId` may both be the empty string: the call answers 200
+  and the terminal opens in the task's folder. The helpers also send
+  `worktreePath`; the server ignores it. An empty body gives a 500 with a
+  SQLite binding error, because the server looks up `taskId`; inconsistent ids
+  give "Worktree … does not belong to task …". The recording is in
+  [ADR 0028](../../../docs/adr/0028-kepler-place-text-is-read-over-the-connection.md).
 - `POST /terminal/input` — body `{terminalId, input}` — types into the
   terminal's bash (a real PTY). Append `\n` to run the line.
   When the caller supplies the selected provider's key, `launch-stage.mjs`
   checks the terminal's inherited value with a random-nonce HMAC before the
   retry wrapper runs. The input carries only the one-use proof, never the key;
   a mismatch closes the terminal and stops the launch.
-- `GET /terminal/buffer?terminalId=…` — the scrollback, returned as a **bare
-  JSON string** (not an object): `JSON.parse(body)` yields the raw text with
-  ANSI escapes; strip them before grepping.
+- Place text (a bounded tail of the scrollback) is read over the `/ws`
+  connection, not over HTTP. Send `terminal.attachView` with a fresh
+  `requestId` and `viewId`; the `terminal.attachView.result` frame for that
+  `requestId` carries the replayed scrollback as one string at `data.attachment.replay.data`, raw
+  text with ANSI escapes (strip them before grepping). The full wire contract
+  and stop rule are in
+  [ADR 0028](../../../docs/adr/0028-kepler-place-text-is-read-over-the-connection.md).
+  `GET /terminal/buffer` answers 404 on builds 0.27.0 and 0.28.0 (probed
+  2026-12-20 on throwaway servers); the helpers never call it.
 - `POST /terminal/close` — body `{terminalId}`. (`/terminal/resize` also
   exists on the server surface — unverified here.)
 
@@ -57,26 +70,94 @@ recipe when Kepler's build moves.
 
 ## Probe recipe
 
-The API is not published; these steps verified everything above and will
-settle a new endpoint:
+The API is not published. Run every probe on a throwaway server, never on the
+installed one
+([ADR 0029](../../../docs/adr/0029-lab-probes-use-a-throwaway-server.md)). The
+evidence for an operation is its entry in the server's route table plus one
+live call
+([ADR 0028](../../../docs/adr/0028-kepler-place-text-is-read-over-the-connection.md)).
 
-1. Unknown paths outside `/api/` fall through to the web app (HTML); unknown
-   paths under `/api/` return a JSON 404.
-2. `POST` a minimal body and read the validation error — the errors name the
-   required fields ("Unknown adapter: undefined" → `adapterId`; "requires
-   non-empty worktreePath" → `worktreePath`).
-3. The web app's JS bundle lists every REST route the UI knows:
+1. Run the suite from the repo root. `KEPLER_SERVER_ROOT` names a copy of the
+   build's server tree, the directory that holds `VERSION`, `bin/node`, and
+   `server/index.js`:
 
    ```bash
-   API="http://$(cat ~/.kepler-server/data/server.host):$(cat ~/.kepler-server/data/server.port)"
-   for JS in $(curl -s "$API/" | grep -o 'src="[^"]*\.js"' | sed 's/src="//;s/"//'); do
-     curl -s "$API$JS" | grep -oE 'path:`/[-a-z]+[/-a-z]*`' | sort -u
-   done
+   export KEPLER_SERVER_ROOT=<copy of the server tree>
+   MUX_HOSTS=kepler npm run test:integration
    ```
 
-4. Never assume a create-body field worked — extra fields are silently
-   ignored (the label and model on `/agent/sessions`). Verify with the
-   corresponding GET or set them through their own endpoint.
+   Each lab test starts its own server on a free loopback port, with a
+   temporary data directory and `HOME`, and removes them at the end. Check that
+   the output has `lab tree VERSION` with the build you mean to test, and
+   `ran on lab` for the flows. `ran on fake` is not evidence about Kepler. The
+   run makes these live calls:
+
+   | Test | Operations |
+   |---|---|
+   | `KEPLER_SERVER_ROOT lab test` | `POST /api/tasks`; `GET /terminal/list`, also with a foreign `Origin` (401); `POST /terminal/start` and `/terminal/input`; `GET /terminal/buffer` (404); the `/ws` place-text read, which must return the start line; `POST /terminal/close` at the end (answer not checked) |
+   | setup of each `flow … on kepler` | `POST /api/repos`, `GET /git/worktrees`, and `POST /api/tasks` |
+   | each `flow … on kepler` | `POST /terminal/start` and `/terminal/input`; the `/ws` place-text read; `GET /terminal/list` for the place label |
+   | `flow resume on kepler` | `GET /terminal/list` finds the reviewer's place, and the second round goes into it with `POST /terminal/input` |
+   | `flow close on kepler` | `POST /terminal/close`: the closed place is no longer open in `GET /terminal/list` |
+   | `flow statusPlace on kepler` | `POST /agent/sessions`, for a session that stands for this conversation; then `kepler-status.sh`: `GET /terminal/list`, `GET /agent/sessions` for the ids, `POST /terminal/start` and `/terminal/input`; its loop in the place calls `GET /terminal/list` and reads `/ws` |
+   | `flow wake on kepler` | `POST /agent/sessions`, `/agent/rename-session`, and `/agent/send-prompt`; `GET /agent/sessions` for the label |
+   | `flow grillPlace on kepler` | the same as the wake, plus `POST /agent/session-config-option` (only that it answers without an error) |
+
+   These are all the operations the helpers and `kepler-status.sh` call. The
+   run does not call `/terminal/resize`, `DELETE /agent/session`, or
+   `GET /agent/session-history`, and does not check every field listed above.
+   Use steps 2 and 3 for those and for a new endpoint.
+2. Find the operation in the route table. In build 0.28.0 the table is in the
+   minified `server/main.js`, keyed by operation name, and an entry lists the
+   body or query keys:
+
+   ```bash
+   grep -aoE 'renameSession:[^}]*}' "$KEPLER_SERVER_ROOT/server/main.js"
+   ```
+
+   An entry without a `path` gets one built from its group and name:
+   `renameSession` in `agent` is `/agent/rename-session`. So search for the
+   operation name, not the path. A path missing from the server's or the web
+   app's bundle does not show that the route is gone.
+3. Make one live call on a throwaway server. From the repo root, with the
+   `fetch` changed to the call under test:
+
+   ```bash
+   node --input-type=module -e '
+   import { ownTempRoot } from "./skills/software-factory/harness/isolated_env.mjs";
+   import { createKeplerTask, startThrowawayKepler } from "./skills/software-factory/integration/kepler_lab.mjs";
+   ownTempRoot();
+   const lab = await startThrowawayKepler(process.env.KEPLER_SERVER_ROOT);
+   try {
+     const api = `http://${lab.ready.host}:${lab.ready.port}`;
+     const { flags } = await createKeplerTask(api, "probe");
+     const response = await fetch(`${api}/terminal/start`, {
+       method: "POST",
+       headers: { "content-type": "application/json" },
+       body: JSON.stringify({ ...flags, label: "probe" }),
+     });
+     console.log(response.status, await response.text());
+   } finally {
+     await lab.stop();
+   }'
+   ```
+
+   The agent CLIs on this server are stubs, so it cannot show a real agent's
+   models or efforts.
+4. Read the answer:
+   - In build 0.28.0, an unknown path under `/api/`, `/git/`, `/agent/`,
+     `/sync/`, `/terminal/`, or `/tunnel/` gets a JSON 404,
+     `{"error":"Not Found"}`, as `GET /terminal/buffer` does. Any other unknown
+     path goes to the web app: its HTML with a 200, or a plain-text 404 when
+     the path has a file extension. The prefixes and the web app rule were read
+     in `server/main.js`; the `/terminal/buffer` 404 was a live call.
+   - The error for a minimal body can name a required field ("Unknown adapter:
+     undefined" → `adapterId`; "requires non-empty worktreePath" →
+     `worktreePath`; both seen on 0.12.0). It does not always: see
+     `POST /terminal/start` above.
+   - A 200 does not show that a body field worked. Extra fields are silently
+     ignored (the label and model on `/agent/sessions`). Verify with the
+     corresponding GET, or set them through their own endpoint.
 
 ## Pinned-model effort caps — probed
 
@@ -111,8 +192,9 @@ Observed:
   (mimo) and `--thinking xhigh` (muse) reports `"thinkingLevel":"high"` and
   `"thinkingLevel":"xhigh"` — the pinned level is accepted exactly.
 
-**Probe B — Kepler config options (corroboration, recipe above).** A scratch
-opencode session, model set, then deleted:
+**Probe B — Kepler config options (corroboration).** A scratch opencode
+session, model set, then deleted. The recipe above cannot repeat this probe,
+because its agents are stubs:
 
 - `muse-spark-1.3-contributor` — after the model set, the `effort` option's
   `options` are `["minimal","low","medium","high","xhigh"]`; setting

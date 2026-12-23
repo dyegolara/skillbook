@@ -3,6 +3,9 @@
 SPEC="${SPEC:?SPEC is required}"
 WORKTREE="${WORKTREE:-$(pwd)}"
 API="http://$(cat ~/.kepler-server/data/server.host):$(cat ~/.kepler-server/data/server.port)"
+# Place text comes from the /ws attach reader packaged beside this script;
+# Kepler has no buffer route (ADR-0028).
+PLACE_TEXT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/kepler-ws-place-text.mjs"
 
 # Reuse an existing live status terminal; never create a duplicate. The
 # matched entry carries the id triple, so the reuse path needs no second
@@ -42,6 +45,12 @@ if [ -z "$EXISTING" ]; then
       '{repoId: $repoId, worktreeId: $worktreeId, taskId: $taskId, worktreePath: $worktreePath, label: $terminalLabel}')" \
     | jq -r .terminalId)
 
+  # The terminal list gets one bounded read per pass. It is empty text when the
+  # call fails, takes over 5 s, or answers something else; a chain with no
+  # terminals is []. These comments stay outside the typed loop: interactive zsh
+  # would run them as commands.
+  # The places are read at the same time: each read ends by its own timeout, so
+  # any number of silent places holds a pass up for one timeout, not one each.
   LOOP=$(cat <<'LOOP_BODY'
 while true; do
   clear
@@ -53,29 +62,33 @@ while true; do
   echo "-- fix tickets:"
   cd "$WORKTREE"
   gh issue list --state open --limit 100 --json number,state,title,parent \
-    --jq --argjson spec "$SPEC" '.[] | select(.parent.number == $spec) | "#\(.number) \(.state) \(.title[0:60])"'
+    | jq -r --argjson spec "$SPEC" '.[] | select(.parent.number == $spec) | "#\(.number) \(.state) \(.title[0:60])"'
   echo
   echo "-- chain terminals:"
-  curl -s "$API/terminal/list" | grep -o '"label":"chain[^"]*"'
+  list=$(curl -sf --max-time 5 "$API/terminal/list" | jq -c arrays 2>/dev/null)
+  if [ -n "$list" ]; then grep -o '"label":"chain[^"]*"' <<<"$list"; else echo "  (unreadable)"; fi
   echo
   echo "-- failed stages:"
-  failed=0
-  while IFS=$'\t' read -r tid tlabel; do
-    [ -z "$tid" ] && continue
-    buffer=$(curl -s "$API/terminal/buffer?terminalId=$tid" \
-      | jq -r 'gsub("\u001b\\[[0-9;?]*[A-Za-z]"; "")' 2>/dev/null)
-    if printf '%s\n' "$buffer" | grep -Eq "(^|[^'])FAILED: chain #$SPEC "; then
-      echo "  $tlabel"
-      failed=1
-    fi
-  done < <(curl -s "$API/terminal/list" | jq -r --arg wt "$WORKTREE" --arg status "chain #$SPEC: status" \
-    '.[] | select(.worktreePath == $wt and (.label | startswith("chain #")) and .label != $status) | "\(.id)\t\(.label)"')
-  [ "$failed" -eq 0 ] && echo "  (none)"
+  [ -n "$list" ] && stages=$(
+    while IFS=$'\t' read -r tid tlabel; do
+      [ -z "$tid" ] && continue
+      {
+        if text=$(node "$PLACE_TEXT" "$API" "$tid" 2>/dev/null); then
+          printf '%s\n' "$text" | grep -Eq "(^|[^'])FAILED: chain #$SPEC " && echo "  $tlabel"
+        else
+          echo "  $tlabel (unreadable)"
+        fi
+      } </dev/null &
+    done < <(jq -r --arg wt "$WORKTREE" --arg status "chain #$SPEC: status" \
+      '.[] | select(.worktreePath == $wt and (.label | startswith("chain #")) and .label != $status) | "\(.id)\t\(.label)"' <<<"$list")
+    wait
+  )
+  if [ -z "$list" ]; then echo "  (unreadable)"; elif [ -n "$stages" ]; then printf '%s\n' "$stages" | sort; else echo "  (none)"; fi
   sleep 30
 done
 LOOP_BODY
 )
-  LOOP=$(printf 'WORKTREE=%q\nAPI=%q\nSPEC=%q\n%s' "$WORKTREE" "$API" "$SPEC" "$LOOP")
+  LOOP=$(printf 'WORKTREE=%q\nAPI=%q\nSPEC=%q\nPLACE_TEXT=%q\n%s' "$WORKTREE" "$API" "$SPEC" "$PLACE_TEXT" "$LOOP")
 
   curl -s -X POST "$API/terminal/input" -H 'content-type: application/json' \
     -d "$(jq -n --arg id "$TERMINAL_ID" --arg input "$LOOP" '{terminalId: $id, input: ($input + "\n")}')"

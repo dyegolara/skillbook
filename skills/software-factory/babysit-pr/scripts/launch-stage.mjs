@@ -14,7 +14,7 @@ import { realpathSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { stageKey } from "./env-defaults.mjs";
 import { buildAgentCommand } from "./agent-commands.mjs";
-import { chooseHost, confirmStarted, stripAnsi } from "./host-place.mjs";
+import { chooseHost, confirmStarted } from "./host-place.mjs";
 import {
   buildTerminalInput,
   missingProviderError,
@@ -79,12 +79,10 @@ export {
   pickAnchor,
   reachApi,
   readKeplerApiBase,
-  readTerminalBuffer,
   requestJson,
   resolveIds,
   runSessionCli,
   runSessionHelper,
-  waitForSentinel,
 } from "./host-kepler.mjs";
 export {
   SentinelTimeoutError,
@@ -93,7 +91,7 @@ export {
   detectHost,
   isSentinelTimeout,
   sentinelSeen,
-  sentinelSeenSince,
+  sentinelSeenAfter,
   sleep,
   stripAnsi,
 } from "./host-place.mjs";
@@ -130,6 +128,7 @@ export async function launchStage({ stage, spec, pointers, flags, deps = {} }) {
     worktreePath,
     apiBase,
     fetchImpl,
+    WebSocketImpl: deps.WebSocketImpl,
     sleepImpl: deps.sleepImpl,
     env,
   });
@@ -148,7 +147,7 @@ async function launchOnInjectedHost({ stage, spec, pointers, label, deps }) {
     place,
     sentinel,
     sleepImpl: deps.sleepImpl,
-    readBuffer: (current) => deps.host.readBuffer(current),
+    readPlaceText: (current) => deps.host.readPlaceText(current),
     close: (current) => deps.host.close(current),
     openPlace: () => deps.host.openPlace({ label, worktreePath }),
     inject: (current) => deps.host.inject(current, input),
@@ -181,16 +180,13 @@ async function launchOnHc({ stage, spec, pointers, label, deps }) {
     });
   const open = reused ? async () => existing : openNew;
   const place = await open();
-  const bufferBaseline = reused
-    ? stripAnsi(await hcRead(place.placeId, deps))
-    : undefined;
   await hcSend(place.placeId, input, deps);
   const confirmed = await confirmStarted({
     place,
     sentinel,
-    bufferBaseline,
+    injectedLine: reused ? input : undefined,
     sleepImpl: deps.sleepImpl,
-    readBuffer: (current) => hcRead(current.placeId, deps),
+    readPlaceText: (current) => hcRead(current.placeId, deps),
     close: reused ? async () => {} : (current) => hcClose(current.placeId, deps),
     openPlace: open,
     inject: (current) => hcSend(current.placeId, input, deps),

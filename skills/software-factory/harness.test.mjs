@@ -1,5 +1,10 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { spawn, spawnSync } from "node:child_process";
+import { once } from "node:events";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { DEFAULTS, PROVIDER_KEY_VARS } from "./scripts/env-defaults.mjs";
 import {
   DEFAULT_KEY_ENV,
@@ -25,6 +30,24 @@ import {
   runGrillFixture,
   runLaunchFixture,
 } from "./harness/run_fixture.mjs";
+import { spawnGroup, startFakeKeplerApi, statusSpawnOn } from "./harness/fake_kepler_api.mjs";
+import { isolateEnv, killProcessesUnder, ownTempRoot, processesUnder } from "./harness/isolated_env.mjs";
+import { writeExitStub, writeStubGrok } from "./harness/stub-grok.mjs";
+import { sleep } from "./scripts/host-place.mjs";
+import { openStatusPlace } from "./scripts/open-status-place.mjs";
+import { startThrowawayHc } from "./integration/hc_lab.mjs";
+import { startFlowHost } from "./integration/flow_scenarios.mjs";
+import { buildStubChainEnv } from "./integration/mux_hosts.mjs";
+import { hcExec } from "./scripts/host-hc.mjs";
+import { createKeplerRepoTask, startThrowawayKepler } from "./integration/kepler_lab.mjs";
+import { decodeOneFrame, encodeTextFrame } from "./harness/kepler_fake_ws.mjs";
+
+ownTempRoot();
+
+/** The limit for one child process a test starts itself. */
+const CHILD_TIMEOUT_MS = 30_000;
+/** `spawnSync` options for a child that starts none of its own; `spawnGroup` is for one that does. */
+const CHILD_LIMIT = Object.freeze({ timeout: CHILD_TIMEOUT_MS, killSignal: "SIGKILL" });
 
 // The fixture harness is the end-to-end behavior proof (spec #160, testing
 // seam 3): a real `launchStage` / `openGrillSession` call, a controlled
@@ -56,13 +79,14 @@ test("provider API keys are not sent to Kepler or injected into any launch stage
   }
 });
 
-test("the fixture drives the real helper over loopback HTTP: start, input, buffer verification", async () => {
+test("the fixture drives the real helper over loopback HTTP: start, input, then the /ws place-text check", async () => {
   const out = await runLaunchFixture({ stage: "dev-flow", env: { ...slotEnv("dev-flow"), ...DEFAULT_KEY_ENV } });
   assert.match(out.apiBase, /^http:\/\/127\.0\.0\.1:\d+$/);
   assert.deepEqual(
     out.calls.map((call) => `${call.method} ${call.path}`),
-    ["POST /terminal/start", "POST /terminal/input", "GET /terminal/buffer"]
+    ["POST /terminal/start", "POST /terminal/input"]
   );
+  assert.deepEqual(out.attaches, ["term-fixture"], "the start line is read over one /ws attach");
   assert.deepEqual(out.calls[0].body, {
     ...FIXTURE.ids,
     worktreePath: FIXTURE.worktreePath,
@@ -342,4 +366,387 @@ test("fully offline: every captured request hit the loopback fake API and no fal
   assert.equal(launch.result.path, "api");
   assert.deepEqual(launch.spawnCalls, []);
   assert.equal(grill.result.path, "api");
+});
+
+test("a launch whose sentinel never shows returns promptly instead of waiting out the verify timeout", async () => {
+  // An empty replay keeps the sentinel missing and isolates the runner's own poll waits.
+  const started = Date.now();
+  const out = await runLaunchFixture({ stage: "dev-flow", env: slotEnv("dev-flow"), replayFor: () => "" });
+  const elapsed = Date.now() - started;
+  assert.ok(out.error instanceof Error, "a missing sentinel is a hard error");
+  assert.match(out.error.message, /did not show/);
+  assert.ok(elapsed < 2000, `returned in ${elapsed}ms`);
+});
+
+test("stub grok prints nothing, writes the handoff, and exits 0 on a wrapper launch", () => {
+  const root = mkdtempSync(join(tmpdir(), "skillbook-stub-print-"));
+  try {
+    const handoff = join(root, "handoff.md");
+    const run = spawnSync(join(writeStubGrok(root), "grok"), ["-p", "the stage prompt"], {
+      env: isolateEnv({ ...process.env, STUB_AGENT_HANDOFF_PATH: handoff }),
+      encoding: "utf8",
+      ...CHILD_LIMIT,
+    });
+    assert.equal(run.status, 0);
+    assert.equal(run.stdout, "");
+    assert.equal(run.stderr, "");
+    assert.equal(readFileSync(handoff, "utf8"), "# stub agent handoff\n-p\nthe stage prompt\n");
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("stub grok answers Kepler's ACP launch and writes the handoff when the prompt arrives", async () => {
+  const root = mkdtempSync(join(tmpdir(), "skillbook-stub-acp-"));
+  try {
+    const grok = join(writeStubGrok(root), "grok");
+    const handoff = join(root, "handoff.md");
+    const lines = [
+      { jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: 1 } },
+      { jsonrpc: "2.0", id: 2, method: "session/new", params: { cwd: root, mcpServers: [] } },
+      { jsonrpc: "2.0", method: "session/cancel", params: {} },
+      { jsonrpc: "2.0", id: 3, method: "session/set_config_option", params: { configId: "mode", value: "plan" } },
+    ];
+    const beforePrompt = spawnSync(grok, ["agent", "stdio"], {
+      input: lines.map((line) => JSON.stringify(line)).join("\n") + "\n",
+      env: isolateEnv({ ...process.env, STUB_AGENT_HANDOFF_PATH: handoff }),
+      encoding: "utf8",
+      ...CHILD_LIMIT,
+    });
+    assert.equal(beforePrompt.status, 0);
+    assert.deepEqual(beforePrompt.stdout.trim().split("\n").map((line) => JSON.parse(line)), [
+      { jsonrpc: "2.0", id: 1, result: { protocolVersion: 1, agentCapabilities: {}, authMethods: [] } },
+      { jsonrpc: "2.0", id: 2, result: { sessionId: "stub-session" } },
+      { jsonrpc: "2.0", id: 3, result: {} },
+    ]);
+    assert.equal(existsSync(handoff), false);
+
+    const prompted = spawnSync(grok, ["agent", "stdio"], {
+      input: `${JSON.stringify({ jsonrpc: "2.0", id: 4, method: "session/prompt", params: { sessionId: "stub-session", prompt: [{ type: "text", text: "the notice" }] } })}\n`,
+      env: isolateEnv({ ...process.env, STUB_AGENT_HANDOFF_PATH: handoff }),
+      encoding: "utf8",
+      ...CHILD_LIMIT,
+    });
+    assert.deepEqual(JSON.parse(prompted.stdout), { jsonrpc: "2.0", id: 4, result: { stopReason: "end_turn" } });
+    assert.equal(readFileSync(handoff, "utf8"), "# stub agent handoff\nthe notice\n");
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("the fake /ws codec carries a 64 KiB+ text frame in the 64-bit length form", () => {
+  const text = "x".repeat(70_000);
+  const frame = encodeTextFrame(text);
+  assert.equal(frame[1], 127);
+  const decoded = decodeOneFrame(frame);
+  assert.equal(decoded.opcode, 0x1);
+  assert.equal(decoded.payload.toString("utf8"), text);
+  assert.equal(decoded.total, frame.length);
+});
+
+test("the fake /ws codec consumes a control frame instead of stalling the text behind it", () => {
+  const close = Buffer.from([0x88, 0x02, 0x03, 0xe8]);
+  const buffer = Buffer.concat([close, encodeTextFrame("after")]);
+  const first = decodeOneFrame(buffer);
+  assert.equal(first.opcode, 0x8);
+  const second = decodeOneFrame(buffer.subarray(first.total));
+  assert.equal(second.payload.toString("utf8"), "after");
+});
+
+test("the status spawn is cut off from the operator's hc core and home", async () => {
+  const api = await startFakeKeplerApi();
+  try {
+    const { ids, worktreePath } = FIXTURE;
+    const run = statusSpawnOn({ apiBase: api.apiBase, ids, worktreePath });
+    const outside = { HC_TERMINAL_ID: "t-operator", HC_TERMINAL_SOCKET: "/operator.sock", XDG_STATE_HOME: "/operator/state" };
+    const print = 'echo "${HC_TERMINAL_ID-unset} ${HC_TERMINAL_SOCKET-unset}"; echo "${XDG_STATE_HOME#"$HOME"}"';
+    const out = await run("bash", ["-c", print], { env: { ...process.env, ...outside } });
+    assert.equal(out.stdout, "unset unset\n/.local/state\n");
+  } finally {
+    await api.close();
+  }
+});
+
+test("the Kepler status place lists a failed stage it reads over /ws", async () => {
+  const root = mkdtempSync(join(tmpdir(), "skillbook-status-"));
+  const api = await startFakeKeplerApi();
+  const { ids, worktreePath } = FIXTURE;
+  const post = async (path, body) =>
+    (await fetch(`${api.apiBase}${path}`, { method: "POST", body: JSON.stringify(body) })).json();
+  try {
+    const stage = await post("/terminal/start", { ...ids, worktreePath, label: "chain #164: dev-flow" });
+    await post("/terminal/input", {
+      terminalId: stage.terminalId,
+      input: "\r\nFAILED: chain #164 dev-flow gave up after 5 attempts\r\n",
+    });
+    await openStatusPlace({
+      spec: "164",
+      deps: { env: {}, apiBase: api.apiBase, worktreePath, statusSpawn: statusSpawnOn({ apiBase: api.apiBase, ids, worktreePath }) },
+    });
+    const list = await (await fetch(`${api.apiBase}/terminal/list`)).json();
+    const status = list.find((entry) => entry.label === "chain #164: status");
+    assert.ok(status, "the script opened the labelled status place");
+
+    // One pass of the loop the script typed into that place; `sleep` ends it, `gh` stays off the network.
+    const loop = api.inputs.find((entry) => entry.terminalId === status.id).input;
+    const bin = writeExitStub(root, "gh", 0);
+    const pass = spawnGroup(
+      "bash",
+      ["-c", `sleep() { exit 0; }\ncd() { :; }\n${loop}`],
+      isolateEnv({ ...process.env, PATH: `${bin}:${process.env.PATH}`, TERM: "dumb" }),
+      CHILD_TIMEOUT_MS
+    );
+    const { stdout, timedOut } = await pass.ended;
+    assert.equal(timedOut, false, `the pass ran past its ${CHILD_TIMEOUT_MS} ms limit`);
+    assert.match(stdout, /-- failed stages:\n  chain #164: dev-flow\n/);
+  } finally {
+    await api.close();
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("a status script that never ends fails the status place at its time limit", { timeout: 30_000 }, async (t) => {
+  const root = mkdtempSync(join(tmpdir(), "skillbook-stuck-"));
+  const api = await startFakeKeplerApi();
+  t.after(async () => {
+    killProcessesUnder(root);
+    await api.close();
+    rmSync(root, { recursive: true, force: true });
+  });
+  // The script's first `curl` never answers, so the script waits on a child of its own.
+  const bin = join(root, "bin");
+  const homeSeen = join(root, "home-seen");
+  mkdirSync(bin);
+  writeFileSync(join(bin, "curl"), `#!/bin/sh\necho "$HOME" > '${homeSeen}'\nexec sleep 300\n`, { mode: 0o755 });
+  const { ids, worktreePath } = FIXTURE;
+  const statusSpawn = statusSpawnOn({ apiBase: api.apiBase, ids, worktreePath, timeoutMs: 1_000 });
+  const env = { PATH: `${bin}:${process.env.PATH}` };
+
+  await assert.rejects(
+    openStatusPlace({ spec: "164", deps: { env, apiBase: api.apiBase, worktreePath, statusSpawn } }),
+    /the status script ran past its 1000 ms limit/
+  );
+  await until(() => processesUnder(root).length === 0);
+  assert.deepEqual(processesUnder(root), []);
+  assert.equal(existsSync(readFileSync(homeSeen, "utf8").trim()), false, "the script's throwaway home is removed");
+});
+
+test("killing under a removed directory does not bring it back", () => {
+  const root = mkdtempSync(join(tmpdir(), "skillbook-gone-"));
+  rmSync(root, { recursive: true });
+  killProcessesUnder(root);
+  assert.equal(existsSync(root), false);
+});
+
+test("killing under a directory ends each process that names it, in argv or environment, and not the caller", { timeout: 30_000 }, async (t) => {
+  const root = mkdtempSync(join(tmpdir(), "skillbook-named-"));
+  const sleepers = [
+    spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)", root], { env: isolateEnv(process.env), stdio: "ignore" }),
+    spawn("sleep", ["300"], { env: isolateEnv({ ...process.env, NAMED: root }), stdio: "ignore" }),
+  ];
+  t.after(() => {
+    for (const child of sleepers) child.kill("SIGKILL");
+    rmSync(root, { recursive: true, force: true });
+  });
+  const ends = sleepers.map((child) => once(child, "exit"));
+  await Promise.all(sleepers.map((child) => once(child, "spawn")));
+  // The caller names the directory too. It is a child, so a kill that matches it spares the test runner.
+  const script = `
+    import { killProcessesUnder } from "${new URL("./harness/isolated_env.mjs", import.meta.url)}";
+    killProcessesUnder(process.argv[1]);
+    console.log("the caller is left");
+  `;
+  const caller = spawnGroup(process.execPath, ["--input-type=module", "-e", script, root], isolateEnv(process.env), CHILD_TIMEOUT_MS);
+  assert.equal((await caller.ended).stdout, "the caller is left\n");
+  assert.deepEqual(await Promise.all(ends), [[null, "SIGKILL"], [null, "SIGKILL"]]);
+});
+
+test("a process whose temp directory is already gone still exits cleanly and leaves nothing", (t) => {
+  const outer = mkdtempSync(join(tmpdir(), "skillbook-exit-"));
+  t.after(() => rmSync(outer, { recursive: true, force: true }));
+  const script = `
+    import { rmSync } from "node:fs";
+    import { tmpdir } from "node:os";
+    import { ownTempRoot } from "${new URL("./harness/isolated_env.mjs", import.meta.url)}";
+    ownTempRoot();
+    rmSync(tmpdir(), { recursive: true, force: true });
+  `;
+  const env = isolateEnv({ ...process.env, TMPDIR: outer });
+  const ran = spawnSync(process.execPath, ["--input-type=module", "-e", script], { env, encoding: "utf8", ...CHILD_LIMIT });
+  assert.equal(ran.status, 0, ran.stderr);
+  assert.deepEqual(readdirSync(outer), []);
+});
+
+/**
+ * A fake whose status pass never ends: its reader prints a line, then stays
+ * alive. Resolves once the reader runs; `root` names every process of the pass.
+ */
+async function startEndlessPass(t, options) {
+  const root = mkdtempSync(join(tmpdir(), "skillbook-endless-"));
+  const started = join(root, "started");
+  const api = await startFakeKeplerApi({ execute: true, terminalEnv: { STARTED: started }, ...options });
+  t.after(async () => {
+    killProcessesUnder(root);
+    await api.close().catch(() => {}); // The test may have closed it.
+    rmSync(root, { recursive: true, force: true });
+  });
+  const reader = `bash -c 'echo text; touch "$STARTED"; exec sleep 300'`;
+  await fetch(`${api.apiBase}/terminal/input`, {
+    method: "POST",
+    body: JSON.stringify({ terminalId: "t-status", input: `while true; do\n  text=$(${reader} & wait)\n  sleep 30\ndone\n` }),
+  });
+  await until(() => existsSync(started));
+  assert.ok(existsSync(started), "the pass got as far as its reader");
+  return { api, root };
+}
+
+/** Wait until `probe` holds, for at most 10 s; the caller asserts the outcome. */
+async function until(probe) {
+  for (const deadline = Date.now() + 10_000; !probe() && Date.now() < deadline; ) await sleep(50);
+}
+
+test("closing the Kepler fake ends a status pass that never ends, and its reader", { timeout: 30_000 }, async (t) => {
+  const { api, root } = await startEndlessPass(t);
+  await api.close();
+  assert.deepEqual(processesUnder(root), []);
+});
+
+test("a status pass that never ends is ended at its time limit", { timeout: 30_000 }, async (t) => {
+  const { root } = await startEndlessPass(t, { passTimeoutMs: 1_000 });
+  await until(() => processesUnder(root).length === 0);
+  assert.deepEqual(processesUnder(root), []);
+});
+
+test("a Kepler lab git call that never ends is reported as a timeout", async (t) => {
+  const root = mkdtempSync(join(tmpdir(), "skillbook-git-"));
+  const path = process.env.PATH;
+  t.after(() => {
+    process.env.PATH = path;
+    rmSync(root, { recursive: true, force: true });
+  });
+  writeFileSync(join(root, "git"), "#!/bin/sh\nexec sleep 20\n", { mode: 0o755 });
+  process.env.PATH = `${root}:${path}`;
+  // The first `git` call hangs, so the task is never created and no server is asked.
+  await assert.rejects(
+    createKeplerRepoTask("http://127.0.0.1:1", "stuck", join(root, "repo"), { timeoutMs: 1_000 }),
+    /^Error: git init .*: timed out after 1000 ms$/
+  );
+});
+
+test("a Kepler lab server that logs after its ready line is not blocked", { timeout: 30_000 }, async (t) => {
+  const tree = mkdtempSync(join(tmpdir(), "skillbook-chatty-tree-"));
+  t.after(() => rmSync(tree, { recursive: true, force: true }));
+  const logged = join(tree, "logged");
+  mkdirSync(join(tree, "bin"));
+  // The tree's `node` is a shell script: ready, then far more than an unread pipe holds.
+  writeFileSync(
+    join(tree, "bin", "node"),
+    `#!/bin/sh\necho 'KEPLER_READY {"host":"127.0.0.1","port":1}'\nyes 'log line' | head -c 4194304\ntouch '${logged}'\nexec sleep 20\n`,
+    { mode: 0o755 }
+  );
+  const lab = await startThrowawayKepler(tree);
+  t.after(lab.stop);
+  await until(() => existsSync(logged));
+  assert.ok(existsSync(logged), "the server wrote all of its log");
+});
+
+/**
+ * A stand-in for the hc binary, for the lab's own limits: it answers what
+ * `startThrowawayHc` asks, and a call whose first two arguments start with
+ * `call` runs `does` first, which by default never ends in time. `server start`
+ * first leaves a core running. `home()` is the lab's home, as the stub saw it.
+ */
+function writeStubHc(t, call, does = "exec sleep 20") {
+  const root = mkdtempSync(join(tmpdir(), "skillbook-stub-hc-"));
+  const seen = join(root, "lab-home");
+  const home = () => readFileSync(seen, "utf8").trim();
+  t.after(() => {
+    if (existsSync(seen)) killProcessesUnder(home());
+    rmSync(root, { recursive: true, force: true });
+  });
+  const bin = join(root, "hc");
+  const script = [
+    "#!/bin/sh",
+    `echo "$HOME" > '${seen}'`,
+    'if [ "$1 $2" = "server start" ]; then sleep 300 >/dev/null 2>&1 & fi',
+    `case "$1 $2" in "${call}"*) ${does} ;; esac`,
+    'if [ "$1 $2" = "server start" ]; then',
+    '  dir="$XDG_STATE_HOME/herdr-core/$HC_SESSION"',
+    '  mkdir -p "$dir" && : > "$dir/$HC_SESSION.sock"',
+    `  echo '{"live":0,"finished":0}'`,
+    "else",
+    `  echo '{"address":"t-host"}'`,
+    "fi",
+  ];
+  writeFileSync(bin, `${script.join("\n")}\n`, { mode: 0o755 });
+  return { bin, home };
+}
+
+test("an hc lab start that never ends is a timeout, and the core it forked is ended with the home", (t) => {
+  const { bin, home } = writeStubHc(t, "server start");
+  assert.throws(() => startThrowawayHc(bin, { timeoutMs: 2_000 }), /hc server: timed out after 2000 ms/);
+  assert.deepEqual(processesUnder(home()), []);
+  assert.equal(existsSync(home()), false);
+});
+
+test("an hc server stop that never ends is reported, and the core is ended before the home goes", (t) => {
+  const lab = startThrowawayHc(writeStubHc(t, "server stop").bin, { timeoutMs: 2_000 });
+  assert.notDeepEqual(processesUnder(lab.env.HOME), [], "the core is running");
+  const reported = t.mock.method(console, "error", () => {});
+  lab.stop();
+  assert.deepEqual(processesUnder(lab.env.HOME), []);
+  assert.equal(existsSync(lab.env.HOME), false);
+  assert.deepEqual(
+    reported.mock.calls.map((call) => call.arguments),
+    [["hc server stop: timed out after 2000 ms"]]
+  );
+});
+
+/** The hc flow host, on a lab whose binary is the stub `bin`. */
+async function startStubHcFlowHost(t, bin) {
+  const saved = process.env.HC_LAB_BIN;
+  const { root, env } = buildStubChainEnv();
+  t.after(() => {
+    if (saved === undefined) delete process.env.HC_LAB_BIN;
+    else process.env.HC_LAB_BIN = saved;
+    rmSync(root, { recursive: true, force: true });
+  });
+  process.env.HC_LAB_BIN = bin;
+  return startFlowHost("hc", { env, hcTimeoutMs: 2_000 });
+}
+
+test("an hc place call the flows make that never ends is killed and fails as a timeout", { timeout: 30_000 }, async (t) => {
+  // The call also leaves a process of another session holding its output.
+  const { bin, home } = writeStubHc(t, "read ", 'echo $$ > "$HOME/hung.pid"; setsid sleep 300 & exec sleep 300');
+  const observer = await startStubHcFlowHost(t, bin);
+
+  await assert.rejects(observer.placeText({ terminalId: "t-place" }), /^Error: hc read: timed out after 2000 ms$/);
+  const hung = Number(readFileSync(join(home(), "hung.pid"), "utf8"));
+  assert.throws(() => process.kill(hung, 0), { code: "ESRCH" }, "the hung call is killed");
+  await assert.rejects(observer.stop(), /^Error: hc read: timed out after 2000 ms$/);
+  assert.deepEqual(processesUnder(home()), []);
+  assert.equal(existsSync(home()), false);
+});
+
+test("an hc call timeout the chain swallows still fails when the lab stops", { timeout: 30_000 }, async (t) => {
+  const { bin, home } = writeStubHc(t, "get t-host");
+  const observer = await startStubHcFlowHost(t, bin);
+
+  // Host detection reads a failed `hc get` as "no hc here" and goes on.
+  const opened = await openStatusPlace({ spec: "164", deps: observer.deps });
+  assert.equal(opened.path, "none");
+  await assert.rejects(observer.stop(), /^Error: hc get: timed out after 2000 ms$/);
+  assert.equal(existsSync(home()), false);
+});
+
+test("an hc call the flows make that exits non-zero is a result, run in the deps' environment", async (t) => {
+  const does = `echo "$HC_TERMINAL_ID: $*"; echo 'hc: no terminal' >&2; exit 3`;
+  const observer = await startStubHcFlowHost(t, writeStubHc(t, "read ", does).bin);
+
+  assert.deepEqual(await hcExec(["read", "t-gone", "--json"], observer.deps), {
+    status: 3,
+    stdout: "t-host: read t-gone --json\n",
+    stderr: "hc: no terminal\n",
+  });
+  await observer.stop();
 });

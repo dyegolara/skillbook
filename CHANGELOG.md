@@ -1,5 +1,43 @@
 # Changelog
 
+## 3.4.0
+
+- **Mux integration suite** (#359–#365, ADR-0026–0030): `npm run test:integration`
+  runs chain place operations across hc, Kepler, and no host with a mux filter
+  (`MUX_HOSTS`: any subset of `hc`, `kepler`, `none`; default all three). GitHub
+  runs it on the fakes for every pull request. The Kepler adapter reads place
+  text over `/ws`; lab probes use throwaway servers and skip when env is unset.
+  The xai stub agent (`grok` on `PATH`) and nine flow scenarios run unattended.
+  `npm run smoke:grok` launches one real Grok Build invocation by hand, outside
+  CI and the suite.
+- **Stage start check** (#359): on every host, each stage now waits one second
+  after its start line before the agent starts, so the launch check can read the
+  line before the agent's output scrolls it away. When a later review round
+  reuses its reviewer place on hc or Kepler, a start line counts only below the
+  line that launch typed, so one left on the screen by an earlier round does not.
+- **Kepler status panel** (#359): a chain place whose text cannot be read is
+  listed as `(unreadable)` under failed stages, no longer passed over as if it
+  had not failed. When the terminal list itself cannot be read, both terminal
+  sections show `(unreadable)`. The fix-ticket list works again: it shows the
+  spec's open tickets, where the `gh` call used to fail and list none.
+- **Wrapper Node path** (#359): with `CHAIN_NODE` unset, the stage wrapper kept
+  literal quotes around its Node path, so the path named no program. Each helper
+  the wrapper runs through it failed: the usage-limit classifier, the stalled
+  marker, and the wake after the last failure. They now run.
+- **Second usage limit** (#359): on the last Provider slot, the retry after a
+  usage-limit wait lost its output on GNU `mktemp`, so a second limit counted as
+  an ordinary failure. It now waits again.
+- **Successful stage** (#421): a stage that exits 0 is a success, whatever its
+  output says. A stage that only mentioned a usage limit, such as one working on
+  this code, ran again: at once on the next filled Provider slot, or after a wait
+  on the last one.
+- **Old reset time** (#422): the reset time of a usage limit can be read from an
+  old timestamp in the output, such as a log prefix. A passed reset gave a
+  one-second wait every time, so the agent was relaunched about once a second
+  until six hours of waiting were used up. It is still retried after one second
+  the first time; hit again after a wait, it now waits thirty minutes, up to the
+  same cap.
+
 ## 3.3.0
 
 - **Chain unstick** (#367): finished hc places with a bare shell free their name
