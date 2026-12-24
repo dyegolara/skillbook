@@ -65,7 +65,9 @@ import {
   PROVIDER_KEY_VARS,
   PROVIDER_SLOTS,
   providerAgent,
+  slotVariableName,
   stageKey,
+  stageProviderVarName,
 } from "./env-defaults.mjs";
 import { grillPin } from "./open-grill-session.mjs";
 import { fakeKeplerSocket } from "../harness/kepler_fake_ws.mjs";
@@ -984,9 +986,9 @@ test("only allowlisted non-secret pin overrides reach stage children and resume 
     ...PROVIDER_SLOTS.flatMap((slot) => [
       slot.providerVar,
       ...Object.keys(DEFAULTS.stages).flatMap((stage) => [
-        `${slot.providerVar}_${stage}`,
-        slot.modelVar.replace("<STAGE>", stage),
-        slot.effortVar.replace("<STAGE>", stage),
+        stageProviderVarName(slot.providerVar, stage),
+        slotVariableName(slot.modelVar, stage),
+        slotVariableName(slot.effortVar, stage),
       ]),
     ]),
   ];

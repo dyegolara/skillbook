@@ -85,11 +85,13 @@ Agent. The last failure names the Provider and wakes on that slot's Agent.
 
 Each stage can also choose its own Provider order with
 `DEV_ENV_PROVIDER_<STAGE>`, `DEV_ENV_PROVIDER_FALLBACK_1_<STAGE>` and
-`DEV_ENV_PROVIDER_FALLBACK_2_<STAGE>`. When a stage sets at least one of those
-three, only those three count for that stage and an unset position is an empty
-slot; when it sets none, the general `DEV_ENV_PROVIDER*` variables apply as
-above. The Provider still determines its one Agent; an off-list per-stage
-Provider is refused naming the variable that was read.
+`DEV_ENV_PROVIDER_FALLBACK_2_<STAGE>`. The per-stage names derive from
+`PROVIDER_SLOTS` through `stageProviderVarName` in
+[`scripts/env-defaults.mjs`](scripts/env-defaults.mjs). When a stage sets at
+least one of those three, only those three count for that stage and an unset
+position is an empty slot; when it sets none, the general `DEV_ENV_PROVIDER*`
+variables apply as above. The Provider still determines its one Agent; an
+off-list per-stage Provider is refused naming the variable that was read.
 
 Each slot has its own stage variables. The Provider slot keeps
 `DEV_ENV_MODEL_<STAGE>` and `DEV_ENV_EFFORT_<STAGE>`; fallback 1 uses

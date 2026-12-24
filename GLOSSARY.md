@@ -78,7 +78,8 @@ to each Provider: `openrouter` runs as `pi`, `opencode-go` as `opencode`,
 `openai` as `codex`, `xai` as `grok-build`, `anthropic` as `claude-code`,
 `copilot` as `copilot`, and `nousresearch/portal` as `hermes`. The general
 slots are `DEV_ENV_PROVIDER`, `DEV_ENV_PROVIDER_FALLBACK_1` and
-`DEV_ENV_PROVIDER_FALLBACK_2`; the slot names live in `PROVIDER_SLOTS` in
+`DEV_ENV_PROVIDER_FALLBACK_2`; the slot names live in `PROVIDER_SLOTS` and the
+per-stage names derive from them through `stageProviderVarName`, both in
 `skills/software-factory/scripts/env-defaults.mjs`. A stage can set its own
 three with `DEV_ENV_PROVIDER_<STAGE>`,
 `DEV_ENV_PROVIDER_FALLBACK_1_<STAGE>` and
