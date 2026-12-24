@@ -311,3 +311,77 @@ test("resolveModel returns the canonical provider/model id verbatim for every st
     }
   }
 });
+
+test("resolveProviderSlots: each stage resolves its own Provider, Agent and model", () => {
+  const env = {
+    DEV_ENV_PROVIDER_DEV_FLOW: "xai",
+    DEV_ENV_MODEL_DEV_FLOW: "xai/grok-4",
+    DEV_ENV_EFFORT_DEV_FLOW: "high",
+    DEV_ENV_PROVIDER_BABYSIT_PR: "opencode-go",
+    DEV_ENV_MODEL_BABYSIT_PR: "opencode-go/glm-5.3",
+    DEV_ENV_EFFORT_BABYSIT_PR: "max",
+  };
+  const fields = ({ provider, agent, model, effort }) => ({ provider, agent, model, effort });
+  assert.deepEqual(resolveProviderSlots("DEV_FLOW", env).map(fields), [
+    { provider: "xai", agent: "grok-build", model: "xai/grok-4", effort: "high" },
+  ]);
+  assert.deepEqual(resolveProviderSlots("BABYSIT_PR", env).map(fields), [
+    { provider: "opencode-go", agent: "opencode", model: "opencode-go/glm-5.3", effort: "max" },
+  ]);
+});
+
+test("resolveProviderSlots: a stage with only its primary set gets one slot, even with the general fallbacks set", () => {
+  const env = {
+    DEV_ENV_PROVIDER: "openrouter",
+    DEV_ENV_PROVIDER_FALLBACK_1: "anthropic",
+    DEV_ENV_PROVIDER_FALLBACK_2: "openai",
+    DEV_ENV_PROVIDER_DEV_FLOW: "xai",
+    DEV_ENV_MODEL_DEV_FLOW: "xai/grok-4",
+  };
+  assert.deepEqual(
+    resolveProviderSlots("DEV_FLOW", env).map(({ key, provider }) => ({ key, provider })),
+    [{ key: "provider", provider: "xai" }]
+  );
+});
+
+test("resolveProviderSlots: per-stage Provider variables are all-or-nothing for that stage", () => {
+  const env = {
+    DEV_ENV_PROVIDER: "openrouter",
+    DEV_ENV_MODEL_DEV_FLOW: "openrouter/first",
+    DEV_ENV_PROVIDER_FALLBACK_1_DEV_FLOW: "anthropic",
+    DEV_ENV_MODEL_FALLBACK_1_DEV_FLOW: "anthropic/claude-opus-5",
+  };
+  assert.deepEqual(
+    resolveProviderSlots("DEV_FLOW", env).map(({ key, provider, agent, model }) => ({
+      key,
+      provider,
+      agent,
+      model,
+    })),
+    [{ key: "fallback_1", provider: "anthropic", agent: "claude-code", model: "anthropic/claude-opus-5" }]
+  );
+});
+
+test("resolveProviderSlots: blank per-stage values leave the general order in force", () => {
+  const env = {
+    DEV_ENV_PROVIDER: "openai",
+    DEV_ENV_PROVIDER_DEV_FLOW: "  ",
+    DEV_ENV_PROVIDER_FALLBACK_1_DEV_FLOW: "",
+    DEV_ENV_PROVIDER_FALLBACK_2_DEV_FLOW: "\t",
+  };
+  assert.deepEqual(
+    resolveProviderSlots("DEV_FLOW", env).map(({ provider }) => provider),
+    ["openai"]
+  );
+});
+
+test("resolveProviderSlots: an off-list per-stage Provider is refused naming the variable read", () => {
+  assert.throws(
+    () => resolveProviderSlots("DEV_FLOW", { DEV_ENV_PROVIDER_FALLBACK_1_DEV_FLOW: "wat" }),
+    (error) => {
+      assert.match(error.message, /DEV_ENV_PROVIDER_FALLBACK_1_DEV_FLOW/);
+      assert.match(error.message, /wat/);
+      return true;
+    }
+  );
+});

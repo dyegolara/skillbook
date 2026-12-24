@@ -97,6 +97,15 @@ test("grill re-entry carries all allowlisted non-secret run pins and no credenti
   assert.ok(!prompt.includes("must-not-appear"));
 });
 
+test("grill re-entry carries per-stage Provider names", () => {
+  const prompt = withRunPinContext(RE_ENTRY_PROMPT, {
+    DEV_ENV_PROVIDER_GRILL: "xai",
+    DEV_ENV_PROVIDER_DEV_FLOW: "opencode-go",
+  });
+  assert.ok(prompt.includes("DEV_ENV_PROVIDER_GRILL='xai'"));
+  assert.ok(prompt.includes("DEV_ENV_PROVIDER_DEV_FLOW='opencode-go'"));
+});
+
 test("the grill-session helper delegates to the shared runSessionHelper and resolves its pins from env-defaults", () => {
   const source = readFileSync(new URL("./open-grill-session.mjs", import.meta.url), "utf8");
   assert.match(source, /from\s+"\.\/launch-stage\.mjs"/);

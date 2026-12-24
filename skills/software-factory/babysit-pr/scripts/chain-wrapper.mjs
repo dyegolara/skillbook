@@ -19,6 +19,7 @@ import {
   resolveProviderSlots,
   slotVariableName,
   stageKey,
+  stageProviderVarName,
 } from "./env-defaults.mjs";
 
 /**
@@ -216,15 +217,17 @@ export function launchHelperPath() {
 }
 
 /**
- * The carried pin environment: every slot's Provider variable plus its stage
- * model and effort names. Slot variables travel so a resumed launch
- * re-resolves the same order; the set is allowlisted and non-secret, and it
- * carries no agent name (the Provider's Agent is the only program authority).
+ * The carried pin environment: every slot's general and per-stage Provider
+ * variables plus its stage model and effort names. Slot variables travel so a
+ * resumed launch re-resolves the same order; the set is allowlisted and
+ * non-secret, and it carries no agent name (the Provider's Agent is the only
+ * program authority).
  */
 const RUN_PIN_ENV_NAMES = [
   ...PROVIDER_SLOTS.flatMap((slot) => [
     slot.providerVar,
     ...Object.keys(DEFAULTS.stages).flatMap((stage) => [
+      stageProviderVarName(slot.providerVar, stage),
       slotVariableName(slot.modelVar, stage),
       slotVariableName(slot.effortVar, stage),
     ]),
