@@ -1,5 +1,19 @@
 # Changelog
 
+## 3.5.0
+
+- **Per-stage Provider** (#426, #427): each Stage can resolve its own Provider
+  order from `DEV_ENV_PROVIDER_<STAGE>`,
+  `DEV_ENV_PROVIDER_FALLBACK_1_<STAGE>` and
+  `DEV_ENV_PROVIDER_FALLBACK_2_<STAGE>`. When a stage sets at least one of its
+  three variables, only those three count for that stage and an unset position
+  is an empty slot; when it sets none, the general `DEV_ENV_PROVIDER*`
+  variables apply as before. The Provider still binds its one Agent, the
+  per-stage names travel in the carried pin environment and the resume
+  command, and an off-list per-stage Provider is refused naming the variable
+  read. ADR-0019 records the amendment; the contract keeps its shape and
+  version while regenerating its source hashes.
+
 ## 3.4.0
 
 - **Mux integration suite** (#359–#365, ADR-0026–0030): `npm run test:integration`

@@ -3,12 +3,12 @@
   "source": {
     "repo": "dyegolara/skillbook",
     "path": "skills/software-factory/scripts/env-defaults.mjs",
-    "commit": "5bb7a4fb50c53b830960bd303d7b23eaea3429a3",
-    "sha256": "532cd957f2fe26ec2c60fb05b021701bb8acdee524347366eae6edea7ca17f29",
+    "commit": "70920b6971cfed0fd0f7dfe35a9302100e9e7955",
+    "sha256": "943391b43f9046ee9160e8af9bc3a9f1881ba3e0e70d9b98af9d6ce34a0b0c4a",
     "files": [
       {
         "path": "skills/software-factory/scripts/env-defaults.mjs",
-        "sha256": "532cd957f2fe26ec2c60fb05b021701bb8acdee524347366eae6edea7ca17f29"
+        "sha256": "943391b43f9046ee9160e8af9bc3a9f1881ba3e0e70d9b98af9d6ce34a0b0c4a"
       },
       {
         "path": "skills/software-factory/scripts/agent-commands.mjs",

@@ -19,12 +19,18 @@
  * agents. Resolution is environment-injectable: the functions take an `env`
  * object defaulting to `process.env`, so tests need no global mutation.
  *
- * Variables: the Provider slots (`DEV_ENV_PROVIDER`,
- * `DEV_ENV_PROVIDER_FALLBACK_1`, `DEV_ENV_PROVIDER_FALLBACK_2`) with each
- * slot's `DEV_ENV_MODEL[_FALLBACK_N]_<STAGE>` and
+ * Variables: the general Provider slots (`DEV_ENV_PROVIDER`,
+ * `DEV_ENV_PROVIDER_FALLBACK_1`, `DEV_ENV_PROVIDER_FALLBACK_2`) and each
+ * stage's own slots (`DEV_ENV_PROVIDER_<STAGE>`,
+ * `DEV_ENV_PROVIDER_FALLBACK_1_<STAGE>`,
+ * `DEV_ENV_PROVIDER_FALLBACK_2_<STAGE>`), with each slot's stage model and
+ * effort `DEV_ENV_MODEL[_FALLBACK_N]_<STAGE>` and
  * `DEV_ENV_EFFORT[_FALLBACK_N]_<STAGE>` for GRILL, DEV_FLOW, IMPLEMENT_SPEC,
- * CODE_REVIEW_LOOP, CREATE_PR and BABYSIT_PR. There is no per-stage agent variable: a set
- * `DEV_ENV_AGENT_<STAGE>` is ignored (ADR-0019).
+ * CODE_REVIEW_LOOP, CREATE_PR and BABYSIT_PR. When a stage sets any of its
+ * three Provider variables, only those define its order and an unset position
+ * is an empty slot; when it sets none, the general variables apply. There is
+ * no per-stage agent variable: a set `DEV_ENV_AGENT_<STAGE>` is ignored
+ * (ADR-0019).
  */
 
 /** Allowed providers for `DEV_ENV_PROVIDER`, in one list. */
@@ -60,7 +66,9 @@ export const PROVIDER_AGENTS = Object.freeze({
  * spell the dashboard's `FALLBACK_1`/`FALLBACK_2` before the stage name. The
  * `<STAGE>` token in the model and effort templates is the `DEFAULTS` stage
  * key. `PROVIDER_SLOTS` is the definition's one copy; the contract publishes
- * it and the launch reads it.
+ * it and the launch reads it. A stage's own Provider variables append
+ * `_<STAGE>` to each slot's `providerVar` (spec #426); they stay out of the
+ * published slot shape.
  */
 export const PROVIDER_SLOTS = Object.freeze([
   {
@@ -248,6 +256,11 @@ export function slotVariableName(template, stage) {
   return template.replace("<STAGE>", stage);
 }
 
+/** A stage's own Provider variable: the slot's providerVar plus `_<STAGE>` (spec #426). */
+export function stageProviderVarName(providerVar, stage) {
+  return `${providerVar}_${stage}`;
+}
+
 /** Whether a model id's prefix belongs to the slot's Provider. */
 export function modelBelongsToProvider(model, provider) {
   return model === provider || model.startsWith(`${provider}/`);
@@ -255,25 +268,34 @@ export function modelBelongsToProvider(model, provider) {
 
 /**
  * The filled slots of the Provider order, in launch order. An empty slot is
- * absent and absent slots are skipped, never sent as an empty provider. A
- * filled slot resolves its own stage model and effort; a missing model or
+ * absent and absent slots are skipped, never sent as an empty provider.
+ * A stage's own three Provider variables are all-or-nothing: when a stage sets
+ * any of its three, only those define its order and an unset position is an
+ * empty slot; when it sets none, the general `DEV_ENV_PROVIDER*` names apply.
+ * A filled slot resolves its own stage model and effort; a missing model or
  * effort stays `null` — the launch passes no flag and substitutes no
  * per-stage default. A present model whose prefix is not the slot's Provider
  * records a `problem` on that slot, so the launch can step instead of
  * starting the program. An off-list provider or an unsafe Effort token is a
- * hard error naming its variable.
+ * hard error naming the variable that was read.
  *
  * @returns {Array<{ key: string, providerVar: string, provider: string, agent: string, model: string|null, effort: string|null, modelVar: string, effortVar: string, problem: string|null }>}
  */
 export function resolveProviderSlots(stage, env = process.env) {
   stageDefaults(stage); // unknown stage is a hard error before any variable is read
+  const usesStageOrder = PROVIDER_SLOTS.some(
+    (slot) => readEnv(env, stageProviderVarName(slot.providerVar, stage)) !== null
+  );
   const slots = [];
   for (const slot of PROVIDER_SLOTS) {
-    const provider = readEnv(env, slot.providerVar);
+    const providerVar = usesStageOrder
+      ? stageProviderVarName(slot.providerVar, stage)
+      : slot.providerVar;
+    const provider = readEnv(env, providerVar);
     if (provider === null) continue; // an empty slot is absent
     if (!PROVIDERS.includes(provider)) {
       throw new Error(
-        `${slot.providerVar}="${provider}" is not allowed — expected one of ${PROVIDERS.join(", ")}`
+        `${providerVar}="${provider}" is not allowed — expected one of ${PROVIDERS.join(", ")}`
       );
     }
     const modelVar = slotVariableName(slot.modelVar, stage);
@@ -285,7 +307,7 @@ export function resolveProviderSlots(stage, env = process.env) {
     }
     slots.push({
       key: slot.key,
-      providerVar: slot.providerVar,
+      providerVar,
       provider,
       agent: providerAgent(provider),
       model,

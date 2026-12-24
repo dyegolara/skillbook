@@ -65,7 +65,9 @@ import {
   PROVIDER_KEY_VARS,
   PROVIDER_SLOTS,
   providerAgent,
+  slotVariableName,
   stageKey,
+  stageProviderVarName,
 } from "./env-defaults.mjs";
 import { grillPin } from "./open-grill-session.mjs";
 import { fakeKeplerSocket } from "../harness/kepler_fake_ws.mjs";
@@ -422,6 +424,21 @@ test("a filled slot builds the command through its Provider's Agent row", () => 
     buildStageCommand("dev-flow", "pointers", env),
     "claude -p --model claude-opus-5 --effort xhigh 'pointers'"
   );
+});
+
+test("a per-stage Provider slot builds its Provider's Agent command", () => {
+  const env = {
+    DEV_ENV_PROVIDER_DEV_FLOW: "xai",
+    DEV_ENV_MODEL_DEV_FLOW: "xai/grok-4",
+    DEV_ENV_EFFORT_DEV_FLOW: "high",
+  };
+  assert.deepEqual(slotFields(firstUsableSlot("dev-flow", env)), {
+    provider: "xai",
+    agent: "grok-build",
+    model: "xai/grok-4",
+    effort: "high",
+  });
+  assert.equal(buildStageCommand("dev-flow", "pointers", env), "grok -p --model grok-4 --effort high 'pointers'");
 });
 
 test("each Provider's slot launches that Provider's Agent", () => {
@@ -969,8 +986,9 @@ test("only allowlisted non-secret pin overrides reach stage children and resume 
     ...PROVIDER_SLOTS.flatMap((slot) => [
       slot.providerVar,
       ...Object.keys(DEFAULTS.stages).flatMap((stage) => [
-        slot.modelVar.replace("<STAGE>", stage),
-        slot.effortVar.replace("<STAGE>", stage),
+        stageProviderVarName(slot.providerVar, stage),
+        slotVariableName(slot.modelVar, stage),
+        slotVariableName(slot.effortVar, stage),
       ]),
     ]),
   ];
@@ -995,6 +1013,28 @@ test("only allowlisted non-secret pin overrides reach stage children and resume 
   assert.ok(resume.startsWith(`cd '${WORKTREE_PATH}' && export ${exported} && node `));
   assert.ok(!resume.includes("must-not-leak"));
   assert.ok(!resume.includes("ANTHROPIC_API_KEY"));
+});
+
+test("per-stage Provider names survive runPinEnvironment and appear in the resume command", () => {
+  const env = {
+    DEV_ENV_PROVIDER_DEV_FLOW: "xai",
+    DEV_ENV_PROVIDER_FALLBACK_1_DEV_FLOW: "openrouter",
+    DEV_ENV_PROVIDER_BABYSIT_PR: "opencode-go",
+  };
+  const pins = runPinEnvironment(env);
+  assert.equal(pins.DEV_ENV_PROVIDER_DEV_FLOW, "xai");
+  assert.equal(pins.DEV_ENV_PROVIDER_FALLBACK_1_DEV_FLOW, "openrouter");
+  assert.equal(pins.DEV_ENV_PROVIDER_BABYSIT_PR, "opencode-go");
+  const resume = buildResumeCommand({
+    stage: "dev-flow",
+    spec: "55",
+    pointers: "pointers",
+    worktreePath: WORKTREE_PATH,
+    env,
+  });
+  assert.ok(resume.includes("DEV_ENV_PROVIDER_DEV_FLOW='xai'"));
+  assert.ok(resume.includes("DEV_ENV_PROVIDER_FALLBACK_1_DEV_FLOW='openrouter'"));
+  assert.ok(resume.includes("DEV_ENV_PROVIDER_BABYSIT_PR='opencode-go'"));
 });
 
 test("empty caller pins clear conflicting server overrides, leaving an empty order that does not launch", () => {

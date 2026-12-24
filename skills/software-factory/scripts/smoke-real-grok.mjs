@@ -11,13 +11,20 @@
  */
 import { spawnSync } from "node:child_process";
 import { buildAgentCommand } from "./agent-commands.mjs";
-import { resolveProviderSlots } from "./env-defaults.mjs";
+import { PROVIDER_SLOTS, resolveProviderSlots, stageProviderVarName } from "./env-defaults.mjs";
 
 const STAGE = "DEV_FLOW";
 const PROVIDER = "xai";
 
+// Inherited per-stage Provider variables would override the xai pin (spec #426).
+const env = {
+  ...process.env,
+  DEV_ENV_PROVIDER: PROVIDER,
+  ...Object.fromEntries(PROVIDER_SLOTS.map((slot) => [stageProviderVarName(slot.providerVar, STAGE), ""])),
+};
+
 const prompt = process.argv.slice(2).join(" ").trim();
-const [slot] = resolveProviderSlots(STAGE, { ...process.env, DEV_ENV_PROVIDER: PROVIDER });
+const [slot] = resolveProviderSlots(STAGE, env);
 if (prompt === "") {
   console.error("Usage: npm run smoke:grok -- '<one prompt>'");
   process.exitCode = 1;

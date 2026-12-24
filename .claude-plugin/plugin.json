@@ -1,6 +1,6 @@
 {
   "name": "skillbook-skills",
-  "version": "3.4.0",
+  "version": "3.5.0",
   "description": "Dojo Mojo's installable agent skills: the Copilot PR watchdog, the ported pstack pack (47 harness-agnostic engineering skills), and more. Plug-and-play, not vibe coding.",
   "author": {
     "name": "dyegolara (Dojo Mojo Casa House)",
