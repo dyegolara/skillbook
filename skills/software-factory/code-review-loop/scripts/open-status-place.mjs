@@ -44,7 +44,9 @@ export async function openStatusPlace({ spec, deps = {} }) {
 
 export async function main(argv = process.argv.slice(2)) {
   const spec = argv[0] ?? process.env.SPEC;
-  if (spec === undefined) throw new Error("usage: open-status-place.mjs <spec>");
+  if (typeof spec !== "string" || !/^[0-9]+$/.test(spec)) {
+    throw new Error("usage: open-status-place.mjs <spec>");
+  }
   return openStatusPlace({ spec });
 }
 

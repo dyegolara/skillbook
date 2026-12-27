@@ -521,6 +521,14 @@ function defaultSkillBody(name, { includeGrillRoute = true } = {}) {
       "no re-entry of its own",
       "grill-with-spec",
       "one open Untangle map per repo",
+      "title starts with `Untangle map`",
+      "searching open issues for that title prefix",
+      "name the open map",
+      "publish nothing",
+      "continue it or close it first",
+      "Find the open map the same way",
+      "put its link in that Block's checkbox line",
+      "put its link in that Block's checkbox line",
       "path:line",
       "snapshot",
     ].join(" ");
@@ -1983,6 +1991,77 @@ test("rejects implement-spec launch prompts that use the short ponytail miss wor
   assert.ok(
     problems.some((problem) =>
       problem.includes("dev-flow/SKILL.md: implement-spec launch prompt omits ponytail phrase")
+    )
+  );
+});
+
+test("rejects untangle-with-spec that drops how to find and handle an open Untangle map", () => {
+  const body = defaultSkillBody("untangle-with-spec").replace(
+    "title starts with `Untangle map`",
+    ""
+  );
+  const problems = verify(
+    makeRepo({ skillOverrides: { "untangle-with-spec": { body } } })
+  );
+  assert.ok(
+    problems.some((problem) =>
+      problem.includes(
+        'skills/software-factory/untangle-with-spec/SKILL.md: untangle-with-spec prose omits "title starts with `Untangle map`"'
+      )
+    )
+  );
+});
+
+test("rejects untangle-with-spec that drops the Block spec link from the map checkbox line", () => {
+  const body = defaultSkillBody("untangle-with-spec").replaceAll(
+    "put its link in that Block's checkbox line",
+    ""
+  );
+  const problems = verify(
+    makeRepo({ skillOverrides: { "untangle-with-spec": { body } } })
+  );
+  assert.ok(
+    problems.some((problem) =>
+      problem.includes(
+        `skills/software-factory/untangle-with-spec/SKILL.md: untangle-with-spec prose omits "put its link in that Block's checkbox line"`
+      )
+    )
+  );
+});
+
+test("rejects untangle-with-spec that links the Block spec only on Fresh start", () => {
+  const body = defaultSkillBody("untangle-with-spec").replace(
+    "put its link in that Block's checkbox line",
+    ""
+  );
+  const problems = verify(
+    makeRepo({ skillOverrides: { "untangle-with-spec": { body } } })
+  );
+  assert.ok(
+    problems.some((problem) =>
+      problem.includes(
+        "skills/software-factory/untangle-with-spec/SKILL.md: untangle-with-spec prose omits \"put its link in that Block's checkbox line\" on Fresh start or Continue"
+      )
+    )
+  );
+});
+
+test("rejects a status place command that assigns SPEC before passing $SPEC", () => {
+  const oldLine = 'SPEC=<spec> node "<skill-dir>/scripts/open-status-place.mjs" "$SPEC"';
+  const problems = verify(
+    makeRepo({
+      skillOverrides: {
+        "grill-with-spec": {
+          body: `${defaultSkillBody("grill-with-spec")}\n\`\`\`bash\n${oldLine}\n\`\`\`\n`,
+        },
+      },
+    })
+  );
+  assert.ok(
+    problems.some((problem) =>
+      problem.includes(
+        'skills/software-factory/grill-with-spec/SKILL.md: status place command uses the SPEC=<spec> node ... "$SPEC" form'
+      )
     )
   );
 });

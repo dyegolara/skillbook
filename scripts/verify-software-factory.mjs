@@ -505,6 +505,7 @@ export function verifySoftwareFactoryPack(packDir) {
   checkRunningConversationFlow(problems, packDir);
   checkPonytailProse(problems, packDir, repoRoot);
   checkUntangleWithSpecProse(problems, packDir);
+  checkStatusPlaceCommands(problems, packDir);
   checkReviewReuseProse(problems, packDir, repoRoot);
   checkReviewConvergenceProse(problems, packDir, repoRoot);
   checkShortcutDebtProse(problems, packDir);
@@ -1257,9 +1258,21 @@ const UNTANGLE_WITH_SPEC_REQUIRED = [
   "no re-entry of its own",
   "grill-with-spec",
   "one open Untangle map per repo",
+  "title starts with `Untangle map`",
+  "searching open issues for that title prefix",
+  "name the open map",
+  "publish nothing",
+  "continue it or close it first",
+  "Find the open map the same way",
   "path:line",
   "snapshot",
 ];
+
+const UNTANGLE_BLOCK_LINK =
+  "put its link in that Block's checkbox line";
+
+const STATUS_PLACE_ASSIGNED_SPEC =
+  /\bSPEC=\S+\s+node\b[^\n]*open-status-place\.mjs[^\n]*"\$SPEC"/;
 
 const REVIEW_REUSE_ADR = "0024-reuse-one-reviewer-conversation-across-review-rounds.md";
 
@@ -1403,6 +1416,28 @@ function checkUntangleWithSpecProse(problems, packDir) {
   for (const phrase of UNTANGLE_WITH_SPEC_REQUIRED) {
     if (!normalized.includes(phrase.replace(/\s+/g, " "))) {
       problems.push(`${label}: untangle-with-spec prose omits "${phrase}"`);
+    }
+  }
+  const blockLinks = normalized.split(UNTANGLE_BLOCK_LINK).length - 1;
+  if (blockLinks === 0) {
+    problems.push(`${label}: untangle-with-spec prose omits "${UNTANGLE_BLOCK_LINK}"`);
+  } else if (blockLinks < 2) {
+    problems.push(
+      `${label}: untangle-with-spec prose omits "${UNTANGLE_BLOCK_LINK}" on Fresh start or Continue`
+    );
+  }
+}
+
+function checkStatusPlaceCommands(problems, packDir) {
+  for (const skill of CHAIN_SKILLS) {
+    const label = `skills/software-factory/${skill.name}/SKILL.md`;
+    const file = join(packDir, skill.name, "SKILL.md");
+    if (!existsSync(file)) continue;
+    const text = readFileSync(file, "utf8");
+    if (STATUS_PLACE_ASSIGNED_SPEC.test(text)) {
+      problems.push(
+        `${label}: status place command uses the SPEC=<spec> node ... "$SPEC" form`
+      );
     }
   }
 }

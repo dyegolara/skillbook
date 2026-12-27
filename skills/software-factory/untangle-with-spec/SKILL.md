@@ -44,7 +44,10 @@ Start the skill in one of three ways:
 - **No argument** when the repo already has one open Untangle map — continue that
   map. Follow [Continue an Untangle map](#continue-an-untangle-map).
 
-There is **one open Untangle map per repo**.
+There is **one open Untangle map per repo**. The map's title starts with
+`Untangle map`, and the skill finds it by searching open issues for that title
+prefix. If a new refactor is asked for while a map is open, name the open map,
+publish nothing, and tell the maintainer to continue it or close it first.
 
 ## Installed `untangle-codebase`
 
@@ -77,10 +80,10 @@ before it opens the place, so Fresh start step 6 can pass those values as
 `--repo-id`, `--worktree-id`, and `--task-id`. An empty resolution on that
 path exits non-zero before the echo, so empty values never reach the flags.
 A chain with no id triple opens the status place and prints no `CHAIN-IDS`
-line. With `SPEC` set to the **Block spec** issue number, run:
+line. With the **Block spec** issue number as `<spec>`, run:
 
 ```bash
-SPEC=<spec> node "<skill-dir>/scripts/open-status-place.mjs" "$SPEC"
+node "<skill-dir>/scripts/open-status-place.mjs" <spec>
 ```
 
 ## Fresh start
@@ -129,7 +132,8 @@ not scheduled as one headless stage run.
 
 Call the Skill tool for `to-spec-step` for the **first Block only**. Publish
 that spec with `ready-for-agent` as a **sub-issue of the Untangle map**, not of
-the map's parent.
+the map's parent. After publishing the Block spec, put its link in that Block's
+checkbox line in the Untangle map.
 
 The Block spec lists **intended behaviour changes**, or says there are none.
 Any other behaviour change is a regression. Its acceptance criteria include the
@@ -172,7 +176,8 @@ PR is merged.
 ## Continue an Untangle map
 
 A run on **`/untangle-with-spec #<map>`**, or with **no argument** when the repo
-already has one open Untangle map, continues that map.
+already has one open Untangle map, continues that map. Find the open map the
+same way, by searching open issues for the title prefix `Untangle map`.
 
 1. **Mark merged Blocks** (checkboxes and PR links) from the map body.
 2. **Refresh problems** against the current `main`: remove ones that are gone;
@@ -183,9 +188,9 @@ already has one open Untangle map, continues that map.
    again after that merge.
 4. If Blocks remain (every published Block's PR is merged), the maintainer
    confirms order (split large Blocks as needed). Publish the next Block spec
-   with `to-spec-step` and `ready-for-agent` as a sub-issue of the map, then
-   status place and dev-flow hand-off like [Fresh start](#fresh-start) steps
-   4–6.
+   with `to-spec-step` and `ready-for-agent` as a sub-issue of the map, put its
+   link in that Block's checkbox line in the map, then status place and
+   dev-flow hand-off like [Fresh start](#fresh-start) steps 4–6.
 5. When **no Block is left**, analyse the codebase once more with
    `untangle-codebase` steps 1 to 3 only (still **stop before step 4**; **do
    not follow step 5**). **Reuse the Comments and Tests answer saved in the map**
