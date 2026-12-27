@@ -39,7 +39,7 @@ model, except a later `code-review-loop` round on the same spec and
 integration branch reuses the reviewer coordinator (ADR-0024). When a stage
 commits, the commits land on the integration branch that conversation is
 already on, and the stage does not stop to ask permission to commit. The user
-enters at the first skill only.
+enters at `grill-with-spec` or at `untangle-with-spec`.
 _Avoid_: pipeline, workflow.
 
 **Untangle map**:

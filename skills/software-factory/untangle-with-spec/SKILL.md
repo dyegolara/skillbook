@@ -1,6 +1,6 @@
 ---
 name: untangle-with-spec
-description: "Software-factory chain entry from codebase analysis: follow installed untangle-codebase steps 1–3, settle decisions, publish an Untangle map and the first Block spec, then hand off to dev-flow. Continue an open map with /untangle-with-spec or /untangle-with-spec #<map>. Decision-forcing review findings still re-enter through grill-with-spec. Use for /untangle-with-spec or starting the chain from a structural refactor analysis."
+description: "Software-factory chain entry from codebase analysis: follow installed untangle-codebase steps 1–3, settle decisions, publish an Untangle map and the first Block spec, then hand off to dev-flow. Start a new refactor with /untangle-with-spec [area or concern]; continue with /untangle-with-spec #<map> or with no argument when one open map exists. Decision-forcing review findings still re-enter through grill-with-spec. Use for /untangle-with-spec or starting the chain from a structural refactor analysis."
 disable-model-invocation: true
 license: MIT
 metadata:
@@ -34,9 +34,17 @@ Start only from a **clean worktree on a new branch at the latest `main`**. If
 the worktree is dirty, or the branch is not a fresh branch at the latest
 `main`, say so and stop.
 
-There is **one open Untangle map per repo**. With no argument and an open map,
-this skill continues that map ([Continue an Untangle map](#continue-an-untangle-map)).
-With `#<map>` it continues the numbered map issue.
+Start the skill in one of three ways:
+
+- **`/untangle-with-spec [area or concern]`** — a **new refactor**. The optional
+  area or concern scopes `untangle-codebase` steps 1 to 3 to that part of the
+  repo (paths, modules, or a concern named by the person). Follow [Fresh start](#fresh-start).
+- **`/untangle-with-spec #<map>`** — continue the numbered Untangle map issue.
+  Follow [Continue an Untangle map](#continue-an-untangle-map).
+- **No argument** when the repo already has one open Untangle map — continue that
+  map. Follow [Continue an Untangle map](#continue-an-untangle-map).
+
+There is **one open Untangle map per repo**.
 
 ## Installed `untangle-codebase`
 
@@ -169,15 +177,22 @@ already has one open Untangle map, continues that map.
 1. **Mark merged Blocks** (checkboxes and PR links) from the map body.
 2. **Refresh problems** against the current `main`: remove ones that are gone;
    add new ones. Confirm each remaining problem against the code.
-3. If Blocks remain, the maintainer confirms order (split large Blocks as
-   needed). Publish the next Block spec with `to-spec-step` and
-   `ready-for-agent` as a sub-issue of the map, then status place and dev-flow
-   hand-off like [Fresh start](#fresh-start) steps 4–6.
-4. When **no Block is left**, analyse the codebase once more with
+3. If a Block spec or its PR is still open, **stop**. Do not publish the next
+   Block spec. **One Block is in progress at a time**; the next Block starts
+   only after the previous Block PR is merged. The maintainer runs this skill
+   again after that merge.
+4. If Blocks remain (every published Block's PR is merged), the maintainer
+   confirms order (split large Blocks as needed). Publish the next Block spec
+   with `to-spec-step` and `ready-for-agent` as a sub-issue of the map, then
+   status place and dev-flow hand-off like [Fresh start](#fresh-start) steps
+   4–6.
+5. When **no Block is left**, analyse the codebase once more with
    `untangle-codebase` steps 1 to 3 only (still **stop before step 4**; **do
-   not follow step 5**). If something is worth fixing, add a Block and stop for
-   maintainer confirmation before publishing. If not, **close the map** with a
-   short result: special cases before and after, and what was left on purpose.
+   not follow step 5**). **Reuse the Comments and Tests answer saved in the map**
+   — do not ask the step 1 question again. If something is worth fixing, add a
+   Block and stop for maintainer confirmation before publishing. If not,
+   **close the map** with a short result: special cases before and after, and
+   what was left on purpose.
 
 The chain does not start the next Block by itself.
 
