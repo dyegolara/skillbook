@@ -1,7 +1,7 @@
 # software-factory pack
 
-Five own chain skills that wrap the referenced Matt Pocock skill pack into one
-path from a rough idea to a PR that stays mergeable until it merges. Every stage
+Six own chain skills that wrap the referenced Matt Pocock skill pack into one
+path from a rough idea or a codebase analysis to a PR that stays mergeable until it merges. Every stage
 is a new conversation in whatever is hosting the chain, on the Agent its
 Provider slot pairs with and on that slot's model and effort, except a later
 `code-review-loop` round on the same spec and integration branch reuses the
@@ -12,7 +12,8 @@ the three Provider slots, and a slot's stage assignment is overridable per run
 (see Configuration). The chain pauses on the maintainer only for
 decision-forcing findings.
 
-Start with `grill-with-spec` and follow the map. The chain mechanism is
+Start with `grill-with-spec` (idea) or `untangle-with-spec` (codebase analysis)
+and follow the map. The chain mechanism is
 recorded in
 [`docs/adr/0006`](../../docs/adr/0006-chain-skills-cross-model-handoffs.md);
 the pins and their defaults live in
@@ -21,16 +22,19 @@ the pins and their defaults live in
 ## Chain map
 
 ```text
-grill-with-spec ──► dev-flow ──► implement-spec ──► code-review-loop
-      ▲                                                    │
-      │             decision-forcing findings              │ normal findings
-      └────────────────────── (pause) ◄────────────────────┤
-                                                           └──► create-pr ──► ready PR ◄──► babysit-pr
+grill-with-spec ────────┐
+                        ├──► dev-flow ──► implement-spec ──► code-review-loop
+untangle-with-spec ─────┘              │
+      ▲                                  │             decision-forcing findings
+      │                                  │ normal findings
+      └──────────── (pause) ◄────────────┤
+                                         └──► create-pr ──► ready PR ◄──► babysit-pr
 ```
 
 | Stage | Skill | Runtime | Model pin (default) | Effort (default) |
 |---|---|---|---|---|
 | Grill and spec | `grill-with-spec` | Provider's Agent (Kepler session) | `opencode-go/glm-5.3` | max |
+| Untangle and first Block | `untangle-with-spec` | Provider's Agent (Kepler session) | `opencode-go/glm-5.3` | max |
 | Tickets | `dev-flow` | Provider's Agent (Kepler terminal) | `opencode-go/glm-5.3` | max |
 | Implement | `implement-spec` (referenced) | Provider's Agent (Kepler terminal) | `opencode-go/deepseek-v4.1-flash` | max |
 | Review | `code-review-loop` | Provider's Agent (Kepler terminal) | `opencode-go/mimo-v2.6-pro` | high |
@@ -184,7 +188,7 @@ watched in three places:
 
 ## Runtime availability
 
-The five chain skills and the four agent steps are registered in
+The six chain skills and the four agent steps are registered in
 [`.claude-plugin/plugin.json`](../../.claude-plugin/plugin.json), so a plugin
 install gets them. In local development they must also load through the Skill
 tool before that install path exists, so each skill folder is symlinked into
@@ -192,6 +196,7 @@ the user-level skills directory:
 
 ```bash
 ln -s "$PWD/skills/software-factory/grill-with-spec"       ~/.agents/skills/grill-with-spec
+ln -s "$PWD/skills/software-factory/untangle-with-spec"    ~/.agents/skills/untangle-with-spec
 ln -s "$PWD/skills/software-factory/dev-flow"              ~/.agents/skills/dev-flow
 ln -s "$PWD/skills/software-factory/code-review-loop"      ~/.agents/skills/code-review-loop
 ln -s "$PWD/skills/software-factory/create-pr"             ~/.agents/skills/create-pr
@@ -225,5 +230,6 @@ themselves, which stay user-invoked. `grilling`,
 `domain-modeling`, `code-review`, `pr`, `tdd`, and `codebase-design` allow
 the Skill tool, so the chain calls them directly.
 
-What is own: the five chain skills and the four agent steps in this folder.
-What is referenced: everything else the chain calls.
+What is own: the six chain skills and the four agent steps in this folder.
+What is referenced: everything else the chain calls (including `untangle-codebase`
+from caldoai/skills for the analysis entry only).

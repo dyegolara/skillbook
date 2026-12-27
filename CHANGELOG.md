@@ -1,5 +1,15 @@
 # Changelog
 
+## 3.6.0
+
+- **untangle-with-spec** (#429): second software-factory chain entry beside
+  `grill-with-spec`. It follows installed `untangle-codebase` steps 1–3,
+  publishes an Untangle map (never `ready-for-agent`) and the first Block spec,
+  and hands off to `dev-flow` on the same tail as grilling. Reuses `GRILL`
+  model and effort pins with no contract change. References `untangle-codebase`
+  from `caldoai/skills` (skills.sh). ADR-0031 records the entry, one Block per
+  PR, and the shared pins.
+
 ## 3.5.0
 
 - **Per-stage Provider** (#426, #427): each Stage can resolve its own Provider

@@ -20,6 +20,9 @@ const refs = [
   // mattpocock/skills pack: referenced from skills.sh, source repo on GitHub
   ["skills.sh page", "https://skills.sh/mattpocock/skills"],
   ["GitHub repo", "https://github.com/mattpocock/skills"],
+  // caldoai/skills: untangle-codebase referenced from skills.sh, source repo on GitHub
+  ["skills.sh page", "https://skills.sh/caldoai/skills"],
+  ["GitHub repo", "https://github.com/caldoai/skills"],
 ];
 
 let failed = false;

@@ -1,11 +1,11 @@
 {
   "name": "skillbook",
-  "version": "3.5.0",
+  "version": "3.6.0",
   "private": true,
   "description": "Dojo Mojo's skillbook — agent skills: own skills, the software-factory chain pack, the ported pstack pack, and referenced skills published to npm and skills.sh.",
   "type": "module",
   "scripts": {
-    "skills:install": "npx skills@latest add dyegolara/lnurl-auth-agents --skill lnurl-auth && npx skills@latest add dyegolara/nostr-auth-agents --skill nostr-auth && npx skills@latest add mattpocock/skills",
+    "skills:install": "npx skills@latest add dyegolara/lnurl-auth-agents --skill lnurl-auth && npx skills@latest add dyegolara/nostr-auth-agents --skill nostr-auth && npx skills@latest add mattpocock/skills && npx skills@latest add caldoai/skills --skill untangle-codebase",
     "contract:emit": "node scripts/emit-dev-env-contract.mjs",
     "verify:publishing": "node scripts/verify-publishing.mjs",
     "verify:upstream": "node skills/pstack/_upstream/verify-upstream.mjs",

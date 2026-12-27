@@ -42,6 +42,19 @@ already on, and the stage does not stop to ask permission to commit. The user
 enters at the first skill only.
 _Avoid_: pipeline, workflow.
 
+**Untangle map**:
+One issue per structural refactor that holds the commit the analysis was read
+at, the `untangle-codebase` decision log, ordered Blocks, settled decisions,
+discarded items with reasons, and a checkbox per Block for its spec and PR. It
+never carries `ready-for-agent`. There is one open map per repo.
+_Avoid_: refactor epic, master ticket.
+
+**Block**:
+A group of fixes from an Untangle map that ships as one spec and one PR and
+leaves `main` working. One Block is in progress at a time; the next starts after
+the previous PR merges.
+_Avoid_: wave, phase.
+
 **Place**:
 The new conversation a stage opens for the next assistant, in whatever is
 hosting this one. Skillbook does not name that place after the program that
