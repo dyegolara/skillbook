@@ -12,13 +12,14 @@ CHANGELOG entry — CI enforces it. See [docs/VERSIONING.md](docs/VERSIONING.md)
 | Skill | Source | Category | What it does |
 |---|---|---|---|
 | `copilot-review-smart` | **in-repo** (`./skills/engineering/copilot-review-smart`) | engineering | Smart Copilot PR-review watchdog: reads review state + full comment transcript, checks merge conflicts first, and lets an LLM decide (rebase / review / fix / notify / wait) instead of pinging `@copilot code review` on a loop. Multi-repo. |
-| `software-factory` pack | **in-repo** (`./skills/software-factory`) | software-factory | Five chain skills wrapping the referenced Matt Pocock pack into one path from idea to a PR that stays mergeable until it merges: `grill-with-spec` (grill + spec), `dev-flow` (tickets), `code-review-loop` (two-axis review + routing), `create-pr` (ready PR), `babysit-pr` (keep the PR mergeable). See [`skills/software-factory/README.md`](./skills/software-factory/README.md). |
+| `software-factory` pack | **in-repo** (`./skills/software-factory`) | software-factory | Six chain skills wrapping the referenced Matt Pocock pack into one path from idea or codebase analysis to a PR that stays mergeable until it merges: `grill-with-spec` (grill + spec), `untangle-with-spec` (analysis + Untangle map + first Block), `dev-flow` (tickets), `code-review-loop` (two-axis review + routing), `create-pr` (ready PR), `babysit-pr` (keep the PR mergeable). See [`skills/software-factory/README.md`](./skills/software-factory/README.md). |
 | `pstack` pack | **ported** (`./skills/pstack`, from [cursor/plugins](https://github.com/cursor/plugins/tree/main/pstack), MIT) | pstack | 47 ported, harness-agnostic engineering skills: `poteto-mode` with 23 playbooks, 23 principles, and the standalone skills (`how`, `why`, `architect`, `arena`, `interrogate`, `swarm`, and more), plus the upstream tooling on Node. See [`skills/pstack/README.md`](./skills/pstack/README.md). |
 | `lnurl-auth` | [dyegolara/lnurl-auth-agents](https://github.com/dyegolara/lnurl-auth-agents) (npm `lnurl-auth`) | auth | LNURL-auth (LUD-04) signer — Sign in with Lightning for LLM agents. No wallet, no node, no payment. |
 | `nostr-auth` | [dyegolara/nostr-auth-agents](https://github.com/dyegolara/nostr-auth-agents) (npm `nostr-auth`, also on skills.sh + ClawHub) | auth | Nostr sign-in (NIP-07) for LLM coding agents — no wallet, no extension, auth-only. |
 | Matt Pocock pack | [mattpocock/skills](https://github.com/mattpocock/skills) (skills.sh) | software-factory | Matt Pocock's spec-driven engineering pack — grilling, domain modeling, to-spec, to-tickets, implement-spec, code-review, tdd, pr, handoff, and more. The `software-factory` chain's referenced skill, installed from skills.sh. |
+| `untangle-codebase` | [caldoai/skills](https://github.com/caldoai/skills) (skills.sh) | software-factory | Structural codebase analysis skill used by `untangle-with-spec` steps 1–3 only — never copied into this repo. |
 
-The referenced skills (`lnurl-auth`, `nostr-auth`, and the Matt Pocock pack)
+The referenced skills (`lnurl-auth`, `nostr-auth`, the Matt Pocock pack, and `untangle-codebase` from caldoai/skills)
 are **references only** — they keep their own repos and their own published
 channels. This book points at those channels (npm / skills.sh / ClawHub),
 never copies them.
@@ -44,7 +45,7 @@ Add this repo as a marketplace, then install the book's skills:
 /plugin install skillbook-skills@skillbook
 ```
 
-The referenced skills (`lnurl-auth`, `nostr-auth`, and the Matt Pocock pack)
+The referenced skills (`lnurl-auth`, `nostr-auth`, the Matt Pocock pack, and `untangle-codebase`)
 are NOT in this marketplace on purpose — they install from their published
 channels below.
 
@@ -58,6 +59,7 @@ npx skills@latest add dyegolara/skillbook                       # own + ported s
 npx skills@latest add dyegolara/lnurl-auth-agents --skill lnurl-auth
 npx skills@latest add dyegolara/nostr-auth-agents --skill nostr-auth
 npx skills@latest add mattpocock/skills                         # Matt Pocock pack (referenced)
+npx skills@latest add caldoai/skills --skill untangle-codebase  # untangle-codebase (referenced)
 ```
 
 Or, from this repo:

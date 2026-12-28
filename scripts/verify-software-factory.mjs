@@ -103,6 +103,7 @@ const DESCRIPTION_LIMIT = 1024;
 // documents. The pin values themselves live only in env-defaults.mjs.
 const CHAIN_SKILLS = [
   { name: "grill-with-spec", stage: "GRILL" },
+  { name: "untangle-with-spec", stage: "GRILL" },
   { name: "dev-flow", stage: "DEV_FLOW" },
   { name: "code-review-loop", stage: "CODE_REVIEW_LOOP" },
   { name: "create-pr", stage: "CREATE_PR" },
@@ -112,6 +113,11 @@ const CHAIN_SKILLS = [
 const DEPENDENCY_CHANNELS = [
   "https://skills.sh/mattpocock/skills",
   "https://github.com/mattpocock/skills",
+];
+
+const CALDOAI_DEPENDENCY_CHANNELS = [
+  "https://skills.sh/caldoai/skills",
+  "https://github.com/caldoai/skills",
 ];
 
 const HELPER_FILE = "skills/software-factory/scripts/launch-stage.mjs";
@@ -144,10 +150,18 @@ const PACK_README_FILE = "skills/software-factory/README.md";
 // documents its pin row and the pack README's chain map repeats it; the
 // expected pin-row set for both surfaces is this row plus the map.
 const GRILL_STAGE = { stage: "grill-with-spec", key: "GRILL" };
+const UNTANGLE_ENTRY_STAGE = { stage: "untangle-with-spec", key: "GRILL" };
 // The skills that close with the shared `## Handoff rules` block.
 const HANDOFF_RULES_SKILLS = ["dev-flow", "code-review-loop", "babysit-pr", "create-pr"];
 // Stages that hand off to the next stage carry the running-conversation flow.
-const OPENING_NEXT_STAGE_SKILLS = ["grill-with-spec", "dev-flow", "code-review-loop", "babysit-pr", "create-pr"];
+const OPENING_NEXT_STAGE_SKILLS = [
+  "grill-with-spec",
+  "untangle-with-spec",
+  "dev-flow",
+  "code-review-loop",
+  "babysit-pr",
+  "create-pr",
+];
 // The stages whose decision-forcing route actuates the grill helper.
 const GRILL_ROUTE_SKILLS = ["code-review-loop", "babysit-pr"];
 // The only Stage that runs the deterministic signal check.
@@ -439,6 +453,7 @@ export function verifySoftwareFactoryPack(packDir) {
   const launchStageEntries = readLaunchStages(packDir, problems);
   const launchStages = launchStageEntries.map((entry) => entry.stage);
   const PIN_STAGES = [GRILL_STAGE, ...launchStageEntries];
+  const CHAIN_MAP_PIN_ENTRIES = [GRILL_STAGE, UNTANGLE_ENTRY_STAGE, ...launchStageEntries];
 
   for (const skill of CHAIN_SKILLS) {
     const label = `skills/software-factory/${skill.name}/SKILL.md`;
@@ -482,13 +497,15 @@ export function verifySoftwareFactoryPack(packDir) {
   }
 
   checkAdrPins(problems, repoRoot, defaults, PIN_STAGES);
-  checkReadmeChainMapPins(problems, repoRoot, defaults, PIN_STAGES);
+  checkReadmeChainMapPins(problems, repoRoot, defaults, CHAIN_MAP_PIN_ENTRIES);
   checkLaunchMechanism(problems, packDir, repoRoot, agentCommandsText);
   checkGrillMechanism(problems, packDir);
   checkWakeMechanism(problems, packDir);
   checkHandoffRules(problems, packDir);
   checkRunningConversationFlow(problems, packDir);
   checkPonytailProse(problems, packDir, repoRoot);
+  checkUntangleWithSpecProse(problems, packDir);
+  checkStatusPlaceCommands(problems, packDir);
   checkReviewReuseProse(problems, packDir, repoRoot);
   checkReviewConvergenceProse(problems, packDir, repoRoot);
   checkShortcutDebtProse(problems, packDir);
@@ -523,6 +540,24 @@ export function verifySoftwareFactoryPack(packDir) {
     prefix: "| Matt Pocock pack ",
     what: "Matt Pocock pack",
   });
+  checkTableRow(problems, repoRoot, {
+    file: "README.md",
+    heading: "What's inside",
+    prefix: "| `untangle-codebase` ",
+    what: "untangle-codebase",
+  });
+  checkTableRow(problems, repoRoot, {
+    file: "AGENTS.md",
+    heading: "Referenced skills (published channels)",
+    prefix: "| `untangle-codebase` ",
+    what: "untangle-codebase",
+  });
+  checkTableRow(problems, repoRoot, {
+    file: "CLAUDE.md",
+    heading: "Referenced skills (published channels)",
+    prefix: "| `untangle-codebase` ",
+    what: "untangle-codebase",
+  });
   checkPublishedChannels(problems, repoRoot);
   checkInstallCommand(problems, repoRoot);
 
@@ -536,7 +571,7 @@ function checkPublishedChannels(problems, repoRoot) {
     return;
   }
   const text = readFileSync(path, "utf8");
-  for (const url of DEPENDENCY_CHANNELS) {
+  for (const url of [...DEPENDENCY_CHANNELS, ...CALDOAI_DEPENDENCY_CHANNELS]) {
     if (!text.includes(url)) {
       problems.push(`scripts/verify-publishing.mjs: missing published-channel check ${url}`);
     }
@@ -554,6 +589,12 @@ function checkInstallCommand(problems, repoRoot) {
     const install = pkg.scripts?.["skills:install"];
     if (typeof install !== "string" || !install.includes("mattpocock/skills")) {
       problems.push("package.json: skills:install does not install mattpocock/skills");
+    }
+    if (typeof install !== "string" || !install.includes("caldoai/skills")) {
+      problems.push("package.json: skills:install does not install caldoai/skills");
+    }
+    if (typeof install !== "string" || !install.includes("untangle-codebase")) {
+      problems.push("package.json: skills:install does not install untangle-codebase");
     }
   } catch (error) {
     problems.push(`package.json: ${error.message}`);
@@ -765,7 +806,10 @@ function checkLaunchSnippets(problems, label, text, skill, launchStages) {
     // passes the triple the status snippet echoed. Mid-chain and re-entry
     // launches anchor on the live terminal instead, and the §Handoff rules
     // inline mention carries no stage — neither is required to pass the flags.
-    if (skill === "grill-with-spec" && isFreshStartLaunch(block)) {
+    if (
+      (skill === "grill-with-spec" || skill === "untangle-with-spec") &&
+      isFreshStartLaunch(block)
+    ) {
       const launches = freshStartLaunches(block);
       const covered = launches.some((tokens) =>
         [...LAUNCH_VALUE_FLAGS].every((flag) => hasLaunchFlagValue(tokens, flag))
@@ -1178,6 +1222,7 @@ const PONYTAIL_DEV_FLOW_REQUIRED = [
 
 const PONYTAIL_OFF_STAGE_REQUIRED = {
   "grill-with-spec": ["Ponytail is not used in this stage"],
+  "untangle-with-spec": ["Ponytail is not used in this stage"],
   "code-review-loop": [
     "Ponytail is not used in this stage",
     "Standards and Spec axis sub-agents",
@@ -1196,7 +1241,38 @@ const PONYTAIL_LAUNCH_PROMPT_REQUIRED = [
   "every implementer sub-agent",
 ];
 
-const PONYTAIL_OFF_SKILLS = ["grill-with-spec", "code-review-loop"];
+const PONYTAIL_OFF_SKILLS = ["grill-with-spec", "untangle-with-spec", "code-review-loop"];
+
+const UNTANGLE_WITH_SPEC_REQUIRED = [
+  "steps 1 to 3 only",
+  "Stop before step 4",
+  "Do not follow step 5",
+  "untangle-codebase",
+  "caldoai/skills",
+  "Untangle map never carries `ready-for-agent`",
+  "grill-with-docs-step",
+  "to-spec-step",
+  "handoff-step",
+  "open-status-place.mjs",
+  "launch-stage.mjs",
+  "no re-entry of its own",
+  "grill-with-spec",
+  "one open Untangle map per repo",
+  "title starts with `Untangle map`",
+  "searching open issues for that title prefix",
+  "name the open map",
+  "publish nothing",
+  "continue it or close it first",
+  "Find the open map the same way",
+  "path:line",
+  "snapshot",
+];
+
+const UNTANGLE_BLOCK_LINK =
+  "put its link in that Block's checkbox line";
+
+const STATUS_PLACE_ASSIGNED_SPEC =
+  /\bSPEC=\S+\s+node\b[^\n]*open-status-place\.mjs[^\n]*"\$SPEC"/;
 
 const REVIEW_REUSE_ADR = "0024-reuse-one-reviewer-conversation-across-review-rounds.md";
 
@@ -1332,6 +1408,40 @@ function textWithoutImplementSpecLaunchPrompts(text) {
  * and babysit-pr state they do not load ponytail. No contract or DEFAULTS
  * field configures it (spec #347).
  */
+function checkUntangleWithSpecProse(problems, packDir) {
+  const label = "skills/software-factory/untangle-with-spec/SKILL.md";
+  const file = join(packDir, "untangle-with-spec", "SKILL.md");
+  if (!existsSync(file)) return;
+  const normalized = readFileSync(file, "utf8").replace(/\s+/g, " ");
+  for (const phrase of UNTANGLE_WITH_SPEC_REQUIRED) {
+    if (!normalized.includes(phrase.replace(/\s+/g, " "))) {
+      problems.push(`${label}: untangle-with-spec prose omits "${phrase}"`);
+    }
+  }
+  const blockLinks = normalized.split(UNTANGLE_BLOCK_LINK).length - 1;
+  if (blockLinks === 0) {
+    problems.push(`${label}: untangle-with-spec prose omits "${UNTANGLE_BLOCK_LINK}"`);
+  } else if (blockLinks < 2) {
+    problems.push(
+      `${label}: untangle-with-spec prose omits "${UNTANGLE_BLOCK_LINK}" on Fresh start or Continue`
+    );
+  }
+}
+
+function checkStatusPlaceCommands(problems, packDir) {
+  for (const skill of CHAIN_SKILLS) {
+    const label = `skills/software-factory/${skill.name}/SKILL.md`;
+    const file = join(packDir, skill.name, "SKILL.md");
+    if (!existsSync(file)) continue;
+    const text = readFileSync(file, "utf8");
+    if (STATUS_PLACE_ASSIGNED_SPEC.test(text)) {
+      problems.push(
+        `${label}: status place command uses the SPEC=<spec> node ... "$SPEC" form`
+      );
+    }
+  }
+}
+
 function checkPonytailProse(problems, packDir, repoRoot) {
   const devFlowLabel = "skills/software-factory/dev-flow/SKILL.md";
   const devFlowFile = join(packDir, "dev-flow", "SKILL.md");

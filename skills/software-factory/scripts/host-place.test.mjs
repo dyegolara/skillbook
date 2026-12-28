@@ -9,7 +9,7 @@ import { stageSentinel } from "./launch-stage.mjs";
 import { main as launchMain } from "./launch-stage.mjs";
 import { openGrillSession } from "./open-grill-session.mjs";
 import { openWakeSession } from "./open-wake-session.mjs";
-import { openStatusPlace } from "./open-status-place.mjs";
+import { main as openStatusPlaceMain, openStatusPlace } from "./open-status-place.mjs";
 import { detectHost } from "./host-place.mjs";
 import { isolateEnv, ownTempRoot } from "../harness/isolated_env.mjs";
 import { writeFakeHc } from "../harness/fake-hc.mjs";
@@ -87,6 +87,15 @@ function labelValues(argv) {
   }
   return values;
 }
+
+test("open-status-place refuses an empty or non-numeric spec with its usage error", async () => {
+  for (const argv of [[""], ["not-a-number"], ["42x"]]) {
+    await assert.rejects(
+      () => openStatusPlaceMain(argv),
+      /usage: open-status-place\.mjs <spec>/
+    );
+  }
+});
 
 test("detectHost prefers a live hc terminal over a readable Kepler directory", async () => {
   const kind = await detectHost(

@@ -17,6 +17,7 @@ import { DEFAULTS, LAUNCH_STAGES } from "../skills/software-factory/scripts/env-
 // fixture's pin values are read from the defaults module — no pin literals.
 const CHAIN_SKILLS = [
   { name: "grill-with-spec", stage: "GRILL" },
+  { name: "untangle-with-spec", stage: "GRILL" },
   { name: "dev-flow", stage: "DEV_FLOW" },
   { name: "code-review-loop", stage: "CODE_REVIEW_LOOP" },
   { name: "create-pr", stage: "CREATE_PR" },
@@ -154,6 +155,11 @@ const DRIFTED_HANDOFF_RULES = HANDOFF_RULES.replace(
 // and cells (CHAIN_MAP_ROWS). The pin values come from the defaults module, so
 // the matching tables pass and a seeded drift is one substitution away.
 const PIN_STAGES = { "grill-with-spec": "GRILL", ...LAUNCH_STAGES };
+const CHAIN_MAP_PIN_STAGES = {
+  "grill-with-spec": "GRILL",
+  "untangle-with-spec": "GRILL",
+  ...LAUNCH_STAGES,
+};
 
 const ADR_PIN_NOTES = {
   "grill-with-spec": (effort) => `effort ${effort}`,
@@ -197,6 +203,11 @@ const CHAIN_MAP_ROWS = {
     skill: "`grill-with-spec`",
     harness: "Kepler (interactive)",
   },
+  "untangle-with-spec": {
+    label: "Untangle and first Block",
+    skill: "`untangle-with-spec`",
+    harness: "Kepler (interactive)",
+  },
   "dev-flow": { label: "Tickets", skill: "`dev-flow`", harness: "pi (Kepler terminal)" },
   "implement-spec": {
     label: "Implement",
@@ -213,7 +224,7 @@ const CHAIN_MAP_ROWS = {
 };
 
 function chainMapRows() {
-  return Object.entries(PIN_STAGES)
+  return Object.entries(CHAIN_MAP_PIN_STAGES)
     .map(([stage, key]) => {
       const pin = DEFAULTS.stages[key];
       const { label, skill, harness } = CHAIN_MAP_ROWS[stage];
@@ -269,6 +280,7 @@ const AGENT_COMMANDS_SOURCE = readFileSync(
 
 const SKILL_LAUNCHES = {
   "grill-with-spec": ["dev-flow"],
+  "untangle-with-spec": ["dev-flow"],
   "dev-flow": ["implement-spec"],
   "code-review-loop": ["dev-flow", "create-pr"],
   "create-pr": ["babysit-pr"],
@@ -363,7 +375,7 @@ function ponytailProse(name) {
       "",
     ].join(" ");
   }
-  if (name === "grill-with-spec") {
+  if (name === "grill-with-spec" || name === "untangle-with-spec") {
     return "**Ponytail**: Ponytail is not used in this stage.\n\n";
   }
   if (name === "code-review-loop") {
@@ -386,8 +398,9 @@ const readme = [
   "",
   "| Skill | Source | Category | What it does |",
   "|---|---|---|---|",
-  "| `software-factory` pack | **in-repo** (`./skills/software-factory`) | software-factory | Five chain skills. |",
+  "| `software-factory` pack | **in-repo** (`./skills/software-factory`) | software-factory | Six chain skills. |",
   "| Matt Pocock pack | [mattpocock/skills](https://github.com/mattpocock/skills) (skills.sh) | software-factory | Spec-driven pack. |",
+  "| `untangle-codebase` | [caldoai/skills](https://github.com/caldoai/skills) (skills.sh) | software-factory | Analysis skill for untangle-with-spec. |",
   "",
   "## Installation",
   "",
@@ -400,20 +413,25 @@ const agents = [
   "",
   "| Skill | Category | What it does |",
   "|---|---|---|",
-  "| `software-factory` pack | software-factory | Five chain skills. |",
+  "| `software-factory` pack | software-factory | Six chain skills. |",
   "",
   "### Referenced skills (published channels)",
   "",
   "| Skill | Source | Category | What it does |",
   "|---|---|---|---|",
   "| Matt Pocock pack | `mattpocock/skills` (skills.sh) | software-factory | Spec-driven pack. |",
+  "| `untangle-codebase` | `caldoai/skills` (skills.sh) | software-factory | Analysis skill for untangle-with-spec. |",
   "",
 ].join("\n");
+
+const claude = agents;
 
 const publishing = [
   "const refs = [",
   '  ["skills.sh page", "https://skills.sh/mattpocock/skills"],',
   '  ["GitHub repo", "https://github.com/mattpocock/skills"],',
+  '  ["skills.sh page", "https://skills.sh/caldoai/skills"],',
+  '  ["GitHub repo", "https://github.com/caldoai/skills"],',
   "];",
   "",
 ].join("\n");
@@ -472,7 +490,9 @@ function defaultSkillBody(name, { includeGrillRoute = true } = {}) {
       : stages
           .map((stage) => {
             const flags =
-              name === "grill-with-spec" && stage === "dev-flow" ? ` ${FRESH_START_FLAGS}` : "";
+              (name === "grill-with-spec" || name === "untangle-with-spec") && stage === "dev-flow"
+                ? ` ${FRESH_START_FLAGS}`
+                : "";
             const ponytailLaunch =
               stage === "implement-spec" ? IMPLEMENT_SPEC_PONYTAIL_LAUNCH : "";
             return [
@@ -485,6 +505,35 @@ function defaultSkillBody(name, { includeGrillRoute = true } = {}) {
             ].join("\n");
           })
           .join("\n");
+  if (name === "untangle-with-spec") {
+    const untangleProse = [
+      "steps 1 to 3 only",
+      "Stop before step 4",
+      "Do not follow step 5",
+      "untangle-codebase",
+      "caldoai/skills",
+      "Untangle map never carries `ready-for-agent`",
+      "grill-with-docs-step",
+      "to-spec-step",
+      "handoff-step",
+      "open-status-place.mjs",
+      "launch-stage.mjs",
+      "no re-entry of its own",
+      "grill-with-spec",
+      "one open Untangle map per repo",
+      "title starts with `Untangle map`",
+      "searching open issues for that title prefix",
+      "name the open map",
+      "publish nothing",
+      "continue it or close it first",
+      "Find the open map the same way",
+      "put its link in that Block's checkbox line",
+      "put its link in that Block's checkbox line",
+      "path:line",
+      "snapshot",
+    ].join(" ");
+    return `${ponytail}${untangleProse}\n\n${shortcuts}${finish}${launches}\n## Handoff rules\n\nThe chain's rules apply:\n\n${RUNNING_CONVERSATION_RULES}\n`;
+  }
   if (name === "grill-with-spec") {
     return `${ponytail}${shortcuts}${finish}${launches}\n## Handoff rules\n\nThe chain's rules apply:\n\n${RUNNING_CONVERSATION_RULES}\n`;
   }
@@ -505,8 +554,9 @@ function makeRepo({
   skipPackReadme = false,
   readmeText = readme,
   agentsText = agents,
+  claudeText = claude,
   publishingText = publishing,
-  skillsInstall = "npx skills@latest add mattpocock/skills",
+  skillsInstall = "npx skills@latest add mattpocock/skills && npx skills@latest add caldoai/skills --skill untangle-codebase",
   omitHelper = false,
   helperText = helper,
   omitDefaults = false,
@@ -572,6 +622,7 @@ function makeRepo({
   );
   write(root, "README.md", readmeText);
   write(root, "AGENTS.md", agentsText);
+  write(root, "CLAUDE.md", claudeText);
   write(root, "scripts/verify-publishing.mjs", publishingText);
   write(root, "package.json", JSON.stringify({ scripts: { "skills:install": skillsInstall } }));
   return join(root, "skills", "software-factory");
@@ -1940,6 +1991,77 @@ test("rejects implement-spec launch prompts that use the short ponytail miss wor
   assert.ok(
     problems.some((problem) =>
       problem.includes("dev-flow/SKILL.md: implement-spec launch prompt omits ponytail phrase")
+    )
+  );
+});
+
+test("rejects untangle-with-spec that drops how to find and handle an open Untangle map", () => {
+  const body = defaultSkillBody("untangle-with-spec").replace(
+    "title starts with `Untangle map`",
+    ""
+  );
+  const problems = verify(
+    makeRepo({ skillOverrides: { "untangle-with-spec": { body } } })
+  );
+  assert.ok(
+    problems.some((problem) =>
+      problem.includes(
+        'skills/software-factory/untangle-with-spec/SKILL.md: untangle-with-spec prose omits "title starts with `Untangle map`"'
+      )
+    )
+  );
+});
+
+test("rejects untangle-with-spec that drops the Block spec link from the map checkbox line", () => {
+  const body = defaultSkillBody("untangle-with-spec").replaceAll(
+    "put its link in that Block's checkbox line",
+    ""
+  );
+  const problems = verify(
+    makeRepo({ skillOverrides: { "untangle-with-spec": { body } } })
+  );
+  assert.ok(
+    problems.some((problem) =>
+      problem.includes(
+        `skills/software-factory/untangle-with-spec/SKILL.md: untangle-with-spec prose omits "put its link in that Block's checkbox line"`
+      )
+    )
+  );
+});
+
+test("rejects untangle-with-spec that links the Block spec only on Fresh start", () => {
+  const body = defaultSkillBody("untangle-with-spec").replace(
+    "put its link in that Block's checkbox line",
+    ""
+  );
+  const problems = verify(
+    makeRepo({ skillOverrides: { "untangle-with-spec": { body } } })
+  );
+  assert.ok(
+    problems.some((problem) =>
+      problem.includes(
+        "skills/software-factory/untangle-with-spec/SKILL.md: untangle-with-spec prose omits \"put its link in that Block's checkbox line\" on Fresh start or Continue"
+      )
+    )
+  );
+});
+
+test("rejects a status place command that assigns SPEC before passing $SPEC", () => {
+  const oldLine = 'SPEC=<spec> node "<skill-dir>/scripts/open-status-place.mjs" "$SPEC"';
+  const problems = verify(
+    makeRepo({
+      skillOverrides: {
+        "grill-with-spec": {
+          body: `${defaultSkillBody("grill-with-spec")}\n\`\`\`bash\n${oldLine}\n\`\`\`\n`,
+        },
+      },
+    })
+  );
+  assert.ok(
+    problems.some((problem) =>
+      problem.includes(
+        'skills/software-factory/grill-with-spec/SKILL.md: status place command uses the SPEC=<spec> node ... "$SPEC" form'
+      )
     )
   );
 });

@@ -19,7 +19,7 @@ Single-context layout. See `docs/agents/domain.md` and `docs/adr/`.
 | Skill | Category | What it does |
 |---|---|---|
 | `copilot-review-smart` | engineering | Smart Copilot PR-review watchdog: reads review state + full comment transcript, checks merge conflicts first, and lets an LLM decide (rebase / review / fix / notify / wait) instead of pinging `@copilot code review` on a loop. Multi-repo. |
-| `software-factory` pack | software-factory | Five chain skills — `grill-with-spec`, `dev-flow`, `code-review-loop`, `create-pr`, `babysit-pr` — wrapping the referenced Matt Pocock pack into one path from idea to a PR that stays mergeable until it merges. Entry point: `grill-with-spec`. See `skills/software-factory/README.md`. |
+| `software-factory` pack | software-factory | Six chain skills — `grill-with-spec`, `untangle-with-spec`, `dev-flow`, `code-review-loop`, `create-pr`, `babysit-pr` — wrapping the referenced Matt Pocock pack into one path from idea or codebase analysis to a PR that stays mergeable until it merges. Entry points: `grill-with-spec` and `untangle-with-spec`. See `skills/software-factory/README.md`. |
 
 ### Ported skills
 
@@ -37,6 +37,7 @@ playbooks and the standalone skills (23 principles plus 23 standalone skills,
 | `lnurl-auth` | `dyegolara/lnurl-auth-agents` (npm) | auth | LNURL-auth (LUD-04) signer — Sign in with Lightning for LLM agents. |
 | `nostr-auth` | `dyegolara/nostr-auth-agents` (npm) | auth | Nostr sign-in (NIP-07) for LLM coding agents — no wallet, no extension. |
 | Matt Pocock pack | `mattpocock/skills` (skills.sh) | software-factory | Matt Pocock's spec-driven engineering pack — grilling, domain modeling, to-spec, to-tickets, implement-spec, code-review, tdd, pr, handoff, and more. The `software-factory` chain's referenced skill. |
+| `untangle-codebase` | `caldoai/skills` (skills.sh) | software-factory | Structural codebase analysis skill consumed by `untangle-with-spec` (steps 1–3 only). Installed from skills.sh, never copied into this repo. |
 
 ## Commands
 

@@ -1,5 +1,22 @@
 # Changelog
 
+## 3.6.0
+
+- **untangle-with-spec** (#429): second software-factory chain entry beside
+  `grill-with-spec`. It follows installed `untangle-codebase` steps 1–3,
+  publishes an Untangle map (never `ready-for-agent`) and the first Block spec,
+  and hands off to `dev-flow` on the same tail as grilling. Reuses `GRILL`
+  model and effort pins with no contract change. References `untangle-codebase`
+  from `caldoai/skills` (skills.sh). ADR-0031 records the entry, one Block per
+  PR, and the shared pins.
+- **Untangle map and status place** (#441, #442): `untangle-with-spec`
+  recognises the open map by the `Untangle map` title prefix, names it and
+  publishes nothing when a new refactor is asked for while one is open, and
+  links each published Block spec in its map checkbox line on Fresh start and
+  Continue. Both entry skills pass the spec number directly to
+  `open-status-place.mjs`, which now refuses an empty or non-numeric spec with
+  its usage error; every packaged copy matches the shared script.
+
 ## 3.5.0
 
 - **Per-stage Provider** (#426, #427): each Stage can resolve its own Provider

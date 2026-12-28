@@ -43,10 +43,10 @@ before it opens the place, so Fresh start step 4 can pass those values as
 `--repo-id`, `--worktree-id`, and `--task-id`. An empty resolution on that
 path exits non-zero before the echo, so empty values never reach the flags.
 A chain with no id triple opens the status place and prints no `CHAIN-IDS`
-line. With `SPEC` set to the spec issue number, run:
+line. With the spec issue number as `<spec>`, run:
 
 ```bash
-SPEC=<spec> node "<skill-dir>/scripts/open-status-place.mjs" "$SPEC"
+node "<skill-dir>/scripts/open-status-place.mjs" <spec>
 ```
 
 ## Fresh start
