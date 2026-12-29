@@ -61,6 +61,25 @@ hosting this one. Skillbook does not name that place after the program that
 opened it (ADR-0022).
 _Avoid_: session, terminal, tab
 
+**Multiplexer host**:
+The program that opens places for a chain: hc, Kepler, tmux, or none when
+the stage runs detached with a log. Each is one module behind the host
+contract, and the helpers name none of them (ADR-0032). `SKILLBOOK_HOST`
+picks one; unset, the registry detects it.
+_Avoid_: backend, driver; bare "host" (copilot-review-smart uses it for a
+different thing).
+
+**Host contract**:
+The operations every multiplexer host fills: detect, open a place, send
+text, read the place text, close, find by label, free a finished place's
+name, open an interactive Agent, and say how a person reaches a place
+(ADR-0032).
+
+**Environment**:
+Where an agent that runs the chain lives: which multiplexer host it has,
+whether a person can see its places, and which tools it may call. The
+environment guide and the preflight describe each one.
+
 **Stub agent**:
 A local program the suite launches in place of a model. It writes a handoff
 file and exits 0. The start line comes from the wrapper, not from the stub.
@@ -242,10 +261,10 @@ notice.
 _Avoid_: alert, notification (the wake is a session on the task, not a ping).
 
 **Finished place**:
-An hc terminal whose stage has ended and whose foreground is a bare shell with
-no agent and no running launch script. The hc host may send `exit`, wait until
-the terminal is finished, and reuse its name for the next launch of that stage
-(ADR-0025). An agent or running launch script is not a finished place.
+A place whose stage has ended and whose foreground is a bare shell with
+no agent and no running launch script. A host that keeps places by name (hc,
+tmux) may send `exit`, wait until the place is finished, and reuse its name
+for the next launch of that stage (ADR-0025, ADR-0032). An agent or running launch script is not a finished place.
 _Avoid_: stale tab, empty session.
 
 **Usage-limit wait**:
