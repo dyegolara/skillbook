@@ -13,7 +13,7 @@ import { spawnSync } from "node:child_process";
 import { realpathSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { specNumber } from "./chain-wrapper.mjs";
-import { failedStagesFromPlaces, hasFailedMarker } from "./host-place.mjs";
+import { hasFailedMarker } from "./host-place.mjs";
 import { chooseHost } from "./host-registry.mjs";
 
 export { hasFailedMarker };
@@ -75,10 +75,7 @@ async function chainPlaceLines({ host, worktreePath, deps }) {
 async function failedStageLines({ spec, host, worktreePath, deps }) {
   let stages;
   try {
-    stages =
-      typeof host.failedStages === "function"
-        ? await host.failedStages({ spec, worktreePath, deps })
-        : await failedStagesFromPlaces({ spec, host, worktreePath, deps });
+    stages = await host.failedStages({ spec, worktreePath, deps });
   } catch {
     return ["  (unreadable)"];
   }
