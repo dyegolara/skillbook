@@ -13,6 +13,7 @@ import { isDeepStrictEqual } from "node:util";
 import { sleep } from "../scripts/host-place.mjs";
 import { tmuxOnPath } from "../scripts/host-tmux.mjs";
 import { isolateEnv, processesUnder } from "../harness/isolated_env.mjs";
+import { FLOW_HOLD_ENV, flowHoldFile, isHandoffForFlow } from "./flow_hold.mjs";
 import { ALL_MUX_HOSTS, MUX_LAB_VARS, parseMuxHosts } from "./mux_hosts.mjs";
 
 const PACK = fileURLToPath(new URL("..", import.meta.url));
@@ -51,7 +52,7 @@ async function runWithOwnTmp(t, args, vars = {}, during, { detached = false } = 
   for (const name of ["NODE_TEST_CONTEXT", "SKILLBOOK_HOST", ...Object.values(MUX_LAB_VARS)]) delete inherited[name];
   const child = spawn(process.execPath, args, {
     cwd: PACK,
-    env: isolateEnv({ ...inherited, TMPDIR: own, MUX_FLOW_HOLD: holdFile(own), ...vars }),
+    env: isolateEnv({ ...inherited, TMPDIR: own, [FLOW_HOLD_ENV]: flowHoldFile(own), ...vars }),
     stdio: ["ignore", "pipe", "pipe"],
     detached,
   });
@@ -73,20 +74,17 @@ async function assertEndsClean(own) {
   assert.deepEqual(leftovers(own), CLEAN);
 }
 
-/** Names the flow a run must not finish before its test has acted (`flowReleased`); outside `own`, which must end empty. */
-const holdFile = (own) => `${own}.hold`;
-
 /**
  * Run `act` while the suite run in `own` is inside `flow`: its stub agent has
  * written that flow's handoff. The run holds the flow open until `act` is done,
  * so a busy test process sees it late but never misses it.
  */
 async function inFlow(own, flow, act) {
-  writeFileSync(holdFile(own), flow);
+  writeFileSync(flowHoldFile(own), flow);
   const inside = () =>
     readdirSync(own).some((dir) => {
       try {
-        return readdirSync(join(own, dir)).some((name) => name.startsWith(`handoff-${flow}-`));
+        return readdirSync(join(own, dir)).some((name) => isHandoffForFlow(name, flow));
       } catch {
         return false;
       }
@@ -94,7 +92,7 @@ async function inFlow(own, flow, act) {
   for (const deadline = Date.now() + 60_000; !inside() && Date.now() < deadline; ) await sleep(5);
   assert.ok(inside(), `the run got as far as flow ${flow}`);
   await act();
-  rmSync(holdFile(own));
+  rmSync(flowHoldFile(own));
 }
 
 /** Signal a detached child's whole process group; false once the group is gone. */
@@ -204,12 +202,18 @@ describe("temp leftovers", { concurrency: true }, () => {
       ["process group", signalGroup],
       ["runner only", (child) => child.kill(signal)],
     ]) {
-      for (const flow of ["kepler-chainStart", "kepler-wake", "hc-nextStage", "tmux-chainStart", "none-chainStart"]) {
-        test(`${signal} to the ${target} during ${flow} leaves nothing`, unless(flow.split("-")[0]), async (t) => {
+      for (const { host, flow } of [
+        { host: "kepler", flow: "kepler-chainStart" },
+        { host: "kepler", flow: "kepler-wake" },
+        { host: "hc", flow: "hc-nextStage" },
+        { host: "tmux", flow: "tmux-chainStart" },
+        { host: "none", flow: "none-chainStart" },
+      ]) {
+        test(`${signal} to the ${target} during ${flow} leaves nothing`, unless(host), async (t) => {
           const interrupt = async (child, own) => {
             await inFlow(own, flow, () => send(child, signal));
           };
-          const { code, own, output } = await runWithOwnTmp(t, ["--test", SUITE], { MUX_HOSTS: flow.split("-")[0] }, interrupt, { detached: true });
+          const { code, own, output } = await runWithOwnTmp(t, ["--test", SUITE], { MUX_HOSTS: host }, interrupt, { detached: true });
           assert.notEqual(code, 0, output);
           await assertEndsClean(own);
         });

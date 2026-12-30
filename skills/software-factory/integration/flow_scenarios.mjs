@@ -31,6 +31,7 @@ import { host as keplerHost } from "../scripts/host-kepler.mjs";
 import { readKeplerApiBase, requestJson } from "../scripts/kepler-ids.mjs";
 import { host as tmuxHost, tmuxExec, tmuxWindowInfo } from "../scripts/host-tmux.mjs";
 import { readTerminalPlaceText } from "../scripts/kepler-ws-place-text.mjs";
+import { FLOW_HOLD_ENV, isHandoffForFlow } from "./flow_hold.mjs";
 import { INTEGRATION_SPEC, MUX_LAB_VARS, STUB_TICKET_LINE, buildStubChainEnv, firstMinuteSlotEnv } from "./mux_hosts.mjs";
 import { startThrowawayHc } from "./hc_lab.mjs";
 import { createKeplerRepoTask, startThrowawayKepler } from "./kepler_lab.mjs";
@@ -573,10 +574,10 @@ export async function startFlowHost(host, { env, hcTimeoutMs }) {
  * That flow stays open until the test removes the file, so it cannot end unseen.
  */
 async function flowReleased(handoffPath) {
-  const file = process.env.MUX_FLOW_HOLD;
+  const file = process.env[FLOW_HOLD_ENV];
   const held = () => {
     try {
-      return basename(handoffPath).startsWith(`handoff-${readFileSync(file, "utf8")}-`);
+      return isHandoffForFlow(basename(handoffPath), readFileSync(file, "utf8"));
     } catch {
       return false;
     }
