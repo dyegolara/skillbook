@@ -18,21 +18,18 @@
  *      and the skills:install command;
  *   5. the pack helpers exist and are referenced: every SKILL.md stage
  *      launch goes through launch-stage.mjs with the explicit `<stage> <spec>
- *      '<pointers>'` positionals, and grill-with-spec's Fresh start launch
- *      carries the three explicit `--repo-id/--worktree-id/--task-id` flags
- *      on any dev-flow launch in that fence (re-entry and mid-chain launches
- *      stay unpinned), code-review-loop's decision-forcing route goes through
- *      open-grill-session.mjs, and every launching skill packages the helpers
- *      in PACKAGED_HELPERS byte-identically to their shared sources, with
- *      open-grill-session.mjs keyed to GRILL_ROUTE_SKILLS and pr-status.mjs
- *      keyed to PR_STATUS_SKILLS;
- *   6. the launch, grill and wake helpers resolve through env-defaults.mjs and
- *      agent-commands.mjs: the pin helpers import the definition, the moved
- *      Agent names import the launch table directly, and neither helper
- *      carries a literal pin table — the grill helper's resolved pin (model,
- *      effort, the grill agent's adapterId) comes from the same
- *      DEFAULTS/AGENT_COMMANDS tables the chain skills' frontmatter is
- *      checked against;
+ *      '<pointers>'` positionals, code-review-loop's decision-forcing route
+ *      goes through open-grill-session.mjs, and every launching skill
+ *      packages the helpers in PACKAGED_HELPERS byte-identically to their
+ *      shared sources, with open-grill-session.mjs keyed to
+ *      GRILL_ROUTE_SKILLS and pr-status.mjs keyed to PR_STATUS_SKILLS;
+ *   6. the launch, grill and wake helpers resolve through env-defaults.mjs,
+ *      agent-commands.mjs and the host contract: the helpers name no host
+ *      module directly, the Agent names import the launch table directly, and
+ *      the host-specific adapter and pin resolve in the host module — the
+ *      grill helper's resolved pin (model, effort, the grill agent's
+ *      adapterId) comes from the same DEFAULTS tables the chain skills'
+ *      frontmatter is checked against;
  *   7. every inline `pi` spawn snippet carries an explicit --model — checked
  *      separately from the launch check, so a pinned sub-agent spawn is not
  *      mistaken for a stage launch;
@@ -130,6 +127,7 @@ const AGENT_COMMANDS_FILE = "skills/software-factory/scripts/agent-commands.mjs"
 export const PACKAGED_HELPERS = [
   "launch-stage.mjs",
   "chain-wrapper.mjs",
+  "host-registry.mjs",
   "host-place.mjs",
   "host-kepler.mjs",
   // host-kepler.mjs imports the /ws place-text reader from beside itself.
@@ -666,53 +664,6 @@ function scanShellArgs(text) {
 
 const LAUNCH_VALUE_FLAGS = new Set(["--repo-id", "--worktree-id", "--task-id"]);
 
-/**
- * The Fresh start launch: the fenced helper invocation whose first positional is
- * the dev-flow stage — the fresh chain's bootstrap. The token scan keeps a bare
- * mention or an invocation of another stage from matching.
- */
-function stripShellComment(line) {
-  let quote = null;
-  for (let i = 0; i < line.length; i += 1) {
-    const ch = line[i];
-    if (quote !== null) {
-      if (quote === '"' && ch === "\\") {
-        i += 1;
-      } else if (ch === quote) {
-        quote = null;
-      }
-    } else if (ch === "'" || ch === '"') {
-      quote = ch;
-    } else if (ch === "#" && (i === 0 || /\s/.test(line[i - 1]))) {
-      return line.slice(0, i);
-    }
-  }
-  return line;
-}
-
-function freshStartLaunches(block) {
-  const launches = [];
-  for (const line of block.replace(/\\\n\s*/g, " ").split("\n")) {
-    const code = stripShellComment(line);
-    const match = /launch-stage\.mjs["']?/.exec(code);
-    if (match === null) continue;
-    const tokens = scanShellArgs(code.slice(match.index + match[0].length));
-    if (tokens[0] === "dev-flow") launches.push(tokens);
-  }
-  return launches;
-}
-
-function isFreshStartLaunch(block) {
-  return freshStartLaunches(block).length > 0;
-}
-
-function hasLaunchFlagValue(tokens, flag) {
-  const index = tokens.indexOf(flag);
-  if (index < 0 || index + 1 >= tokens.length) return false;
-  const value = tokens[index + 1];
-  return value !== "''" && value !== '""' && !value.startsWith("-");
-}
-
 /** Positionals only: the known id flags consume their value; other flags are ignored. */
 function positionalCount(tokens) {
   let count = 0;
@@ -800,29 +751,6 @@ function checkLaunchSnippets(problems, label, text, skill, launchStages) {
     }
     if (spawns.length > 0 && !spawns.every((command) => command.includes("--model"))) {
       problems.push(`${label}: spawn snippet lacks an explicit --model`);
-    }
-    // The id flags are scoped to grill-with-spec's Fresh start (the fifth
-    // decision's fix-ticket scope item 4): its fenced step-4 dev-flow launch
-    // passes the triple the status snippet echoed. Mid-chain and re-entry
-    // launches anchor on the live terminal instead, and the §Handoff rules
-    // inline mention carries no stage — neither is required to pass the flags.
-    if (
-      (skill === "grill-with-spec" || skill === "untangle-with-spec") &&
-      isFreshStartLaunch(block)
-    ) {
-      const launches = freshStartLaunches(block);
-      const covered = launches.some((tokens) =>
-        [...LAUNCH_VALUE_FLAGS].every((flag) => hasLaunchFlagValue(tokens, flag))
-      );
-      if (!covered) {
-        for (const flag of LAUNCH_VALUE_FLAGS) {
-          if (!launches.some((tokens) => hasLaunchFlagValue(tokens, flag))) {
-            problems.push(
-              `${label}: Fresh start launch snippet lacks the explicit ${flag} or its value — pass the status snippet's echoed chain-ids triple`
-            );
-          }
-        }
-      }
     }
   }
   for (const segment of codeSegments(text)) {
@@ -979,15 +907,10 @@ function bracedBlock(text, open) {
 }
 
 /**
- * The grill helper resolves its pin through env-defaults.mjs — same
- * fixture-friendly source-text approach: it must import the module, carry no
- * GRILL_PIN literal, and its grillPin resolver must read the grill model and
- * effort from the shared defaults and the adapter from the first filled
- * Provider slot's Agent (ADR-0019), never from a per-stage agent. The adapter
- * comes from the launch helper's check, which looks the Agent's row up
- * itself: the grill hands over the slot's Agent, not a table row and not a
- * literal adapter. The frontmatter comparison against DEFAULTS.stages.GRILL
- * happens in the chain-skill loop.
+ * The grill helper goes through the host contract: it selects its host
+ * through the registry and hands the route to openAgent. It carries no pin or
+ * adapter table and names no host module. The grill pin (model, effort and
+ * the first filled slot's adapter) resolves in the host module.
  */
 function checkGrillMechanism(problems, packDir) {
   const helperPath = join(packDir, "scripts", "open-grill-session.mjs");
@@ -996,35 +919,45 @@ function checkGrillMechanism(problems, packDir) {
     return;
   }
   const text = readFileSync(helperPath, "utf8");
-  if (!/from\s+"\.\/env-defaults\.mjs"/.test(text)) {
-    problems.push(`${GRILL_HELPER_FILE}: does not import ${DEFAULTS_FILE}`);
+  if (!/from\s+"\.\/host-registry\.mjs"/.test(text)) {
+    problems.push(`${GRILL_HELPER_FILE}: does not import the host registry`);
   }
-  if (!/import\s*\{[^}]*\bkeplerAdapterId\b[^}]*\}\s*from\s*"\.\/launch-stage\.mjs"/.test(text)) {
-    problems.push(`${GRILL_HELPER_FILE}: does not import the launch helper's keplerAdapterId check`);
+  if (!/\bchooseHost\b/.test(text) || !/\bopenAgent\b/.test(text)) {
+    problems.push(`${GRILL_HELPER_FILE}: does not delegate the grill to the host contract`);
   }
   if (text.includes("GRILL_PIN")) {
     problems.push(`${GRILL_HELPER_FILE}: still carries the GRILL_PIN literal table`);
   }
-  const body = functionBody(text, "grillPin");
+  if (/from\s+"\.\/host-(?:hc|kepler|none)\.mjs"/.test(text)) {
+    problems.push(`${GRILL_HELPER_FILE}: names a host module directly instead of the registry`);
+  }
+  const keplerPath = join(packDir, "scripts", "host-kepler.mjs");
+  if (!existsSync(keplerPath)) return;
+  const keplerText = readFileSync(keplerPath, "utf8");
+  if (!keplerText.includes("KEPLER_ADAPTERS")) {
+    problems.push("skills/software-factory/scripts/host-kepler.mjs: missing the Kepler adapter table");
+  }
+  if (functionBody(keplerText, "keplerAdapterId") === null) {
+    problems.push("skills/software-factory/scripts/host-kepler.mjs: missing function keplerAdapterId");
+  }
+  const body = functionBody(keplerText, "grillPin");
   if (body === null) {
-    problems.push(`${GRILL_HELPER_FILE}: missing the grillPin resolver`);
+    problems.push("skills/software-factory/scripts/host-kepler.mjs: missing the grillPin resolver");
     return;
   }
-  // `keplerAdapterId` has its own call-site check below; listing it here
-  // would report the same missing hand-off twice.
   for (const source of ["resolveModel", "resolveEffort", "resolveProviderSlots"]) {
     if (!body.includes(source)) {
-      problems.push(`${GRILL_HELPER_FILE}: grillPin does not resolve through ${source}`);
+      problems.push(`skills/software-factory/scripts/host-kepler.mjs: grillPin does not resolve through ${source}`);
     }
   }
   if (!/\bkeplerAdapterId\(\s*slot\.agent\b/.test(body)) {
-    problems.push(`${GRILL_HELPER_FILE}: grillPin does not hand the adapter check the slot's Agent`);
+    problems.push("skills/software-factory/scripts/host-kepler.mjs: grillPin does not hand the adapter check the slot's Agent");
   }
   if (body.includes("AGENT_COMMANDS") || /\badapterId\s*:\s*["'`]/.test(body)) {
-    problems.push(`${GRILL_HELPER_FILE}: grillPin carries a literal adapter table`);
+    problems.push("skills/software-factory/scripts/host-kepler.mjs: grillPin carries a literal adapter table");
   }
   if (body.includes("resolveAgent")) {
-    problems.push(`${GRILL_HELPER_FILE}: grillPin still resolves a per-stage agent`);
+    problems.push("skills/software-factory/scripts/host-kepler.mjs: grillPin still resolves a per-stage agent");
   }
 }
 
@@ -1682,6 +1615,7 @@ function checkHandoffRules(problems, packDir) {
 const MECHANISM_MODULES = ["launch-stage.mjs", "chain-wrapper.mjs", "host-kepler.mjs", "host-place.mjs"];
 const SIZED_MODULES = [
   ...MECHANISM_MODULES,
+  "host-registry.mjs",
   "host-hc.mjs",
   "host-none.mjs",
   "open-status-place.mjs",
@@ -1762,17 +1696,19 @@ function checkLaunchMechanism(problems, packDir, repoRoot, agentCommandsText) {
   checkWakeReference(problems, repoRoot, ownerText, wrapper);
   checkPinnedCommand(problems, ownerText, agentCommandsText);
 
+  if (agentCommandsText.includes("adapterId")) {
+    problems.push(`${AGENT_COMMANDS_FILE}: still carries adapterId; adapter ids live in the host module`);
+  }
+  const launch = sources.find((source) => source.name === "launch-stage.mjs");
+  if (launch && /from\s+"\.\/host-(?:hc|kepler|none)\.mjs"/.test(launch.text)) {
+    problems.push(`${HELPER_FILE}: names a host module directly instead of the registry`);
+  }
+  if (launch && functionBody(launch.text, "keplerAdapterId") !== null) {
+    problems.push(`${HELPER_FILE}: still declares keplerAdapterId`);
+  }
   const kepler = sources.find((source) => source.name === "host-kepler.mjs");
-  // A packaged stub in a fixture is not the Kepler module. The ownership
-  // check runs once the moved launch body is in that file.
-  if (kepler && /function launchInTerminal\(/.test(kepler.text)) {
-    if (functionBody(kepler.text, "keplerAdapterId") === null) {
-      problems.push("skills/software-factory/scripts/host-kepler.mjs: missing function keplerAdapterId");
-    }
-    const launch = sources.find((source) => source.name === "launch-stage.mjs");
-    if (launch && functionBody(launch.text, "keplerAdapterId") !== null) {
-      problems.push(`${HELPER_FILE}: still declares keplerAdapterId`);
-    }
+  if (kepler && /KEPLER_ADAPTERS/.test(kepler.text) && functionBody(kepler.text, "keplerAdapterId") === null) {
+    problems.push("skills/software-factory/scripts/host-kepler.mjs: missing function keplerAdapterId");
   }
   checkModuleSize(problems, packDir);
 }

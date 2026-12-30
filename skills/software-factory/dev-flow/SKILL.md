@@ -29,11 +29,8 @@ which one — the spec issue, or the tracker issue at hand — before it starts.
 The answer names the issue this run turns into tickets. Opening the next
 stage follows [ADR-0022](../../../docs/adr/0022-the-running-conversation-starts-the-next-assistant.md)
 and the §Handoff rules below — this conversation does not list conversations
-in the folder to derive ids. Mid-chain implement-spec launches pass no id
-flags; the pack helper anchors on the live chain anchor. On a standalone
-handoff, pass explicit `--repo-id/--worktree-id/--task-id` on the
-implement-spec launch only when the host attached them to this conversation;
-when the host supplied none, say here that the new conversation cannot be
+in the folder to derive ids. The pack helper resolves the launch on the host.
+When the host cannot open the new conversation, say here that it cannot be
 opened and stop after the handoff — the published tickets stay.
 
 **Ponytail**: Read `PONYTAIL_SKILL_PATH` and follow that skill at level `full`

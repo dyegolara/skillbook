@@ -1,12 +1,13 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync, mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { buildWakePrompt, main, parseOutcomeFlag, wakeLabel } from "./open-wake-session.mjs";
-import { AGENT_COMMANDS } from "./agent-commands.mjs";
+import { KEPLER_ADAPTERS } from "./host-kepler.mjs";
+import { failureLines } from "./host-place.mjs";
 import { DEFAULTS } from "./env-defaults.mjs";
-import { CHAIN_OUTCOMES, GIVE_UP_ROUTES, failureLines } from "./launch-stage.mjs";
+import { CHAIN_OUTCOMES, GIVE_UP_ROUTES } from "./chain-wrapper.mjs";
 
 // A realistic pinned resume command, expressed from the defaults module (the
 // code-review-loop stage's resolved pin) — no pin literals.
@@ -87,30 +88,6 @@ test("the outcome flag rejects any outcome that is not a give-up, naming the val
   }
 });
 
-test("the wake-session helper delegates to the shared runSessionHelper and pins nothing", () => {
-  const source = readFileSync(new URL("./open-wake-session.mjs", import.meta.url), "utf8");
-  assert.match(source, /from\s+"\.\/launch-stage\.mjs"/);
-  assert.match(source, /\bparseIdFlags\b/);
-  assert.match(source, /\brunSessionHelper\b/); // the one shared route shell
-  assert.match(source, /\brunSessionCli\b/); // the one shared CLI boot
-  assert.match(source, /\bcreateLabeledSession\b/); // the route's create step
-  assert.match(source, /\bbuildWakePrompt\b/);
-  assert.match(source, /\bbuildWakeFallbackLines\b/);
-  assert.match(source, /import\s*{[^}]*\bstageKey\b[^}]*}\s*from\s*"\.\/env-defaults\.mjs"/); // the stage guard, from its real target
-  assert.match(source, /import\s*{[^}]*\brunSessionHelper\b[^}]*}\s*from\s*"\.\/launch-stage\.mjs"/); // the shared route shell stays shared
-  assert.doesNotMatch(source, /import\s*{[^}]*\bstageKey\b[^}]*}\s*from\s*"\.\/launch-stage\.mjs"/); // no pass-through route
-  assert.doesNotMatch(source, /\bresolveAgent\b/); // the wake resolves no agent (ADR-0019)
-  assert.doesNotMatch(source.replace(/\/\*[\s\S]*?\*\//g, ""), /DEV_ENV_AGENT_/); // and reads no per-stage agent variable
-  assert.match(source, /\bparseAgentFlag\b/); // the wrapper hands it the slot's Agent
-  assert.match(source, /\bparseOutcomeFlag\b/); // and the give-up route it took
-  assert.doesNotMatch(source, /\bresolve(?:Provider|Model|Effort|Key)\b/); // not model, effort, or provider
-  assert.doesNotMatch(source, /\bsession-config-option\b/); // the wake pins nothing, by decision
-  assert.doesNotMatch(source, /\breachApi\b/); // the shared shell owns the reach step now
-  assert.doesNotMatch(source, /\bisConnectionError\b/); // and the never-fallback guard
-  assert.doesNotMatch(source, /\bresolveIds\b/);
-  assert.doesNotMatch(source, /\breadKeplerApiBase\b/);
-});
-
 test("the full flow creates, renames, and sends the wake prompt verbatim", async () => {
   const { fetchImpl, calls } = mockAgentApi({ sessionId: "sess-wake" });
   const lines = [];
@@ -130,7 +107,7 @@ test("the full flow creates, renames, and sends the wake prompt verbatim", async
       url: "http://api.test/agent/sessions",
       method: "POST",
       body: {
-        adapterId: AGENT_COMMANDS.pi.adapterId,
+        adapterId: KEPLER_ADAPTERS.pi,
         worktreePath: "/work/tree",
         repoId: "r",
         worktreeId: "w",
@@ -301,7 +278,7 @@ test("with no id flags the create body reuses the chain-labeled anchor terminal'
   assert.equal(calls[0].method, "GET");
   const create = calls.find((call) => call.url.endsWith("/agent/sessions"));
   assert.deepEqual(create.body, {
-    adapterId: AGENT_COMMANDS.pi.adapterId,
+    adapterId: KEPLER_ADAPTERS.pi,
     worktreePath,
     repoId: "repo-chain",
     worktreeId: "worktree-chain",
@@ -321,7 +298,7 @@ test("the session create names the adapter of the --agent the wrapper hands the 
     }
   );
   const create = calls.find((call) => call.url.endsWith("/agent/sessions"));
-  assert.equal(create.body.adapterId, AGENT_COMMANDS.pi.adapterId);
+  assert.equal(create.body.adapterId, KEPLER_ADAPTERS.pi);
   assert.equal(create.body.model, undefined);
   assert.equal(create.body.effort, undefined);
   assert.equal(calls.some((call) => call.url.endsWith("/agent/session-config-option")), false);
@@ -340,7 +317,7 @@ for (const agent of ["codex", "claude-code", "grok-build", "opencode", "copilot"
       }
     );
     const create = calls.find((call) => call.url.endsWith("/agent/sessions"));
-    assert.equal(create.body.adapterId, AGENT_COMMANDS[agent].adapterId);
+    assert.equal(create.body.adapterId, KEPLER_ADAPTERS[agent]);
     assert.equal(create.body.model, undefined);
     assert.equal(create.body.effort, undefined);
     assert.equal(calls.some((call) => call.url.endsWith("/agent/session-config-option")), false);

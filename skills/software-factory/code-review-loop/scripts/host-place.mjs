@@ -1,17 +1,12 @@
 /**
- * host-place.mjs — which multiplexer is hosting this conversation, and the
- * one started-check every host uses.
+ * host-place.mjs — the host contract's shared place-text and CLI utilities.
  *
- * Detection order is the hosting process: hc when `HC_TERMINAL_ID` names a
- * terminal `hc get` accepts, otherwise Kepler when its host and port files
- * are readable, otherwise none. An injected `apiBase`, `dataDir`, or
- * `fetchImpl` selects Kepler before that check. An injected `host` is the
- * only host the call uses.
+ * Every multiplexer host fills the same contract (see host-registry.mjs); the
+ * started-check below is shared by the stage launch so each host polls its own
+ * read operation with the same sentinel rule and one relaunch.
  */
-import { readFileSync } from "node:fs";
-import { homedir } from "node:os";
-import { join } from "node:path";
-import { hcExec } from "./host-hc.mjs";
+import { realpathSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import {
   VERIFY_MAX_RELAUNCHES,
   VERIFY_POLL_INTERVAL_MS,
@@ -85,43 +80,6 @@ export function sleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-function keplerFilesReadable() {
-  try {
-    const dir = join(homedir(), ".kepler-server", "data");
-    const host = readFileSync(join(dir, "server.host"), "utf8").trim();
-    const port = readFileSync(join(dir, "server.port"), "utf8").trim();
-    return host !== "" && port !== "";
-  } catch {
-    return false;
-  }
-}
-
-/** `"hc"`, `"kepler"`, or `"none"` from the process that is already running. */
-export async function detectHost(env = process.env, deps = {}) {
-  const id = env?.HC_TERMINAL_ID;
-  if (id) {
-    try {
-      const got = await hcExec(["get", id, "--json"], deps);
-      if (got.status === 0) return "hc";
-    } catch {
-      // hc is not on PATH. Fall through to the next host.
-    }
-  }
-  const readable = deps.keplerReadable ? await deps.keplerReadable() : keplerFilesReadable();
-  return readable ? "kepler" : "none";
-}
-
-/**
- * The host for this call. Injected Kepler seams win before detection so a
- * suite running inside hc still records the Kepler transcript. An injected
- * `host` wins before both.
- */
-export async function chooseHost(deps = {}) {
-  if (deps.host) return "injected";
-  if (deps.apiBase !== undefined || deps.dataDir !== undefined || deps.fetchImpl !== undefined) return "kepler";
-  return detectHost(deps.env ?? process.env, deps);
-}
-
 /**
  * Poll `readPlaceText` for the standalone sentinel. On timeout, close the place,
  * open another, inject once, and poll again. The constants are 250 ms, 5000 ms,
@@ -174,5 +132,36 @@ export async function confirmStarted({
       current = await openPlace();
       await inject(current);
     }
+  }
+}
+
+/**
+ * The shared hard-error report for the session routes: the route's tool name
+ * and the error's message, plus the created session's id when the failure
+ * happened after the session existed — so nothing is lost silently.
+ */
+export function failureLines(toolName, error) {
+  const lines = [`${toolName}: ${error.message}`];
+  if (error.sessionId) {
+    lines.push(`${toolName}: session ${error.sessionId} was already created — terminate it or reuse it`);
+  }
+  return lines;
+}
+
+/**
+ * The shared CLI boot for the session routes: when the route module is the
+ * invoked script, run `main` and report a hard error through `failureLines`,
+ * so the catch shape exists once. `moduleUrl` is the route's own
+ * `import.meta.url` — this module's URL is never the invoked one.
+ */
+export function runSessionCli({ toolName, moduleUrl, main }) {
+  if (
+    process.argv[1] &&
+    realpathSync(fileURLToPath(moduleUrl)) === realpathSync(process.argv[1])
+  ) {
+    main().catch((error) => {
+      for (const line of failureLines(toolName, error)) console.error(line);
+      process.exitCode = 1;
+    });
   }
 }

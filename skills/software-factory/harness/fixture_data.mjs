@@ -16,7 +16,7 @@
  *
  * Plain ESM per ADR-0002, zero dependencies beyond Node.
  */
-import { AGENT_COMMANDS } from "../scripts/agent-commands.mjs";
+import { KEPLER_ADAPTERS } from "../scripts/host-kepler.mjs";
 import {
   DEFAULTS,
   LAUNCH_STAGES,
@@ -234,7 +234,7 @@ export const GRILL_SCENARIOS = {
       label: `chain #${FIXTURE.spec}: grill-with-spec`,
       model: DEFAULTS.stages.GRILL.model,
       effort: DEFAULTS.stages.GRILL.effort,
-      adapterId: AGENT_COMMANDS[providerAgent(DEFAULT_PROVIDER)].adapterId,
+      adapterId: KEPLER_ADAPTERS[providerAgent(DEFAULT_PROVIDER)],
     },
   },
   "provider-switch": {

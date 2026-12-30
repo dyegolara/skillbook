@@ -30,11 +30,9 @@ user which one — the spec issue, or the tracker issue at hand — before it
 pins the fixed point. The answer names the run's subject. Opening the next
 stage follows [ADR-0022](../../../docs/adr/0022-the-running-conversation-starts-the-next-assistant.md)
 and the §Handoff rules below — this conversation does not list conversations
-in the folder to derive ids. Mid-chain route launches pass no id flags; the
-pack helper anchors on the live chain anchor. On a standalone route, pass
-explicit `--repo-id/--worktree-id/--task-id` on the chosen launch only when
-the host attached them to this conversation; when the host supplied none, say
-here that the new conversation cannot be opened and stop after the handoff.
+in the folder to derive ids. The pack helper resolves the launch on the host.
+When the host cannot open the new conversation, say here that it cannot be
+opened and stop after the handoff.
 
 **Ponytail**: Ponytail is not used in this stage or in its Standards and Spec
 axis sub-agents.

@@ -36,14 +36,8 @@ Fresh start opens the place once the spec is published. Re-entry checks that
 the place is alive when the chain resumes. A live place on the worktree is
 reused.
 
-The repo, worktree, and task id triple has one resolution point, this helper.
-On a resume it reads the triple from the live status place. On a fresh chain
-that has the triple, it prints `CHAIN-IDS <repoId> <worktreeId> <taskId>`
-before it opens the place, so Fresh start step 4 can pass those values as
-`--repo-id`, `--worktree-id`, and `--task-id`. An empty resolution on that
-path exits non-zero before the echo, so empty values never reach the flags.
-A chain with no id triple opens the status place and prints no `CHAIN-IDS`
-line. With the spec issue number as `<spec>`, run:
+The helper opens the live status place on the worktree and reuses a live one.
+With the spec issue number as `<spec>`, run:
 
 ```bash
 node "<skill-dir>/scripts/open-status-place.mjs" <spec>
@@ -89,13 +83,10 @@ This conversation starts the Agent of the first filled Provider slot there,
 says here whether the start happened, and passes pointers only. Launch through
 the pack helper from the shared worktree. The launch starts on that slot; a
 program that fails before the stage has begun its work steps to the next filled
-slot, and the stage then runs as that slot's Agent. When step 3 prints
-`CHAIN-IDS <repoId> <worktreeId> <taskId>`, substitute those values and run
-the flagged command. When step 3 prints no triple, run the command with three
-positionals and no id flags. Run one of the two commands.
+slot, and the stage then runs as that slot's Agent. Run the launch command with
+three positionals and no id flags:
 
 ```bash
-node "<skill-dir>/scripts/launch-stage.mjs" dev-flow <spec> 'Run the dev-flow skill on spec issue #<spec> in this worktree: read ~/.claude/skills/dev-flow/SKILL.md or ~/.agents/skills/dev-flow/SKILL.md and follow it. Do not call the Skill tool for dev-flow. Read the handoff doc at <path> first.' --repo-id <repoId> --worktree-id <worktreeId> --task-id <taskId>
 node "<skill-dir>/scripts/launch-stage.mjs" dev-flow <spec> 'Run the dev-flow skill on spec issue #<spec> in this worktree: read ~/.claude/skills/dev-flow/SKILL.md or ~/.agents/skills/dev-flow/SKILL.md and follow it. Do not call the Skill tool for dev-flow. Read the handoff doc at <path> first.'
 ```
 

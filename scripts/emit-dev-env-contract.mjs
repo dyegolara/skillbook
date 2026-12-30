@@ -29,7 +29,7 @@
  *   providerKeyVars  `PROVIDER_KEY_VARS`, each Provider's documented Provider
  *                    key variable (no deprecated aliases: the alias is an
  *                    env-resolution detail, not a contract value)
- *   agentAdapters    each agent's Kepler adapter id, from `AGENT_COMMANDS`
+ *   agentAdapters    each agent's Kepler adapter id, from the Kepler host
  *   launchStages     `LAUNCH_STAGES`, the launch stage set and both spellings
  *   stages           every Stage in `DEFAULTS.stages` order: its key, launch
  *                    name (`null` for the grill stage), whether it is an
@@ -75,7 +75,7 @@ import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { AGENTS, AGENT_COMMANDS } from "../skills/software-factory/scripts/agent-commands.mjs";
+import { AGENTS } from "../skills/software-factory/scripts/agent-commands.mjs";
 import {
   DEFAULTS,
   LAUNCH_STAGES,
@@ -84,6 +84,7 @@ import {
   PROVIDER_KEY_VARS,
   PROVIDER_SLOTS,
 } from "../skills/software-factory/scripts/env-defaults.mjs";
+import { KEPLER_ADAPTERS } from "../skills/software-factory/scripts/host-kepler.mjs";
 
 /** The artifact's schema version; bump only on a breaking schema change. */
 export const CONTRACT_VERSION = 2;
@@ -207,12 +208,13 @@ export function buildContract(source) {
     providerSlots: PROVIDER_SLOTS.map((slot) => ({ ...slot })),
     agents: [...AGENTS],
     providerKeyVars: { ...PROVIDER_KEY_VARS },
-    // Every Agent that has a Kepler adapter. `hermes` has none, so a consumer
-    // can tell a launchable session from a Provider that cannot open one.
+    // Every Agent that has a Kepler adapter, read from the Kepler host.
+    // `hermes` has none, so a consumer can tell a launchable session from a
+    // Provider that cannot open one.
     agentAdapters: Object.fromEntries(
-      AGENTS.filter((agent) => AGENT_COMMANDS[agent].adapterId !== undefined).map((agent) => [
+      AGENTS.filter((agent) => KEPLER_ADAPTERS[agent] !== undefined).map((agent) => [
         agent,
-        AGENT_COMMANDS[agent].adapterId,
+        KEPLER_ADAPTERS[agent],
       ])
     ),
     launchStages: { ...LAUNCH_STAGES },

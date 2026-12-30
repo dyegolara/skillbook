@@ -22,7 +22,7 @@ import {
   piCommand,
   slotEnv,
 } from "./harness/fixture_data.mjs";
-import { runPinEnvironment } from "./scripts/launch-stage.mjs";
+import { runPinEnvironment } from "./scripts/chain-wrapper.mjs";
 import { withRunPinContext } from "./scripts/open-grill-session.mjs";
 import {
   injectedCommand,
