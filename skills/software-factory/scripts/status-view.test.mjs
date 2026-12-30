@@ -277,24 +277,28 @@ test("unreadable places and an unreadable place list are reported, not skipped",
   const wt = worktree();
   const bin = ghBin(wt.root);
   try {
+    const runner = async (argv) => {
+      if (argv[0] === "ls") {
+        return {
+          status: 0,
+          stdout: JSON.stringify({
+            terminals: [
+              { address: "t-review", cwd: wt.path, state: "live", labels: { title: "chain #55: code-review-loop" } },
+              { address: "t-dev", cwd: wt.path, state: "live", labels: { title: "chain #55: dev-flow" } },
+              { address: "t-status", cwd: wt.path, state: "live", labels: { title: "chain #55: status" } },
+            ],
+          }),
+        };
+      }
+      if (argv[0] === "read") {
+        if (argv[1] === "t-review") return { status: 1, stdout: "", stderr: "Timed out reading place text" };
+        return { status: 0, stdout: JSON.stringify({ text: "FAILED: chain #55 dev-flow gave up\n" }) };
+      }
+      return { status: 0, stdout: "{}" };
+    };
     const lines = await statusViewLines({
       spec: "55",
-      deps: {
-        host: {
-          name: "injected",
-          listPlaces: async () => [
-            { path: "injected", terminalId: "1", placeId: "1", label: "chain #55: code-review-loop" },
-            { path: "injected", terminalId: "2", placeId: "2", label: "chain #55: dev-flow" },
-            { path: "injected", terminalId: "3", placeId: "3", label: "chain #55: status" },
-          ],
-          readPlaceText: (place) => {
-            if (place.terminalId === "1") throw new Error("Timed out reading place text");
-            return "FAILED: chain #55 dev-flow gave up\n";
-          },
-        },
-        worktreePath: wt.path,
-        env: envWith(bin),
-      },
+      deps: { host: hcHost, hcRunner: runner, worktreePath: wt.path, env: envWith(bin) },
     });
     assert.match(
       viewText(lines),
@@ -304,7 +308,8 @@ test("unreadable places and an unreadable place list are reported, not skipped",
     const unreadableList = await statusViewLines({
       spec: "55",
       deps: {
-        host: { name: "injected", listPlaces: async () => { throw new Error("list failed"); } },
+        host: hcHost,
+        hcRunner: async (argv) => ({ status: 1, stdout: "", stderr: `${argv[0]} failed` }),
         worktreePath: wt.path,
         env: envWith(bin),
       },
@@ -325,23 +330,31 @@ test("the status view reads its places at the same time, so several silent ones 
     release = resolve;
   });
   try {
+    const runner = async (argv) => {
+      if (argv[0] === "ls") {
+        return {
+          status: 0,
+          stdout: JSON.stringify({
+            terminals: labels.map((label, index) => ({
+              address: `t-${index}`,
+              cwd: wt.path,
+              state: "live",
+              labels: { title: label },
+            })),
+          }),
+        };
+      }
+      if (argv[0] === "read") {
+        started += 1;
+        if (started === labels.length) release();
+        await barrier;
+        return { status: 0, stdout: JSON.stringify({ text: "FAILED: chain #55 read together\n" }) };
+      }
+      return { status: 0, stdout: "{}" };
+    };
     const lines = await statusViewLines({
       spec: "55",
-      deps: {
-        host: {
-          name: "injected",
-          listPlaces: async () =>
-            labels.map((label, index) => ({ path: "injected", terminalId: String(index), placeId: String(index), label })),
-          readPlaceText: async () => {
-            started += 1;
-            if (started === labels.length) release();
-            await barrier;
-            return "FAILED: chain #55 read together\n";
-          },
-        },
-        worktreePath: wt.path,
-        env: envWith(bin),
-      },
+      deps: { host: hcHost, hcRunner: runner, worktreePath: wt.path, env: envWith(bin) },
     });
     assert.match(
       viewText(lines),
