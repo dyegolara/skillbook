@@ -4,9 +4,9 @@
  */
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { pathToFileURL } from "node:url";
-import { specNumber } from "./chain-wrapper.mjs";
 import { chainFilesRelPath } from "./chain-files.mjs";
+import { specNumber } from "./chain-wrapper.mjs";
+import { parseFlag, runCli } from "./cli.mjs";
 
 export function stalledMarkerRelPath(spec) {
   return chainFilesRelPath(`stalled-${specNumber(spec)}.json`);
@@ -47,14 +47,6 @@ export function stalledMarkerStage({ worktreePath, spec, reason }) {
   return marker?.reason === reason && marker.stage ? marker.stage : null;
 }
 
-function parseFlag(argv, name) {
-  const index = argv.indexOf(name);
-  if (index === -1) return undefined;
-  const value = argv[index + 1];
-  if (value === undefined || value.startsWith("--")) return "";
-  return value;
-}
-
 export function main(argv = process.argv.slice(2)) {
   const command = argv[0];
   if (command !== "write") {
@@ -73,11 +65,4 @@ export function main(argv = process.argv.slice(2)) {
   process.stdout.write(`${path}\n`);
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  try {
-    main();
-  } catch (error) {
-    process.stderr.write(`${error.message}\n`);
-    process.exit(1);
-  }
-}
+runCli(import.meta.url, main);

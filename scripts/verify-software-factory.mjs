@@ -160,6 +160,7 @@ export const PACKAGED_HELPERS = [
   "chain-wrapper.mjs",
   "chain-files.mjs",
   "spec-number.mjs",
+  "cli.mjs",
   "host-registry.mjs",
   "host-place.mjs",
   "host-shared.mjs",
