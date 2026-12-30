@@ -3107,6 +3107,17 @@ test("checks a registry-added host module is packaged in every stage skill", () 
   );
 });
 
+test("size-checks a host module added by one registry import without editing a verifier list", () => {
+  const registryText = `${REGISTRY_SOURCE}\nimport { host as extraHost } from "./host-extra.mjs";\n`;
+  const pack = makeRepo({ registryText });
+  writeFileSync(join(pack, "scripts", "host-extra.mjs"), "export const extra = 1;\n".repeat(501));
+  assert.ok(
+    verify(pack).includes(
+      "skills/software-factory/scripts/host-extra.mjs: 501 lines of logic exceeds ADR-0002's 500"
+    )
+  );
+});
+
 test("rejects a multiplexer name in the pack README or GLOSSARY", () => {
   const readmeProblems = verify(
     makeRepo({ packReadmeText: `${packReadme}\nThe helper uses hc.\n` })

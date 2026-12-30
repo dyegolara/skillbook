@@ -1918,9 +1918,6 @@ const SIZED_MODULES = [
   ...MECHANISM_MODULES,
   "host-registry.mjs",
   "host-shared.mjs",
-  "host-hc.mjs",
-  "host-tmux.mjs",
-  "host-none.mjs",
   "kepler-ids.mjs",
   "open-status-place.mjs",
   "status-view.mjs",
@@ -1967,7 +1964,8 @@ function logicLineCount(text) {
 }
 
 function checkModuleSize(problems, packDir) {
-  for (const name of SIZED_MODULES) {
+  const sized = new Set([...SIZED_MODULES, ...registryHostModuleFiles(packDir)]);
+  for (const name of sized) {
     const path = join(packDir, "scripts", name);
     if (!existsSync(path)) continue;
     const count = logicLineCount(readFileSync(path, "utf8"));
