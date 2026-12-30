@@ -66,7 +66,11 @@ handoff.
    `--body-file`. Use the vocabulary in `GLOSSARY.md`. Evidence is the review
    report's clean result plus the test runs from the implementation; Merge
    Danger states whether the merge is a one-way or two-way door. The body must
-   include the **Deliberate shortcuts** section from step 3.
+   include the **Deliberate shortcuts** section from step 3. Read the spec
+   issue comments for ponytail miss comments whose fixed first line is
+   `Ponytail was not loaded in <stage>`; when one or more misses exist, name
+   those stages in the body. With no miss comment, the body says nothing about
+   ponytail.
 
 5. Finish the PR: use the branch's PR in whichever state it is — a branch
    that already has one never gets a second. Read it first:
