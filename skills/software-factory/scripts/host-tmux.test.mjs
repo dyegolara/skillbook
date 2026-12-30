@@ -13,6 +13,7 @@ import {
   host,
   tmuxExec,
   tmuxOnPath,
+  tmuxPlace,
   tmuxSessionName,
   tmuxWindowInfo,
 } from "./host-tmux.mjs";
@@ -448,6 +449,46 @@ test("the wake on tmux opens the place and prints the pause in the launching con
     "open-wake-session: resume with this exact command:",
     resumeCommand,
   ]);
+});
+
+test("the tmux place constructor builds one place record shape with the window fields plus path extras", () => {
+  const row = {
+    windowId: "%7",
+    paneId: "%8",
+    sessionName: "skillbook-chain-55",
+    windowName: "chain-55-dev-flow",
+    label: "chain #55: dev-flow",
+    worktreePath: "/work/tree",
+    paneTty: "/dev/pts/9",
+  };
+  assert.deepEqual(tmuxPlace(row), {
+    kind: "place",
+    placeId: "%7",
+    paneId: "%8",
+    sessionName: "skillbook-chain-55",
+    windowName: "chain-55-dev-flow",
+    label: "chain #55: dev-flow",
+    worktreePath: "/work/tree",
+  });
+  assert.deepEqual(
+    tmuxPlace(
+      { windowId: "%7", paneId: "%8", sessionName: "s", windowName: "w", label: "l", worktreePath: "/wt" },
+      { detachedSession: true, spec: "55", stage: "dev-flow" }
+    ),
+    {
+      kind: "place",
+      placeId: "%7",
+      paneId: "%8",
+      sessionName: "s",
+      windowName: "w",
+      label: "l",
+      worktreePath: "/wt",
+      detachedSession: true,
+      spec: "55",
+      stage: "dev-flow",
+    }
+  );
+  assert.equal("terminalId" in tmuxPlace(row), false);
 });
 
 test("the result line takes its attach command from tmuxReach, not a copied reach field", () => {
