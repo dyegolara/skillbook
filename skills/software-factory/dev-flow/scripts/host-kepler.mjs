@@ -15,9 +15,9 @@ import {
   firstUsableSlot,
   missingProviderError,
   shellQuote,
-  specNumber,
   stageProgramEnvironment,
 } from "./chain-wrapper.mjs";
+import { specNumber } from "./spec-number.mjs";
 import { isShellSafeToken, resolveEffort, resolveModel, resolveProviderSlots } from "./env-defaults.mjs";
 import {
   KEPLER_API_BASE_ENV,

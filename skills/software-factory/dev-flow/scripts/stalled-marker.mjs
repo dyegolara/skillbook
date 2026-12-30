@@ -5,8 +5,8 @@
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { chainFilesRelPath } from "./chain-files.mjs";
-import { specNumber } from "./chain-wrapper.mjs";
 import { parseFlag, runCli } from "./cli.mjs";
+import { specNumber } from "./spec-number.mjs";
 
 export function stalledMarkerRelPath(spec) {
   return chainFilesRelPath(`stalled-${specNumber(spec)}.json`);

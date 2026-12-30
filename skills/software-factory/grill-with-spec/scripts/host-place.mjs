@@ -16,9 +16,9 @@ import {
   VERIFY_POLL_INTERVAL_MS,
   VERIFY_TIMEOUT_MS,
   missingProviderError,
-  specNumber,
   stageLabel,
 } from "./chain-wrapper.mjs";
+import { specNumber } from "./spec-number.mjs";
 
 const SHELL_BASES = new Set(["bash", "sh", "zsh"]);
 const AGENT_BINARIES = new Set(Object.values(AGENT_COMMANDS).map((row) => row.binary));
