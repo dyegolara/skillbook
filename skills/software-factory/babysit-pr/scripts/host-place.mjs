@@ -261,25 +261,30 @@ function printedLines(text) {
     .map((line) => line.replace(/^\r+/, ""));
 }
 
+function failedMarker(text, spec) {
+  const prefix = `FAILED: chain #${specNumber(spec)} `;
+  let line = null;
+  for (const candidate of printedLines(text)) {
+    if (!candidate.startsWith(prefix)) continue;
+    line ??= candidate;
+    const match = /^([\w-]+) gave up\b/.exec(candidate.slice(prefix.length));
+    if (match) return { line: candidate, stage: match[1] };
+  }
+  return line === null ? null : { line, stage: null };
+}
+
 /**
  * True when `text` carries the wrapper's printed FAILED marker, not a quoted,
  * echoed or transcript copy: the marker opens the line after ANSI stripping,
  * as the wrapper's `printf` puts it.
  */
 export function hasFailedMarker(text, spec) {
-  const prefix = `FAILED: chain #${specNumber(spec)} `;
-  return printedLines(text).some((line) => line.startsWith(prefix));
+  return failedMarker(text, spec) !== null;
 }
 
 /** The stage named by a printed FAILED marker line for `spec`, or null. */
 export function printedFailedStage(text, spec) {
-  const prefix = `FAILED: chain #${specNumber(spec)} `;
-  for (const line of printedLines(text)) {
-    if (!line.startsWith(prefix)) continue;
-    const match = /^([\w-]+) gave up\b/.exec(line.slice(prefix.length));
-    if (match) return match[1];
-  }
-  return null;
+  return failedMarker(text, spec)?.stage ?? null;
 }
 
 /**
