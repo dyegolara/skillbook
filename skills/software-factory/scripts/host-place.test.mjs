@@ -12,6 +12,8 @@ import { openGrillSession } from "./open-grill-session.mjs";
 import { openWakeSession } from "./open-wake-session.mjs";
 import { main as openStatusPlaceMain, openStatusPlace } from "./open-status-place.mjs";
 import { host as noneHost } from "./host-none.mjs";
+import { preparePlaceName } from "./host-place.mjs";
+import { stalledMarkerPath } from "./stalled-marker.mjs";
 import { isolateEnv, ownTempRoot } from "../harness/isolated_env.mjs";
 import { writeFakeHc } from "../harness/fake-hc.mjs";
 import { fakeKeplerSocket } from "../harness/kepler_fake_ws.mjs";
@@ -88,6 +90,53 @@ function labelValues(argv) {
   }
   return values;
 }
+
+test("preparePlaceName returns the place name when no place holds it", async () => {
+  const name = await preparePlaceName({
+    label: "chain #55: dev-flow",
+    spec: "55",
+    stage: "dev-flow",
+    deps: { worktreePath: WORKTREE_PATH },
+    nameTakenError: (value) => `name_taken: ${value}`,
+    lookupPlace: async () => null,
+    freeBareShell: async () => assert.fail("free must not run without a holder"),
+  });
+  assert.equal(name, "chain-55-dev-flow");
+});
+
+test("preparePlaceName frees a bare shell, and writes a stalled marker then throws name_taken for a live agent", async () => {
+  const freed = [];
+  const base = {
+    label: "chain #55: dev-flow",
+    spec: "55",
+    stage: "dev-flow",
+    nameTakenError: (value) => `name_taken: ${value}`,
+  };
+  const freedName = await preparePlaceName({
+    ...base,
+    deps: { worktreePath: WORKTREE_PATH },
+    lookupPlace: async (name) => ({ name, foreground: { argv: ["bash"] } }),
+    freeBareShell: async (holder, name) => freed.push(`${holder.name}:${name}`),
+  });
+  assert.equal(freedName, "chain-55-dev-flow");
+  assert.deepEqual(freed, ["chain-55-dev-flow:chain-55-dev-flow"]);
+
+  const worktreePath = mkdtempSync(join(tmpdir(), "place-name-taken-"));
+  await assert.rejects(
+    () =>
+      preparePlaceName({
+        ...base,
+        deps: { worktreePath, stallResumeCommand: "resume the chain" },
+        lookupPlace: async () => ({ foreground: { argv: ["claude", "--model", "x"] } }),
+        freeBareShell: async () => assert.fail("free must not run for an agent"),
+      }),
+    /name_taken: chain-55-dev-flow/
+  );
+  const marker = JSON.parse(readFileSync(stalledMarkerPath(worktreePath, "55"), "utf8"));
+  assert.equal(marker.stage, "dev-flow");
+  assert.equal(marker.reason, "name_taken: chain-55-dev-flow");
+  assert.equal(marker.resumeCommand, "resume the chain");
+});
 
 test("open-status-place refuses an empty or non-numeric spec with its usage error", async () => {
   for (const argv of [[""], ["not-a-number"], ["42x"]]) {
