@@ -178,7 +178,7 @@ export const STAGE_PERMISSIONS = Object.freeze({
       ),
     ]),
     commands: Object.freeze([
-      NODE_HELPERS("pr-status.mjs", "launch-stage.mjs", "open-grill-session.mjs", "preflight.mjs"),
+      NODE_HELPERS("pr-status.mjs", "launch-stage.mjs", "open-grill-session.mjs", "stage-done.mjs", "preflight.mjs"),
       GIT_WRITE,
       GH_PR_WRITE,
       GH_ISSUE_CREATE,
