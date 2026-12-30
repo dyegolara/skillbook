@@ -899,9 +899,9 @@ test("the verification constants are the recorded choices: 250 ms poll, 5000 ms 
 
 test("the retry wrapper streams stage output while the program runs", () => {
   const wrapper = buildRetryWrapper("dev-flow", "55", "pointers", WORKTREE_PATH, WRAPPER_ENV);
-  assert.ok(wrapper.includes('eval "$chain_command" 2>&1 | tee "$chain_mix"'));
+  assert.ok(wrapper.includes('eval "$chain_env$chain_command" 2>&1 | tee "$chain_mix"'));
   assert.ok(wrapper.includes("chain_status=${PIPESTATUS[0]}"));
-  assert.ok(!wrapper.includes('eval "$chain_command" >"$chain_mix" 2>&1; chain_status=$?; cat "$chain_mix"'));
+  assert.ok(!wrapper.includes('eval "$chain_env$chain_command" >"$chain_mix" 2>&1; chain_status=$?; cat "$chain_mix"'));
 });
 
 test("the retry wrapper attempts the command 5 times with doubling sleeps over a 10-minute window", () => {
@@ -921,6 +921,108 @@ test("the pinned command sits inside the wrapper unchanged", () => {
     wrapper.includes(`chain_command=${shellQuote(buildStageCommand("dev-flow", "pointers", WRAPPER_ENV))}`),
     "the pinned command sits inside the slot's command unchanged"
   );
+});
+
+test("a Claude Code slot sets CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS=0 in the stage program's environment", () => {
+  const dir = mkdtempSync(join(tmpdir(), "launch-stage-claude-env-"));
+  const seen = join(dir, "seen.log");
+  writeStub(
+    dir,
+    "claude",
+    `#!/bin/sh
+printf '%s\\n' "\${CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS-UNSET}" > ${shellQuote(seen)}
+exit 0
+`
+  );
+  writeStub(dir, "sleep", "#!/bin/sh\nexit 0\n");
+  const env = isolateEnv({
+    ...process.env,
+    PATH: `${dir}:${process.env.PATH}`,
+    CHAIN_NODE: "node",
+    CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS: "caller-value",
+  });
+  try {
+    const result = runSlotWrapper(
+      "dev-flow",
+      "55",
+      "pointers",
+      env,
+      { DEV_ENV_PROVIDER: "anthropic", DEV_ENV_MODEL_DEV_FLOW: "anthropic/claude-opus-5" }
+    );
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(readFileSync(seen, "utf8").trim(), "0");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("a non-Claude-Code slot leaves CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS unchanged", () => {
+  const dir = mkdtempSync(join(tmpdir(), "launch-stage-non-claude-env-"));
+  const seen = join(dir, "seen.log");
+  writeStub(
+    dir,
+    "pi",
+    `#!/bin/sh
+printf '%s\\n' "\${CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS-UNSET}" > ${shellQuote(seen)}
+exit 0
+`
+  );
+  writeStub(dir, "sleep", "#!/bin/sh\nexit 0\n");
+  const env = isolateEnv({
+    ...process.env,
+    PATH: `${dir}:${process.env.PATH}`,
+    CHAIN_NODE: "node",
+    CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS: "caller-value",
+  });
+  try {
+    const result = runSlotWrapper("dev-flow", "55", "pointers", env, WRAPPER_ENV);
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(readFileSync(seen, "utf8").trim(), "caller-value");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("a Claude Code slot's print-mode wait ceiling does not leak to the next slot", () => {
+  const dir = mkdtempSync(join(tmpdir(), "launch-stage-claude-slot-isolation-"));
+  const log = join(dir, "events.log");
+  writeStub(
+    dir,
+    "claude",
+    `#!/bin/sh
+printf 'claude %s\\n' "\${CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS-UNSET}" >> ${shellQuote(log)}
+exit 1
+`
+  );
+  writeStub(
+    dir,
+    "pi",
+    `#!/bin/sh
+printf 'pi %s\\n' "\${CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS-UNSET}" >> ${shellQuote(log)}
+exit 0
+`
+  );
+  writeStub(dir, "sleep", "#!/bin/sh\nexit 0\n");
+  const env = isolateEnv({ ...process.env, PATH: `${dir}:${process.env.PATH}`, CHAIN_NODE: "node" });
+  try {
+    const result = runSlotWrapper(
+      "dev-flow",
+      "55",
+      "pointers",
+      env,
+      {
+        DEV_ENV_PROVIDER: "anthropic",
+        DEV_ENV_MODEL_DEV_FLOW: "anthropic/claude-opus-5",
+        DEV_ENV_PROVIDER_FALLBACK_1: "openrouter",
+        DEV_ENV_MODEL_FALLBACK_1_DEV_FLOW: "openrouter/one",
+      },
+      { workBegunSeconds: 60 }
+    );
+    assert.equal(result.status, 0, result.stderr);
+    assert.deepEqual(readFileSync(log, "utf8").trim().split("\n"), ["claude 0", "pi UNSET"]);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 test("the resume command re-enters the protected launch route from the worktree", () => {
@@ -2429,6 +2531,42 @@ test("the detached fallback creates the worktree chain files folder and quotes a
   assert.equal(calls.length, 1);
   assert.equal(calls[0][1][1], `nohup ${buildStageCommand("dev-flow", "pointers", LAUNCH_ENV)} > '${log}' 2>&1 &`);
   assert.equal(existsSync(dir), true, "the chain files folder is created before the spawn");
+});
+
+test("the detached fallback sets the print-mode wait ceiling only for a Claude Code slot", () => {
+  const root = mkdtempSync(join(tmpdir(), "launch-detached-env-"));
+  try {
+    const calls = [];
+    const spawnImpl = (...args) => {
+      calls.push(args);
+      return { unref() {} };
+    };
+    launchDetached({
+      stage: "dev-flow",
+      pointers: "pointers",
+      worktreePath: root,
+      spawnImpl,
+      env: {
+        DEV_ENV_PROVIDER: "anthropic",
+        DEV_ENV_MODEL_DEV_FLOW: "anthropic/claude-opus-5",
+      },
+    });
+    assert.equal(calls[0][2].env.CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS, "0");
+    launchDetached({
+      stage: "dev-flow",
+      pointers: "pointers",
+      worktreePath: root,
+      spawnImpl,
+      env: {
+        DEV_ENV_PROVIDER: "openrouter",
+        DEV_ENV_MODEL_DEV_FLOW: "openrouter/x",
+        CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS: "caller-value",
+      },
+    });
+    assert.equal(calls[1][2].env.CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS, "caller-value");
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
 });
 
 test("the detached fallback strips an alias-only provider key from the agent environment", async () => {

@@ -15,6 +15,7 @@ import {
   missingProviderError,
   shellQuote,
   specNumber,
+  stageProgramEnvironment,
 } from "./chain-wrapper.mjs";
 import { isShellSafeToken, resolveEffort, resolveModel, resolveProviderSlots } from "./env-defaults.mjs";
 import {
@@ -474,7 +475,7 @@ export function launchDetached({ stage, pointers, worktreePath, spawnImpl = spaw
   const child = spawnImpl("sh", ["-c", `nohup ${command} > ${logArg} 2>&1 &`], {
     detached: true,
     stdio: "ignore",
-    env: agentEnvironment(env),
+    env: { ...agentEnvironment(env), ...stageProgramEnvironment(slot.agent) },
   });
   child.unref?.();
   return { kind: "nohup", command, log };
