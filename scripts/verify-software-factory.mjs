@@ -1520,6 +1520,13 @@ function checkPonytailProse(problems, packDir, repoRoot) {
     if (!text.includes(PONYTAIL_NO_LOAD_PHRASE)) {
       problems.push(`${label}: ponytail prose omits "${PONYTAIL_NO_LOAD_PHRASE}"`);
     }
+    const offStageText = textWithoutImplementSpecLaunchPrompts(text);
+    if (offStageText.includes("PONYTAIL_SKILL_PATH")) {
+      problems.push(`${label}: must not load ponytail (references PONYTAIL_SKILL_PATH)`);
+    }
+    if (offStageText.includes(PONYTAIL_FIXED_PATH)) {
+      problems.push(`${label}: must not load ponytail (references ${PONYTAIL_FIXED_PATH})`);
+    }
     if (skill === "create-pr") {
       const normalized = text.replace(/\s+/g, " ");
       for (const phrase of PONYTAIL_CREATE_PR_REQUIRED) {

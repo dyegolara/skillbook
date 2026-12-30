@@ -2246,6 +2246,40 @@ test("rejects create-pr that does not report ponytail misses", () => {
   );
 });
 
+test("rejects create-pr that references the fixed ponytail path", () => {
+  const body = defaultSkillBody("create-pr").replace(
+    "This stage does not load ponytail.",
+    "This stage does not load ponytail. Read /opt/ponytail/.claude/skills/ponytail/SKILL.md and follow ponytail."
+  );
+  assert.notEqual(body, defaultSkillBody("create-pr"));
+  const problems = verify(makeRepo({ skillOverrides: { "create-pr": { body } } }));
+  assert.ok(
+    problems.some(
+      (problem) =>
+        problem ===
+        "skills/software-factory/create-pr/SKILL.md: must not load ponytail (references /opt/ponytail/.claude/skills/ponytail/SKILL.md)"
+    ),
+    problems.join("\n")
+  );
+});
+
+test("rejects create-pr that references PONYTAIL_SKILL_PATH", () => {
+  const body = defaultSkillBody("create-pr").replace(
+    "This stage does not load ponytail.",
+    "This stage does not load ponytail. Read PONYTAIL_SKILL_PATH when it names a file."
+  );
+  assert.notEqual(body, defaultSkillBody("create-pr"));
+  const problems = verify(makeRepo({ skillOverrides: { "create-pr": { body } } }));
+  assert.ok(
+    problems.some(
+      (problem) =>
+        problem ===
+        "skills/software-factory/create-pr/SKILL.md: must not load ponytail (references PONYTAIL_SKILL_PATH)"
+    ),
+    problems.join("\n")
+  );
+});
+
 test("rejects untangle-with-spec that references the fixed ponytail path", () => {
   const problems = verify(
     makeRepo({
