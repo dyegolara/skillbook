@@ -73,7 +73,7 @@ async function assertEndsClean(own) {
   assert.deepEqual(leftovers(own), CLEAN);
 }
 
-/** Names the flow a run must not finish before its test has acted (`flowReleased`); outside `own`, which must end empty. */
+/** Names the flow a run must not finish before its test has acted (`waitForFlowRelease`); outside `own`, which must end empty. */
 const holdFile = (own) => `${own}.hold`;
 
 /**
