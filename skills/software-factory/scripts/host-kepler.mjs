@@ -224,7 +224,7 @@ export async function findLabeledTerminal({ apiBase, fetchImpl = fetch, worktree
     kind: "api",
     worktreePath: entry.worktreePath,
     label: entry.label,
-    terminalId: entry.id,
+    placeId: entry.id,
   };
 }
 
@@ -246,7 +246,7 @@ async function listKeplerPlaces({ worktreePath, deps = {} }) {
   const terminals = (await requestJson(deps.fetchImpl ?? fetch, `${apiBase}/terminal/list`)) ?? [];
   return terminals
     .filter((e) => e && e.id && e.worktreePath === worktreePath && String(e.label ?? "").startsWith("chain #") && !e.exited && !e.closing)
-    .map((e) => ({ kind: "api", placeId: e.id, terminalId: e.id, label: String(e.label ?? ""), worktreePath: e.worktreePath, apiBase }));
+    .map((e) => ({ kind: "api", placeId: e.id, label: String(e.label ?? ""), worktreePath: e.worktreePath, apiBase }));
 }
 
 async function openKeplerPlace({
@@ -270,8 +270,7 @@ async function openKeplerPlace({
     return {
       kind: "api",
       label,
-      terminalId: existing.terminalId,
-      placeId: existing.terminalId,
+      placeId: existing.placeId,
       apiBase,
       reused: true,
     };
@@ -306,7 +305,6 @@ async function openKeplerPlace({
   return {
     kind: "api",
     label,
-    terminalId,
     placeId: terminalId,
     apiBase: reached.apiBase,
     reused: false,
@@ -338,14 +336,14 @@ async function sendKeplerText(place, text, deps = {}) {
   await requestJson(deps.fetchImpl ?? fetch, `${place.apiBase}/terminal/input`, {
     method: "POST",
     headers: { "content-type": "application/json" },
-    body: JSON.stringify({ terminalId: place.terminalId, input: text }),
+    body: JSON.stringify({ terminalId: place.placeId, input: text }),
   });
 }
 
 function readKeplerPlaceText(place, deps = {}) {
   return readTerminalPlaceText({
     apiBase: place.apiBase,
-    terminalId: place.terminalId,
+    terminalId: place.placeId,
     WebSocketImpl: deps.WebSocketImpl,
     timeoutMs: VERIFY_TIMEOUT_MS,
   });
@@ -355,7 +353,7 @@ async function closeKeplerPlace(place, deps = {}) {
   await requestJson(deps.fetchImpl ?? fetch, `${place.apiBase}/terminal/close`, {
     method: "POST",
     headers: { "content-type": "application/json" },
-    body: JSON.stringify({ terminalId: place.terminalId }),
+    body: JSON.stringify({ terminalId: place.placeId }),
   });
 }
 
@@ -412,8 +410,8 @@ function keplerResultLine(tool, result) {
   if (tool === "launch-stage" && result.kind === "api") {
     return [
       result.reused
-        ? `launch-stage: delivered ${result.label} into Kepler terminal ${result.terminalId}`
-        : `launch-stage: launched ${result.label} in Kepler terminal ${result.terminalId}`,
+        ? `launch-stage: delivered ${result.label} into Kepler terminal ${result.placeId}`
+        : `launch-stage: launched ${result.label} in Kepler terminal ${result.placeId}`,
     ];
   }
   if (tool === "launch-stage" && result.kind === "nohup") {

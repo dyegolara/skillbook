@@ -81,7 +81,7 @@ async function launchStageWithHost({ stage, spec, pointers, flags, deps = {} }) 
     ...confirmed,
     kind: confirmed.kind,
     label,
-    terminalId: confirmed.terminalId ?? confirmed.placeId ?? place.terminalId ?? place.placeId,
+    placeId: confirmed.placeId,
     reused,
   };
   const reach = host.reachPlace(confirmed) ?? host.reachPlace(place) ?? null;

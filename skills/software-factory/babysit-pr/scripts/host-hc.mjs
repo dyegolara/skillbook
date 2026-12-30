@@ -51,7 +51,6 @@ export async function findHcPlaceByTitle({ label, worktreePath, deps = {} }) {
   return {
     kind: "place",
     placeId: match.address,
-    terminalId: match.address,
     label,
     foreground,
     foregroundKind: classifyForeground(foreground),
@@ -71,7 +70,6 @@ async function listHcPlaces({ worktreePath, deps = {} }) {
     .map((entry) => ({
       kind: "place",
       placeId: entry.address,
-      terminalId: entry.address,
       label: entry.labels?.title ?? "",
       worktreePath: entry.cwd,
       foreground: entry.foreground ?? null,
@@ -197,7 +195,7 @@ export async function openHcPlace({ label, program, spec, stage, deps = {} }) {
   const body = JSON.parse(started.stdout || "{}");
   const placeId = body.address;
   if (!placeId) throw new Error("hc run returned no address");
-  return { kind: "place", placeId, terminalId: placeId, label, missingSpace: !space };
+  return { kind: "place", placeId, label, missingSpace: !space };
 }
 
 export async function hcSend(placeId, text, deps = {}) {
@@ -283,15 +281,15 @@ function hcResultLine(tool, result) {
   if (tool === "launch-stage" && result?.kind === "place") {
     lines.push(
       result.reused
-        ? `launch-stage: delivered ${result.label} into hc terminal ${result.terminalId}`
-        : `launch-stage: launched ${result.label} in hc terminal ${result.terminalId}`
+        ? `launch-stage: delivered ${result.label} into hc terminal ${result.placeId}`
+        : `launch-stage: launched ${result.label} in hc terminal ${result.placeId}`
     );
   }
   if (tool === "open-grill-session" && result?.kind === "place") {
     lines.push(
       result.delivered
-        ? `open-grill-session: delivered ${result.label} into hc terminal ${result.terminalId}`
-        : `open-grill-session: opened ${result.label} in hc terminal ${result.terminalId}`
+        ? `open-grill-session: delivered ${result.label} into hc terminal ${result.placeId}`
+        : `open-grill-session: opened ${result.label} in hc terminal ${result.placeId}`
     );
   }
   return lines;
@@ -306,9 +304,9 @@ export const host = Object.freeze({
   usable: async (deps) => (await hcDetectReason(deps)) !== null,
   validateArgs: () => {},
   openPlace: openHcContractPlace,
-  sendText: (place, text, deps = {}) => hcSend(place.placeId ?? place.terminalId, text, deps),
-  readPlaceText: (place, deps = {}) => hcRead(place.placeId ?? place.terminalId, deps),
-  close: (place, deps = {}) => hcClose(place.placeId ?? place.terminalId, deps),
+  sendText: (place, text, deps = {}) => hcSend(place.placeId, text, deps),
+  readPlaceText: (place, deps = {}) => hcRead(place.placeId, deps),
+  close: (place, deps = {}) => hcClose(place.placeId, deps),
   findPlaceByLabel: ({ label, worktreePath, deps = {} }) =>
     findHcPlaceByTitle({ label, worktreePath, deps }),
   listPlaces: listHcPlaces,

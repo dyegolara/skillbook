@@ -225,9 +225,11 @@ validate args, open a place, send text, read the place text, close, find by
 label, list places, report failed stages, free a finished place's name, open
 an interactive Agent, say how a person reaches a place and how to operate
 there, supply the place environment, its own result line, and any person-pause
-lines). The registry adds the multiplexer host to detection order; the
-multiplexer host's own ids, vocabulary and words stay inside its module and
-its `<name>-*` support modules. The verifier derives the multiplexer host
+lines). Every place record and place result carries the multiplexer host's id
+for the place in `placeId`; no second id field duplicates it, and result lines
+and callers read `placeId`. The registry adds the multiplexer host to detection
+order; the multiplexer host's own ids, vocabulary and words stay inside its
+module and its `<name>-*` support modules. The verifier derives the multiplexer host
 names, their packaged modules and `<name>-*` support modules from the registry
 imports. A multiplexer host name outside its own module, its support modules,
 the registry, this guide, its own notes, or the tests fails the verifier. The

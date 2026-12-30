@@ -126,6 +126,7 @@ test("openHcPlace runs after a bare shell was freed", async () => {
     },
   });
   assert.equal(place.placeId, "t2");
+  assert.equal("terminalId" in place, false);
 });
 
 test("deliverHcGrillSession frees a bare-shell grill then opens a new one", async () => {

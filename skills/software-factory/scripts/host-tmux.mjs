@@ -179,7 +179,6 @@ async function placeFromRow(row, deps = {}) {
   return {
     kind: "place",
     placeId: row.windowId,
-    terminalId: row.windowId,
     paneId: row.paneId,
     sessionName: row.sessionName,
     windowName: row.windowName,
@@ -234,7 +233,7 @@ export async function waitUntilTmuxWindowGone(windowId, deps = {}, { timeoutMs =
 }
 
 async function freeBareShellWindow(windowId, deps = {}) {
-  await sendTmuxText({ placeId: windowId, terminalId: windowId }, "exit", deps);
+  await sendTmuxText({ placeId: windowId }, "exit", deps);
   await waitUntilTmuxWindowGone(windowId, deps);
 }
 
@@ -290,7 +289,6 @@ async function openTmuxPlace({ kind, label, spec, stage, existing, worktreePath,
   return {
     kind: "place",
     placeId: created.windowId,
-    terminalId: created.windowId,
     paneId: created.paneId,
     sessionName,
     windowName,
@@ -303,7 +301,7 @@ async function openTmuxPlace({ kind, label, spec, stage, existing, worktreePath,
 }
 
 export async function sendTmuxText(place, text, deps = {}) {
-  const target = place.paneId ?? place.terminalId ?? place.placeId;
+  const target = place.paneId ?? place.placeId;
   const line = String(text).replace(/\r?\n$/, "");
   if (line !== "") {
     await tmuxMust(["send-keys", "-t", target, "-l", "--", line], deps, "tmux send-keys");
@@ -312,13 +310,13 @@ export async function sendTmuxText(place, text, deps = {}) {
 }
 
 export async function readTmuxPlaceText(place, deps = {}) {
-  const target = place.paneId ?? place.terminalId ?? place.placeId;
+  const target = place.paneId ?? place.placeId;
   const got = await tmuxMust(["capture-pane", "-p", "-J", "-S", "-", "-t", target], deps, "tmux capture-pane");
   return got.stdout;
 }
 
 export async function closeTmuxPlace(place, deps = {}) {
-  const target = place.placeId ?? place.terminalId;
+  const target = place.placeId;
   await tmuxMust(["kill-window", "-t", target], deps, "tmux kill-window");
 }
 
@@ -338,7 +336,6 @@ async function listTmuxPlaces({ worktreePath, deps = {} }) {
     .map((row) => ({
       kind: "place",
       placeId: row.windowId,
-      terminalId: row.windowId,
       paneId: row.paneId,
       sessionName: row.sessionName,
       windowName: row.windowName,
@@ -404,7 +401,7 @@ function tmuxResultLine(tool, result) {
   const reach = tmuxReach(result);
   const suffix = reach ? `; attach with ${reach}` : "";
   const windowName = result.windowName ?? placeName(result.label);
-  const windowRef = `${windowName} (${result.terminalId})`;
+  const windowRef = `${windowName} (${result.placeId})`;
   if (tool === "launch-stage") {
     return [
       result.reused

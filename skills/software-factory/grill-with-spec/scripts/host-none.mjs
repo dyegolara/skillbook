@@ -105,7 +105,6 @@ async function openNonePlace({ kind, label, worktreePath, statusCommand, deps = 
     kind: "none",
     label,
     placeId: logPath,
-    terminalId: logPath,
     logPath,
     log: logPath,
     worktreePath: worktree,

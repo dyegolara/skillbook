@@ -18,9 +18,11 @@
  * session), `nohup` (a detached launch), `none` (no place), `pause` (the grill
  * could not open), or `fallback` (the wake could not open). The launch helper
  * returns a `nohup` result without injection or confirmation; the status
- * helper sends its loop only for `place` or `api`. Multiplexer hosts may add
- * their own fields for their `resultLine`; the launch helper adds `reach` from
- * the multiplexer host's `reachPlace`.
+ * helper sends its loop only for `place` or `api`. Every place record and
+ * place result carries the multiplexer host's id for that place in `placeId`;
+ * no second id field duplicates it, and result lines and callers read
+ * `placeId`. Multiplexer hosts may add their own fields for their `resultLine`;
+ * the launch helper adds `reach` from the multiplexer host's `reachPlace`.
  */
 import { host as hcHost } from "./host-hc.mjs";
 import { host as tmuxHost } from "./host-tmux.mjs";

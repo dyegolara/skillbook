@@ -78,7 +78,9 @@ The operations every multiplexer host fills, listed in
 `freeFinishedPlaceName`, `openAgent`, `reachPlace`, `reachGuidance`,
 `operateGuidance`, `placeEnv`, `resultLine`, and `pauseLines`. A multiplexer
 host may add extension operations; adding a multiplexer host is one module
-that fills the listed operations plus one registry entry.
+that fills the listed operations plus one registry entry. Every place record
+and place result carries the multiplexer host's id for the place in `placeId`,
+with no second id field.
 
 **Environment**:
 Where an agent that runs the chain lives: which multiplexer host it has,
