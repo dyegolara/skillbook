@@ -125,7 +125,7 @@ The host-specific API notes live in the pack's `docs/` folder.
 
 ### Answering a pause
 
-A decision-forcing finding creates an opencode session labelled
+A decision-forcing finding creates a session labelled
 `chain #<spec>: grill-with-spec` on the task, on the first filled Provider
 slot's Agent, pinned to the grill model and effort, and leaves it unread on the
 maintainer's task. A wake creates an unread session on the task on the Agent of
