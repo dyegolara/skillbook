@@ -46,9 +46,10 @@ The long form — one section per environment, the pack install commands, the mi
 
 ## Chain rules
 
-- Sub-agents run headless inside their stage's terminal, on the Agent of the
-  slot their stage launched with and carrying that slot's pin — one terminal
-  per stage, none per sub-agent.
+- Sub-agents run in the foreground inside their stage's terminal, on the Agent
+  of the slot their stage launched with and carrying that slot's pin — one
+  terminal per stage, none per sub-agent. The coordinator's turn does not end
+  while a sub-agent is running.
 
 ## Process
 
@@ -185,9 +186,10 @@ The chain's rules apply at this stage and every later one:
   runs at its own default effort (ADR-0019). The `opencode` row has no effort
   flag either, but its emitted model id is a surface: the Effort rides
   `--model provider/model#variant` (ADR-0011).
-- Sub-agents run headless inside their stage's terminal, on the Agent of the
-  slot their stage launched with and carrying that slot's pin — one terminal
-  per stage, none per sub-agent.
+- Sub-agents run in the foreground inside their stage's terminal, on the Agent
+  of the slot their stage launched with and carrying that slot's pin — one
+  terminal per stage, none per sub-agent. The coordinator's turn does not end
+  while a sub-agent is running.
 - Every stage shares one git worktree.
 
 [ADR-0006](../../../docs/adr/0006-chain-skills-cross-model-handoffs.md) is the

@@ -115,6 +115,19 @@ export function buildStageCommand(stage, pointers, env = process.env) {
 }
 
 /**
+ * The extra environment a stage program needs for its Agent. Claude Code's
+ * print mode stops background tasks after ten minutes unless
+ * CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS is zero, so a Claude Code slot's
+ * program gets it set to zero. Other Agents carry no extra variables and
+ * their launches stay unchanged. The retry wrapper applies this to the slot's
+ * command and the detached fallback passes it in the spawned child's
+ * environment.
+ */
+export function stageProgramEnvironment(agent) {
+  return agent === "claude-code" ? { CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS: "0" } : {};
+}
+
+/**
  * The retry wrapper's parameters: five attempts with a doubling backoff whose
  * four sleeps sum to 600 seconds — a ten-minute give-up window. Explicit, not
  * jittered, so a stage launch is deterministic. The retry loop runs on one
@@ -320,9 +333,13 @@ export function buildRetryWrapper(
   const cases = slots
     .map((slot, index) => {
       const command = slot.problem ? "" : buildSlotCommand(slot, pointers);
+      const environment = slot.problem
+        ? ""
+        : shellEnvironmentAssignments(stageProgramEnvironment(slot.agent), { omitEmpty: true });
       return (
         `${index + 1}) chain_provider=${shellQuote(slot.provider)}; ` +
         `chain_agent=${shellQuote(slot.agent)}; ` +
+        `chain_env=${shellQuote(environment ? `${environment} ` : "")}; ` +
         `chain_command=${shellQuote(command)}; ` +
         `chain_problem=${shellQuote(slot.problem ?? "")};;`
       );
@@ -360,7 +377,7 @@ export function buildRetryWrapper(
     `chain_attempt=1; while [ "$chain_attempt" -le ${RETRY_ATTEMPTS} ]; do ` +
     "chain_started=$(date +%s); " +
     'chain_mix=$(mktemp "${TMPDIR:-/tmp}/skillbook-chain.XXXXXX"); ' +
-    'set -o pipefail; eval "$chain_command" 2>&1 | tee "$chain_mix"; chain_status=${PIPESTATUS[0]}; ' +
+    'set -o pipefail; eval "$chain_env$chain_command" 2>&1 | tee "$chain_mix"; chain_status=${PIPESTATUS[0]}; ' +
     // Exit 0 is success whatever the output says: a second run could commit twice.
     `[ "$chain_status" -eq 0 ] && { rm -f "$chain_mix"; chain_outcome=$chain_success; break; }; ` +
     `chain_limit=$(${nodeBin} ${usageLimitCli} classify --agent "$chain_agent" <"$chain_mix"); rm -f "$chain_mix"; ` +
@@ -373,7 +390,7 @@ export function buildRetryWrapper(
     `chain_until=$(${nodeBin} -e 'process.stdout.write(new Date(Date.now()+Number(process.argv[1])*1000).toISOString())' "$chain_sleep"); ` +
     `printf '%s\\n' "WAITING: chain #${spec} ${stage} on $chain_provider usage limit until $chain_until"; ` +
     '${CHAIN_SLEEP:-sleep} "$chain_sleep"; chain_waited=$((chain_waited + chain_sleep)); ' +
-    'chain_mix=$(mktemp "${TMPDIR:-/tmp}/skillbook-chain.XXXXXX"); set -o pipefail; eval "$chain_command" 2>&1 | tee "$chain_mix"; chain_status=${PIPESTATUS[0]}; ' +
+    'chain_mix=$(mktemp "${TMPDIR:-/tmp}/skillbook-chain.XXXXXX"); set -o pipefail; eval "$chain_env$chain_command" 2>&1 | tee "$chain_mix"; chain_status=${PIPESTATUS[0]}; ' +
     `[ "$chain_status" -eq 0 ] && { rm -f "$chain_mix"; chain_outcome=$chain_success; break 2; }; ` +
     `chain_limit=$(${nodeBin} ${usageLimitCli} classify --agent "$chain_agent" <"$chain_mix"); rm -f "$chain_mix"; ` +
     'echo "$chain_limit" | grep -q \'"limit":true\' || { chain_reason="exited $chain_status after usage-limit wait"; break; }; ' +

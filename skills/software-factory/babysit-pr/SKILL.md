@@ -90,7 +90,7 @@ Always react through the chain, on the project's dev-server:
   for `handoff-step`, then launch implement-spec from the shared worktree:
 
   ```bash
-  node "<skill-dir>/scripts/launch-stage.mjs" implement-spec <spec> 'Run the implement-spec skill in this worktree for spec #<n>: read ~/.claude/skills/implement-spec/SKILL.md or ~/.agents/skills/implement-spec/SKILL.md and follow it. Do not call the Skill tool for implement-spec. Read PONYTAIL_SKILL_PATH when it points at a file and follow that skill at level full for the whole stage; when unset or not a file, continue without ponytail and say in the report that ponytail was not loaded; the stage must not fail for that reason. Pass the same instruction to every implementer sub-agent you start. Read the handoff doc at <path> and the fix ticket #<ticket> for the CI failure on PR <url>.'
+  node "<skill-dir>/scripts/launch-stage.mjs" implement-spec <spec> 'Run the implement-spec skill in this worktree for spec #<n>: read ~/.claude/skills/implement-spec/SKILL.md or ~/.agents/skills/implement-spec/SKILL.md and follow it. Do not call the Skill tool for implement-spec. Read PONYTAIL_SKILL_PATH when it points at a file and follow that skill at level full for the whole stage; when unset or not a file, continue without ponytail and say in the report that ponytail was not loaded; the stage must not fail for that reason. Pass the same instruction to every implementer sub-agent you start. Run sub-agents in the foreground; the coordinator does not end its turn while a sub-agent is running. Read the handoff doc at <path> and the fix ticket #<ticket> for the CI failure on PR <url>.'
   ```
 
   When the fix is implemented, hand off with `handoff-step` and launch
@@ -206,9 +206,10 @@ The chain's rules apply at this stage and every later one:
   runs at its own default effort (ADR-0019). The `opencode` row has no effort
   flag either, but its emitted model id is a surface: the Effort rides
   `--model provider/model#variant` (ADR-0011).
-- Sub-agents run headless inside their stage's terminal, on the Agent of the
-  slot their stage launched with and carrying that slot's pin — one terminal
-  per stage, none per sub-agent.
+- Sub-agents run in the foreground inside their stage's terminal, on the Agent
+  of the slot their stage launched with and carrying that slot's pin — one
+  terminal per stage, none per sub-agent. The coordinator's turn does not end
+  while a sub-agent is running.
 - Every stage shares one git worktree.
 
 [ADR-0006](../../../docs/adr/0006-chain-skills-cross-model-handoffs.md) is the
