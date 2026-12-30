@@ -22,17 +22,27 @@ export function extractGrillHandoffPath(prompt) {
   return extractHandoffPath(prompt) ?? undefined;
 }
 
-/** The exact resume command for a paused grill: this helper, prompt, pins and worktree. */
-export function buildGrillResumeCommand({ spec, prompt, worktreePath, env = process.env }) {
-  const assignments = Object.entries(runPinEnvironment(env))
+/** The allowlisted run pins as one `NAME='value'` assignment string. */
+function pinAssignments(pins) {
+  return Object.entries(pins)
     .map(([name, value]) => `${name}=${shellQuote(value)}`)
     .join(" ");
+}
+
+/** The resume-command prefix: worktree, run-pin exports and this helper. */
+function resumeCommandPrefix({ worktreePath, env = process.env }) {
+  const assignments = pinAssignments(runPinEnvironment(env));
   const script = fileURLToPath(new URL("./open-grill-session.mjs", import.meta.url));
   return (
     `cd ${shellQuote(worktreePath)} && ` +
     `${assignments ? `export ${assignments} && ` : ""}` +
-    `node ${shellQuote(script)} ${spec} ${shellQuote(prompt)}`
+    `node ${shellQuote(script)}`
   );
+}
+
+/** The exact resume command for a paused grill: this helper, prompt, pins and worktree. */
+export function buildGrillResumeCommand({ spec, prompt, worktreePath, env = process.env }) {
+  return `${resumeCommandPrefix({ worktreePath, env })} ${spec} ${shellQuote(prompt)}`;
 }
 
 /** Stall-marker fields for a grill name collision during launch. */
@@ -45,24 +55,17 @@ export function grillStallMarkerDeps({ spec, prompt, worktreePath, env = process
   }
   const handoffPath = extractGrillHandoffPath(prompt);
   if (handoffPath) return { stallHandoffPath: handoffPath };
-  const assignments = Object.entries(runPinEnvironment(env))
-    .map(([name, value]) => `${name}=${shellQuote(value)}`)
-    .join(" ");
-  const script = fileURLToPath(new URL("./open-grill-session.mjs", import.meta.url));
   return {
     stallResumeCommand:
-      `cd ${shellQuote(worktreePath)} && ` +
-      `${assignments ? `export ${assignments} && ` : ""}` +
-      `node ${shellQuote(script)} ${spec} '<re-entry prompt from the stalled code-review-loop output>'`,
+      `${resumeCommandPrefix({ worktreePath, env })} ` +
+      `${spec} '<re-entry prompt from the stalled code-review-loop output>'`,
   };
 }
 
 /** Add only the allowlisted, non-secret run pins to a grill re-entry prompt. */
 export function withRunPinContext(prompt, env = process.env) {
   const pins = runPinEnvironment(env);
-  const assignments = Object.entries(pins)
-    .map(([name, value]) => `${name}=${shellQuote(value)}`)
-    .join(" ");
+  const assignments = pinAssignments(pins);
   return (
     `${prompt}\n\n` +
     "Run pin configuration for this chain (empty values intentionally select shared defaults):\n" +
