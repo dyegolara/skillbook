@@ -53,9 +53,11 @@ export function placeName(label) {
 /**
  * Classify a foreground process by its argv (ADR-0025): a bare shell has no
  * argument and no agent; a launch script is a shell running one; an agent is
- * one of the roster's binaries; anything else is blocked.
+ * one of the roster's binaries; anything else is blocked. A foreground that
+ * could not be confirmed (`confirmed: false`) is blocked too.
  */
 export function classifyForeground(foreground) {
+  if (foreground?.confirmed === false) return "blocked";
   const argv = Array.isArray(foreground?.argv) ? foreground.argv : [];
   if (argv.some((part) => LAUNCH_SCRIPT.test(String(part)))) return "launch";
   const base = basename(String(argv[0] ?? ""));
