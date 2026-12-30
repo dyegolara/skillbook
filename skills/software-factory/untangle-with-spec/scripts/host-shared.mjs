@@ -8,6 +8,9 @@ import { spawn } from "node:child_process";
 import { realpathSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 
+/** The environment variable name that forces a multiplexer host. */
+export const HOST_ENV_VAR = "SKILLBOOK_HOST";
+
 /**
  * Run a command and collect its status and output. A multiplexer host or
  * fixture runner injected through `runner` replaces the real process; `env` is

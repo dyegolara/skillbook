@@ -10,7 +10,7 @@ import { join, relative } from "node:path";
 import { agentEnvironment, specNumber } from "./chain-wrapper.mjs";
 import { chainFilesDir, chainFilesRelPath } from "./chain-files.mjs";
 import { hasFailedMarker, stripAnsi } from "./host-place.mjs";
-import { keepFinishedPlaceName, personPauseLines } from "./host-shared.mjs";
+import { HOST_ENV_VAR, keepFinishedPlaceName, personPauseLines } from "./host-shared.mjs";
 
 /**
  * Where none stage logs live: a stage-logs folder under the shared worktree's
@@ -172,7 +172,7 @@ export const host = Object.freeze({
     `No multiplexer hosts this conversation: stages run detached with logs under ${chainFilesRelPath("stage-logs")}; a decision-forcing pause or wake prints in the launching conversation with the resume command.`,
   operateGuidance: () =>
     "Run launch, status, grill and wake helpers from the shared worktree; stages run detached, and pauses and wakes print here with the exact resume command.",
-  placeEnv: () => ({ SKILLBOOK_HOST: "none" }),
+  placeEnv: () => ({ [HOST_ENV_VAR]: "none" }),
   resultLine: noneResultLine,
   pauseLines: (context) => personPauseLines(context),
 });

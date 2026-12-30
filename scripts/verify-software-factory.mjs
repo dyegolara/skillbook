@@ -1640,11 +1640,17 @@ function relativeImportTargets(text) {
 }
 
 function registryHostModulesFromText(text) {
-  return [
-    ...new Set(
-      relativeImportTargets(text).filter((file) => /^host-[a-z0-9-]+\.mjs$/i.test(file))
-    ),
-  ];
+  const files = new Set();
+  for (const match of String(text).matchAll(
+    /import\s*\{([^}]+)\}\s*from\s+["']\.\/(host-[a-z0-9-]+\.mjs)["']/gi
+  )) {
+    const bindings = match[1]
+      .split(",")
+      .map((specifier) => specifier.trim().split(/\s+as\s+/i)[0]);
+    if (!bindings.includes("host")) continue;
+    files.add(match[2]);
+  }
+  return [...files];
 }
 
 /** The multiplexer host name a registry-imported host module filename gives. */

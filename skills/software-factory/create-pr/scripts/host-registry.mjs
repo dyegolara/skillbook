@@ -26,6 +26,7 @@ import { host as hcHost } from "./host-hc.mjs";
 import { host as tmuxHost } from "./host-tmux.mjs";
 import { host as keplerHost } from "./host-kepler.mjs";
 import { host as noneHost } from "./host-none.mjs";
+import { HOST_ENV_VAR } from "./host-shared.mjs";
 
 /** The multiplexer hosts in automatic detection order. */
 export const HOSTS = Object.freeze([hcHost, tmuxHost, keplerHost, noneHost]);
@@ -54,7 +55,7 @@ export const HOST_CONTRACT_OPERATIONS = Object.freeze([
   "pauseLines",
 ]);
 
-export const HOST_ENV_VAR = "SKILLBOOK_HOST";
+export { HOST_ENV_VAR };
 
 export function hostByName(name) {
   return HOSTS.find((host) => host.name === name) ?? null;
