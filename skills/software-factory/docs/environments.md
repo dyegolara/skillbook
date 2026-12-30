@@ -214,17 +214,20 @@ stage logs and stalled markers as well unless the worktree or branch is pushed.
 A new multiplexer host is one module that fills the host contract plus one
 registry entry in `skills/software-factory/scripts/host-registry.mjs`. The
 module lives beside the other hosts under `skills/software-factory/scripts/`
-and implements the contract operations (detect and say why, open a place, send
-text, read the place text, close, find by label, list places, free a finished
-place's name, open an interactive Agent, say how a person reaches a place and
-how to operate there, supply the place environment, its own result line, and
-any person-pause lines). The registry adds the host to detection order; the
-host's own ids, vocabulary and words stay inside its module. A host name
-outside its own module, the registry, this guide/host notes and the tests fails
-the verifier. The conformance test runs against every registered host; a new
-host must pass it, the contract flows, and the tmux-style real-program checks
-where applicable. Add the host section to this guide and keep the host's API
-notes in `skills/software-factory/docs/`.
+and implements every operation in `HOST_CONTRACT_OPERATIONS` (detect and say
+why, installed reason, usable, validate args, open a place, send text, read
+the place text, close, find by label, list places, report failed stages, free a
+finished place's name, open an interactive Agent, say how a person reaches a
+place and how to operate there, supply the place environment, its own result
+line, and any person-pause lines). The registry adds the host to detection
+order; the host's own ids, vocabulary and words stay inside its module and its
+`<name>-*` support modules. The verifier derives the host names and packaged
+host modules from the registry imports. A host name outside its own module and
+support modules, the registry, this guide/host notes and the tests fails the
+verifier. The conformance test runs against every registered host; a new host
+must pass it, the contract flows, and the tmux-style real-program checks where
+applicable. Add the host section to this guide and keep the host's API notes in
+`skills/software-factory/docs/`.
 
 ## Permissions
 

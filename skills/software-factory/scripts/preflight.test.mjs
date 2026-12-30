@@ -18,7 +18,7 @@ import { AGENT_COMMANDS } from "./agent-commands.mjs";
 import { DEFAULTS } from "./env-defaults.mjs";
 import { host as noneHost } from "./host-none.mjs";
 import { launchStage } from "./launch-stage.mjs";
-import { CHAIN_PACKS, SKILLS_INSTALL_FLAGS } from "./preflight.mjs";
+import { CHAIN_PACKS, SKILLS_INSTALL_FLAGS, STAGE_LABELS } from "./preflight.mjs";
 import {
   CLAUDE_CODE_DENY,
   STAGE_PERMISSIONS,
@@ -74,7 +74,7 @@ function writeFakeGh(bin, logPath, mode = "ok") {
   }
   writeExecutable(
     join(bin, "gh"),
-    `#!/bin/sh\n${log}if [ "$*" != "issue list --limit 1 --json number" ]; then\n  printf '%s\\n' "unexpected arguments: $*" >&2\n  exit 2\nfi\nprintf '%s\\n' '[]'\nexit 0\n`
+    `#!/bin/sh\n${log}if [ "$*" != "issue list --state open --limit 1 --json number,state,title,parent" ]; then\n  printf '%s\\n' "unexpected arguments: $*" >&2\n  exit 2\nfi\nprintf '%s\\n' '[]'\nexit 0\n`
   );
 }
 
@@ -175,7 +175,10 @@ test("a prepared environment passes preflight and prints every section", () => {
     assert.ok(pack.installCommand.includes(SKILLS_INSTALL_FLAGS));
   }
   assert.match(out, /-- chain files:\nfolder: .*\.scratch\/software-factory\nwritable: yes/);
-  assert.match(out, /gh: working — gh issue list --limit 1 --json number returned 0 issue\(s\)/);
+  assert.match(
+    out,
+    /gh: working — gh issue list --state open --limit 1 --json number,state,title,parent returned 0 issue\(s\)/
+  );
   assert.ok(out.includes(renderPermissionsTable()));
   assert.ok(out.includes(renderClaudeCodeSettings()));
   assert.match(out, /Claude Code only/);
@@ -183,7 +186,7 @@ test("a prepared environment passes preflight and prints every section", () => {
   assertNoAgentExecuted(fx);
   assert.equal(
     readFileSync(fx.ghLog, "utf8").trim(),
-    `${realpathSync(fx.worktree)}|issue list --limit 1 --json number`,
+    `${realpathSync(fx.worktree)}|issue list --state open --limit 1 --json number,state,title,parent`,
     "gh runs the read-only issue list command from the worktree"
   );
 });
@@ -295,7 +298,7 @@ test("missing, unauthenticated or failing gh is reported; working gh is reported
     parseMissing(badGh.stdout).some(
       (entry) =>
         entry.includes("gh") &&
-        entry.includes("gh issue list --limit 1 --json number exited 1") &&
+        entry.includes("gh issue list --state open --limit 1 --json number,state,title,parent exited 1") &&
         entry.includes("not logged in")
     )
   );
@@ -389,6 +392,7 @@ test("per-stage Provider orders fill only that stage and mark the others", () =>
 
 test("permissions table and Claude Code settings are generated from the one source module", () => {
   assert.deepEqual(Object.keys(STAGE_PERMISSIONS), Object.keys(DEFAULTS.stages));
+  assert.deepEqual(STAGE_LABELS, Object.fromEntries(Object.entries(STAGE_PERMISSIONS).map(([stage, row]) => [stage, row.label])));
   const table = renderPermissionsTable();
   assert.match(table, /\| Stage \| Reads outside the repo \| Commands \| Writes \|/);
   const allow = new Set();

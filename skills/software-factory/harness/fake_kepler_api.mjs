@@ -173,13 +173,17 @@ function runAcpTurn(adapterId, { cwd, prompt }, env) {
  * `execute` runs injected scripts and prompted agents with `terminalEnv`.
  * A typed loop's pass is ended after `passTimeoutMs`, and by `close`.
  *
- * @param {{ terminalId?: string, sessionId?: string, anchor?: Object|null, terminalEnv?: Object, execute?: boolean, passTimeoutMs?: number, replayFor?: (scrollback: string) => string }} options
+ * `sessions` seeds existing agent sessions (for example a fresh chain's
+ * conversation row), before any session the helpers create.
+ *
+ * @param {{ terminalId?: string, sessionId?: string, anchor?: Object|null, sessions?: Array<Object>, terminalEnv?: Object, execute?: boolean, passTimeoutMs?: number, replayFor?: (scrollback: string) => string }} options
  * @returns {Promise<{ apiBase: string, calls: Array<Object>, inputs: Array<Object>, attaches: Array<string>, close: () => Promise<void> }>}
  */
 export async function startFakeKeplerApi({
   terminalId = "term-fixture",
   sessionId = "sess-fixture",
   anchor = null,
+  sessions: seededSessions = [],
   terminalEnv = {},
   execute = false,
   passTimeoutMs = CHILD_TIMEOUT_MS,
@@ -190,9 +194,10 @@ export async function startFakeKeplerApi({
   const attaches = [];
   const scrollback = new Map();
   const terminals = [];
-  const sessions = [];
+  const sessions = seededSessions.map((session) => ({ ...session }));
   const passes = new Set();
   let starts = 0;
+  let createdSessions = 0;
 
   const server = http.createServer((request, response) => {
     const chunks = [];
@@ -248,7 +253,8 @@ export async function startFakeKeplerApi({
         }
         if (route === "GET /agent/sessions") return send(sessions);
         if (route === "POST /agent/sessions") {
-          const id = sessions.length === 0 ? sessionId : `${sessionId}-${sessions.length + 1}`;
+          createdSessions += 1;
+          const id = createdSessions === 1 ? sessionId : `${sessionId}-${createdSessions}`;
           const { adapterId, worktreePath, repoId, worktreeId, taskId } = body ?? {};
           sessions.push({ id, label: "", adapterId, worktreePath, repoId, worktreeId, taskId });
           return send({ sessionId: id });

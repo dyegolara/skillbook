@@ -36,7 +36,11 @@ import { AGENT_COMMANDS } from "./agent-commands.mjs";
 import { chainFilesDir } from "./chain-files.mjs";
 import { DEFAULTS, resolveProviderSlots } from "./env-defaults.mjs";
 import { resolveHost } from "./host-registry.mjs";
-import { renderClaudeCodeSettings, renderPermissionsTable } from "./permissions.mjs";
+import {
+  STAGE_PERMISSIONS,
+  renderClaudeCodeSettings,
+  renderPermissionsTable,
+} from "./permissions.mjs";
 
 export const SKILLS_INSTALL_FLAGS = "-g -a <agent> -s '*' -y";
 
@@ -86,14 +90,9 @@ export const CHAIN_PACKS = Object.freeze([
   }),
 ]);
 
-export const STAGE_LABELS = Object.freeze({
-  GRILL: "GRILL (grill-with-spec, untangle-with-spec)",
-  DEV_FLOW: "DEV_FLOW (dev-flow)",
-  IMPLEMENT_SPEC: "IMPLEMENT_SPEC (implement-spec)",
-  CODE_REVIEW_LOOP: "CODE_REVIEW_LOOP (code-review-loop)",
-  CREATE_PR: "CREATE_PR (create-pr)",
-  BABYSIT_PR: "BABYSIT_PR (babysit-pr)",
-});
+export const STAGE_LABELS = Object.freeze(
+  Object.fromEntries(Object.entries(STAGE_PERMISSIONS).map(([stage, row]) => [stage, row.label]))
+);
 
 /** The binary's full path on PATH when it is an executable file, or null. Does not run it. */
 export function findExecutableOnPath(binary, env = process.env, cwd = process.cwd()) {
@@ -165,7 +164,16 @@ function firstLine(text) {
   return String(text ?? "").trim().split(/\r?\n/)[0] ?? "";
 }
 
-const TRACKER_COMMAND = ["issue", "list", "--limit", "1", "--json", "number"];
+const TRACKER_COMMAND = [
+  "issue",
+  "list",
+  "--state",
+  "open",
+  "--limit",
+  "1",
+  "--json",
+  "number,state,title,parent",
+];
 
 /** Check the issue tracker with the read-only issue-list command the stages use. */
 export function checkIssueTracker({ env = process.env, cwd = process.cwd() } = {}) {

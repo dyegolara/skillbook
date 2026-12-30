@@ -37,7 +37,7 @@ import {
   startFlowHost,
 } from "./flow_scenarios.mjs";
 import { AGENT_BINARIES, closeKeplerTerminal, createKeplerTask, startThrowawayKepler } from "./kepler_lab.mjs";
-import { reachApi, readKeplerApiBase } from "../scripts/host-kepler.mjs";
+import { reachApi, readKeplerApiBase } from "../scripts/kepler-ids.mjs";
 import { providerAgent } from "../scripts/env-defaults.mjs";
 import { openWakeSession } from "../scripts/open-wake-session.mjs";
 import { ALL_MUX_HOSTS, INTEGRATION_SPEC, buildStubChainEnv, parseMuxHosts, throwawayHcHome } from "./mux_hosts.mjs";

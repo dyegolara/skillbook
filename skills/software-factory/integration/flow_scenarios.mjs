@@ -24,10 +24,10 @@ import { providerAgent } from "../scripts/env-defaults.mjs";
 import { injectedScriptPath, runInjectedScript, startFakeKeplerApi } from "../harness/fake_kepler_api.mjs";
 import { isolateEnv, killProcessesUnder } from "../harness/isolated_env.mjs";
 import { writeStubGrok } from "../harness/stub-grok.mjs";
-import { sentinelSeen, sleep, stripAnsi } from "../scripts/host-place.mjs";
+import { placeName, sentinelSeen, sleep, stripAnsi } from "../scripts/host-place.mjs";
 import { hcExec, hcGetTerminal, hcRead } from "../scripts/host-hc.mjs";
-import { readKeplerApiBase, requestJson } from "../scripts/host-kepler.mjs";
-import { host as tmuxHost, tmuxExec, tmuxPlaceName, tmuxWindowInfo } from "../scripts/host-tmux.mjs";
+import { readKeplerApiBase, requestJson } from "../scripts/kepler-ids.mjs";
+import { host as tmuxHost, tmuxExec, tmuxWindowInfo } from "../scripts/host-tmux.mjs";
 import { readTerminalPlaceText } from "../scripts/kepler-ws-place-text.mjs";
 import { INTEGRATION_SPEC, MUX_LAB_VARS, STUB_TICKET_LINE, buildStubChainEnv, firstMinuteSlotEnv } from "./mux_hosts.mjs";
 import { startThrowawayHc } from "./hc_lab.mjs";
@@ -658,7 +658,7 @@ export async function assertResumes(command, worktreePath) {
 }
 
 /** One pass of the shared status view, as the observer reads it from a place. */
-function assertStatusViewPass(text, spec, { withPlaces = true } = {}) {
+function assertStatusViewPass(text, spec, { withPlaces = true, failedStages = [] } = {}) {
   assert.ok(text.includes(`== chain #${spec} (software-factory) ==`), text);
   assert.match(text, /-- branch:\n[0-9a-f]{7,} /);
   assert.match(text, new RegExp(`-- fix tickets:\n${STUB_TICKET_LINE}`));
@@ -668,7 +668,13 @@ function assertStatusViewPass(text, spec, { withPlaces = true } = {}) {
   } else {
     assert.match(text, /-- chain terminals:\n {2}\(none\)/);
   }
-  assert.match(text, /-- failed stages:\n {2}\(none\)/);
+  if (failedStages.length > 0) {
+    for (const stage of failedStages) {
+      assert.ok(text.includes(`  chain #${spec}: ${stage}`), text);
+    }
+  } else {
+    assert.match(text, /-- failed stages:\n {2}\(none\)/);
+  }
 }
 
 async function waitForStatusView(observer, place, spec, what) {
@@ -731,7 +737,7 @@ async function assertTmuxStatusPlace(observer, place, label) {
   const info = await tmuxWindowInfo(place.terminalId, observer.deps);
   assert.ok(info, `the tmux status window is open: ${place.terminalId}`);
   assert.equal(info.label, label);
-  assert.equal(info.windowName, tmuxPlaceName(label));
+  assert.equal(info.windowName, placeName(label));
   const screen = await waitForStatusView(observer, place, spec, "a pass of the status view in the tmux status place");
   assertStatusViewPass(screen, spec);
   const again = await openStatusPlace({ spec, deps: observer.deps });
@@ -811,6 +817,12 @@ export async function runFlow(host, flowName, handoffPath) {
             `the stage logs live under the worktree's chain files: ${place.stageLogs}`
           );
           assert.ok(existsSync(place.stageLogs), `the stage logs folder exists: ${place.stageLogs}`);
+          const failedDir = join(place.stageLogs, "failed-fixture");
+          mkdirSync(failedDir, { recursive: true });
+          writeFileSync(
+            join(failedDir, "stage.log"),
+            `${stageSentinel(spec, "dev-flow")}\nFAILED: chain #${spec} dev-flow gave up on provider 'x'\n`
+          );
           assert.ok(observer.lines.includes(`open-status-place: status view: ${place.command}`));
           assert.ok(observer.lines.includes(`open-status-place: stage logs: ${place.stageLogs}`));
           const ran = spawnSync("bash", ["-c", place.command], {
@@ -819,7 +831,7 @@ export async function runFlow(host, flowName, handoffPath) {
             encoding: "utf8",
           });
           assert.equal(ran.status, 0, ran.stderr);
-          assertStatusViewPass(ran.stdout, spec, { withPlaces: false });
+          assertStatusViewPass(ran.stdout, spec, { withPlaces: false, failedStages: ["dev-flow"] });
         }
         break;
       }

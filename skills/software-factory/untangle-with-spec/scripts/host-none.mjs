@@ -4,11 +4,12 @@
  * inside the detached process, so the 60 second clock still steps slots.
  */
 import { spawn } from "node:child_process";
-import { mkdirSync, mkdtempSync, openSync, readFileSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
-import { agentEnvironment } from "./chain-wrapper.mjs";
+import { mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { join, relative } from "node:path";
+import { agentEnvironment, specNumber } from "./chain-wrapper.mjs";
 import { chainFilesDir, chainFilesRelPath } from "./chain-files.mjs";
-import { personPauseLines } from "./host-place.mjs";
+import { hasFailedMarker, stripAnsi } from "./host-place.mjs";
+import { personPauseLines } from "./host-shared.mjs";
 
 /**
  * Where none stage logs live: a stage-logs folder under the shared worktree's
@@ -16,6 +17,59 @@ import { personPauseLines } from "./host-place.mjs";
  */
 export function noneStageLogsDir(worktreePath = process.cwd()) {
   return join(chainFilesDir(worktreePath), "stage-logs");
+}
+
+function stageLogFiles(root) {
+  const files = [];
+  const visit = (dir) => {
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      const full = join(dir, entry.name);
+      if (entry.isDirectory()) visit(full);
+      else if (entry.isFile() && entry.name === "stage.log") files.push(full);
+    }
+  };
+  visit(root);
+  return files;
+}
+
+function stageLabelFromLog(text, spec) {
+  const clean = stripAnsi(text);
+  const sentinel = new RegExp(`CHAIN-STAGE-START:\\s*chain #${spec}\\s+([\\w-]+)`).exec(clean);
+  if (sentinel) return `chain #${spec}: ${sentinel[1]}`;
+  const marker = new RegExp(`FAILED: chain #${spec} ([\\w-]+) gave up`).exec(clean);
+  return marker ? `chain #${spec}: ${marker[1]}` : null;
+}
+
+/**
+ * Failed stages reported from the stage logs under the worktree's chain files
+ * folder: a log whose printed FAILED marker matches the spec, labelled from
+ * its wrapper sentinel. A missing folder has none; an unreadable folder
+ * returns null and an unreadable log reports its path.
+ */
+function failedStagesFromStageLogs({ spec, worktreePath = process.cwd() }) {
+  const root = noneStageLogsDir(worktreePath);
+  let files;
+  try {
+    files = stageLogFiles(root);
+  } catch (error) {
+    if (error?.code === "ENOENT") return [];
+    return null;
+  }
+  const number = specNumber(spec);
+  const failed = [];
+  for (const file of files) {
+    let text;
+    try {
+      text = readFileSync(file, "utf8");
+    } catch {
+      failed.push(`${relative(root, file)} (unreadable)`);
+      continue;
+    }
+    if (!hasFailedMarker(text, number)) continue;
+    const label = stageLabelFromLog(text, number);
+    if (label) failed.push(label);
+  }
+  return [...new Set(failed)].sort();
 }
 
 function noneResultLine(tool, result) {
@@ -104,6 +158,7 @@ export const host = Object.freeze({
   close: closeNonePlace,
   findPlaceByLabel: () => null,
   listPlaces: () => [],
+  failedStages: (options) => failedStagesFromStageLogs(options),
   freeFinishedPlaceName: ({ label }) => label,
   openAgent: async ({ kind, label, resumeCommand }) => ({
     path: kind === "grill" ? "pause" : "fallback",
