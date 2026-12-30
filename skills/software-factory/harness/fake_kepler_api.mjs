@@ -37,10 +37,8 @@
  * Plain ESM per ADR-0002, zero dependencies beyond Node.
  */
 import http from "node:http";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { spawn, spawnSync } from "node:child_process";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import { isolateEnv } from "./isolated_env.mjs";
 import { attachKeplerFakeWebSocket } from "./kepler_fake_ws.mjs";
 import { stripAnsi } from "../scripts/host-place.mjs";
@@ -95,39 +93,6 @@ export function runInjectedScript(scriptPath, env) {
     timeout: CHILD_TIMEOUT_MS,
   });
   return `${ran.stdout ?? ""}${ran.stderr ?? ""}`.replace(/\r?\n/g, "\r\n");
-}
-
-/**
- * A `statusSpawn` that runs the real status script against the fake or a
- * throwaway server: a throwaway HOME names that server's address the way the
- * installed one's data directory does, and a session of this conversation
- * carries the id triple. It spawns asynchronously because the fake answers from
- * this same process. A script still running after `timeoutMs` is ended with
- * everything it started, and the spawn rejects.
- */
-export function statusSpawnOn({ apiBase, ids, worktreePath, timeoutMs = CHILD_TIMEOUT_MS }) {
-  return async (command, args, options) => {
-    const home = mkdtempSync(join(tmpdir(), "skillbook-kepler-home-"));
-    try {
-      const { hostname, port } = new URL(apiBase);
-      const data = join(home, ".kepler-server", "data");
-      mkdirSync(data, { recursive: true });
-      writeFileSync(join(data, "server.host"), hostname);
-      writeFileSync(join(data, "server.port"), port);
-      const response = await fetch(`${apiBase}/agent/sessions`, {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ adapterId: "grok", ...ids, worktreePath }),
-      });
-      const { sessionId } = await response.json();
-      const env = isolateEnv({ ...process.env, ...options.env, WORKTREE: worktreePath, KEPLER_SESSION_ID: sessionId }, home);
-      const { timedOut, ...result } = await spawnGroup(command, args, env, timeoutMs).ended;
-      if (timedOut) throw new Error(`the status script ran past its ${timeoutMs} ms limit and was ended: ${result.stderr}`);
-      return result;
-    } finally {
-      rmSync(home, { recursive: true, force: true });
-    }
-  };
 }
 
 /**

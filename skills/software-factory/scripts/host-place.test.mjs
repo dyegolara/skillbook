@@ -260,6 +260,9 @@ test("a registered host is the only host the launch, status, grill and wake call
       events.push("findPlaceByLabel");
       return null;
     },
+    async listPlaces() {
+      return [];
+    },
     async freeFinishedPlaceName() {
       events.push("freeFinishedPlaceName");
     },
@@ -268,6 +271,7 @@ test("a registered host is the only host the launch, status, grill and wake call
       return { path: "api", label: "chain #55: grill-with-spec", sessionId: "injected-session" };
     },
     reachPlace: () => null,
+    placeEnv: () => ({}),
     resultLine: () => [],
   };
   const deps = { env: slotEnv(), host, worktreePath: "/work/tree", sleepImpl: async () => {}, write: () => {} };
@@ -286,7 +290,9 @@ test("a registered host is the only host the launch, status, grill and wake call
     "openPlace:launch",
     "sendText",
     "readPlaceText",
+    "findPlaceByLabel",
     "openPlace:status",
+    "sendText",
     "openAgent:grill",
     "openAgent:wake",
   ]);
@@ -310,11 +316,15 @@ test("the CLI hands the old id flags to the host untouched", async () => {
     async findPlaceByLabel() {
       return null;
     },
+    async listPlaces() {
+      return [];
+    },
     async freeFinishedPlaceName() {},
     async openAgent() {
       return {};
     },
     reachPlace: () => null,
+    placeEnv: () => ({}),
     resultLine: () => [],
   };
   await launchMain(

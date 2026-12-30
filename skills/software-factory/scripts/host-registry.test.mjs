@@ -18,6 +18,23 @@ const NO_TMUX = { tmuxOnPath: () => false };
 const TMUX_BIN = { tmuxOnPath: () => true };
 const INSIDE_TMUX = "/tmp/tmux-1000/default,123,0";
 
+const CONFORMANCE_LIST_DEPS = {
+  hc: {
+    env: {},
+    hcRunner: async (argv) => ({ status: 0, stdout: argv[0] === "ls" ? "{}" : "{}", stderr: "" }),
+  },
+  tmux: {
+    env: {},
+    tmuxRunner: async () => ({ status: 0, stdout: "", stderr: "" }),
+  },
+  kepler: {
+    env: {},
+    apiBase: "http://api.test",
+    fetchImpl: async () => ({ ok: true, status: 200, text: async () => "[]" }),
+  },
+  none: { env: {} },
+};
+
 test("host contract conformance: the registry lists hosts in detection order and every host fills every operation", async () => {
   assert.deepEqual(
     HOSTS.map((host) => host.name),
@@ -34,6 +51,11 @@ test("host contract conformance: the registry lists hosts in detection order and
     assert.ok(lines === null || Array.isArray(lines), `${host.name} resultLine returns a line list`);
     const reach = host.reachPlace({ placeId: "p1", terminalId: "p1" });
     assert.ok(reach === null || typeof reach === "string", `${host.name} reaches a place with a command or nothing`);
+    const places = await host.listPlaces({ worktreePath: "/work/tree", deps: CONFORMANCE_LIST_DEPS[host.name] });
+    assert.ok(Array.isArray(places), `${host.name} listPlaces returns an array`);
+    const env = host.placeEnv({ spec: "1", worktreePath: "/work/tree", env: {}, deps: CONFORMANCE_LIST_DEPS[host.name] });
+    assert.ok(env && typeof env === "object" && !Array.isArray(env), `${host.name} placeEnv returns an environment`);
+    assert.equal(env.SKILLBOOK_HOST, host.name, `${host.name} placeEnv selects its host`);
   }
 });
 

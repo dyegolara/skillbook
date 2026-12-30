@@ -129,9 +129,12 @@ function decodeOption(value) {
   }
 }
 
-async function listWindows(deps = {}) {
+async function listWindows(deps = {}, { strict = false } = {}) {
   const got = await tmuxExec(["list-windows", "-a", "-F", WINDOW_FORMAT], deps);
-  if (got.status !== 0) return [];
+  if (got.status !== 0) {
+    if (strict) throw new Error(got.stderr.trim() || got.stdout.trim() || "tmux list-windows failed");
+    return [];
+  }
   return got.stdout
     .split("\n")
     .filter(Boolean)
@@ -367,6 +370,28 @@ export async function findTmuxPlaceByLabel({ label, worktreePath, deps = {} }) {
   return placeFromRow(rows[0], deps);
 }
 
+/** Live chain-labeled windows on the worktree, read through tmux's own list. */
+async function listTmuxPlaces({ worktreePath, deps = {} }) {
+  const rows = await listWindows(deps, { strict: true });
+  return rows
+    .filter((row) => row.label.startsWith("chain #") && pathsMatch(row.worktreePath, worktreePath))
+    .map((row) => ({
+      path: "tmux",
+      placeId: row.windowId,
+      terminalId: row.windowId,
+      paneId: row.paneId,
+      sessionName: row.sessionName,
+      windowName: row.windowName,
+      label: row.label,
+      worktreePath: row.worktreePath,
+    }));
+}
+
+/** The environment a command inside a tmux window uses to select tmux. */
+function tmuxPlaceEnv() {
+  return { SKILLBOOK_HOST: "tmux" };
+}
+
 async function openTmuxNotice({ kind, spec, stage, label, prompt, agent, env, worktreePath, deps = {} }) {
   const mergedEnv = env ?? deps.env ?? process.env;
   const program = interactiveAgentProgram({ kind, prompt, agent, env: mergedEnv });
@@ -439,7 +464,11 @@ function tmuxResultLine(tool, result) {
     return [`open-wake-session: woke ${result.label} in tmux window ${windowRef}${suffix}`];
   }
   if (tool === "open-status-place") {
-    return [`open-status-place: opened ${result.label} in tmux window ${windowRef}${suffix}`];
+    return [
+      result.reused
+        ? `open-status-place: reused ${result.label} in tmux window ${windowRef}${suffix}`
+        : `open-status-place: opened ${result.label} in tmux window ${windowRef}${suffix}`,
+    ];
   }
   return [];
 }
@@ -457,6 +486,7 @@ export const host = Object.freeze({
   readPlaceText: readTmuxPlaceText,
   close: closeTmuxPlace,
   findPlaceByLabel: findTmuxPlaceByLabel,
+  listPlaces: listTmuxPlaces,
   freeFinishedPlaceName: ({ label, spec, stage, worktreePath, deps = {} }) =>
     prepareTmuxPlaceName({ label, spec, stage, worktreePath, deps: { ...deps, worktreePath } }),
   async openAgent({ kind, label, spec, stage, prompt, agent, env, worktreePath, deps = {} }) {
@@ -469,5 +499,6 @@ export const host = Object.freeze({
     return openTmuxNotice({ kind, spec, stage, label, prompt, agent, deps: merged });
   },
   reachPlace: tmuxReach,
+  placeEnv: tmuxPlaceEnv,
   resultLine: tmuxResultLine,
 });
