@@ -255,12 +255,31 @@ export async function confirmStarted({
   }
 }
 
-/** True when `text` carries the wrapper's printed FAILED marker, not a quoted echo. */
-export function hasFailedMarker(text, spec) {
-  const marker = new RegExp(`(^|[^'])FAILED: chain #${specNumber(spec)} `);
-  return String(text)
+function printedLines(text) {
+  return stripAnsi(text)
     .split(/\r?\n/)
-    .some((line) => marker.test(line));
+    .map((line) => line.replace(/^\r+/, ""));
+}
+
+/**
+ * True when `text` carries the wrapper's printed FAILED marker, not a quoted,
+ * echoed or transcript copy: the marker opens the line after ANSI stripping,
+ * as the wrapper's `printf` puts it.
+ */
+export function hasFailedMarker(text, spec) {
+  const prefix = `FAILED: chain #${specNumber(spec)} `;
+  return printedLines(text).some((line) => line.startsWith(prefix));
+}
+
+/** The stage named by a printed FAILED marker line for `spec`, or null. */
+export function printedFailedStage(text, spec) {
+  const prefix = `FAILED: chain #${specNumber(spec)} `;
+  for (const line of printedLines(text)) {
+    if (!line.startsWith(prefix)) continue;
+    const match = /^([\w-]+) gave up\b/.exec(line.slice(prefix.length));
+    if (match) return match[1];
+  }
+  return null;
 }
 
 /**
