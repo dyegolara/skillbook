@@ -570,10 +570,12 @@ export async function startFlowHost(host, { env, hcTimeoutMs }) {
 }
 
 /**
- * A test that interrupts a flow names it in the file MUX_FLOW_HOLD points to.
- * That flow stays open until the test removes the file, so it cannot end unseen.
+ * Wait for the flow a test names in the file MUX_FLOW_HOLD points to be
+ * released: that flow stays open until the test removes the file, so it cannot
+ * end unseen. Returns at once when MUX_FLOW_HOLD is unset or the handoff no
+ * longer matches; otherwise polls until the flow is released.
  */
-async function flowReleased(handoffPath) {
+async function waitForFlowRelease(handoffPath) {
   const file = process.env[FLOW_HOLD_ENV];
   const held = () => {
     try {
@@ -604,7 +606,7 @@ async function launchAndWitness(observer, stage, handoffPath) {
   const label = stageLabel(spec, stage);
   assert.ok(sentinelSeen(stripAnsi(await observer.startLine(result, sentinel)), sentinel), "start line");
   await handoffWritten(handoffPath);
-  await flowReleased(handoffPath);
+  await waitForFlowRelease(handoffPath);
   assert.equal(result.label, label);
   if (observer.placeLabel) assert.equal(await observer.placeLabel(result), label);
   return result;
