@@ -297,7 +297,7 @@ function hcResultLine(tool, result) {
   return lines;
 }
 
-/** The hc host on the shared host contract. */
+/** The hc multiplexer host on the shared host contract. */
 export const host = Object.freeze({
   name: "hc",
   detect: async (deps) => (await hcDetectReason(deps)) !== null,

@@ -129,7 +129,7 @@ _Avoid_: model vendor, engine.
 The API key that authenticates one provider for one docker. The variable
 name lives in `PROVIDER_KEY_VARS` in
 `skills/software-factory/scripts/env-defaults.mjs`. The chain never sends
-the key to the host or to a launched agent.
+the key to the multiplexer host or to a launched agent.
 _Avoid_: api secret, key file.
 
 **Model id**:
@@ -237,19 +237,20 @@ _Avoid_: blocking finding, critical finding.
 
 **Loop pause**:
 The state of a chain while `grill-with-spec` waits on the user over
-decision-forcing findings. A host that keeps places by name may deliver the
-re-entry prompt into a live Agent grill place as a new turn, or free a
-bare-shell grill holder and open a new interactive grill with the same name;
-on hosts where nobody may be attached, the pause also prints in the launching
-conversation with the finding, the handoff path and the exact resume command
-(ADR-0032). The chain resumes when grill-with-spec hands off to dev-flow.
+decision-forcing findings. A multiplexer host that keeps places by name may
+deliver the re-entry prompt into a live Agent grill place as a new turn, or
+free a bare-shell grill holder and open a new interactive grill with the same
+name; on multiplexer hosts where nobody may be attached, the pause also prints
+in the launching conversation with the finding, the handoff path and the exact
+resume command (ADR-0032). The chain resumes when grill-with-spec hands off to
+dev-flow.
 _Avoid_: loop stop, halt.
 
 **Fresh start**:
 `grill-with-spec`'s from-scratch entry: grill the design, `to-spec` and
 publish the spec, then hand off to `dev-flow`. Its stage launch uses the same
-command as every other launch, with no id flags; the host resolves what it
-needs.
+command as every other launch, with no id flags; the multiplexer host resolves
+what it needs.
 _Avoid_: new chain.
 
 **Re-entry**:
@@ -257,26 +258,27 @@ _Avoid_: new chain.
 grill the decision, write new ADRs, refine the original spec's scope in
 comments — no `to-spec`, no new spec — then hand off to `dev-flow`. Its
 stage launch uses the same command as every other launch, with no id flags;
-the host resolves what it needs.
+the multiplexer host resolves what it needs.
 _Avoid_: resume, decision form.
 
 **Wake**:
 A notice the retry wrapper actuates when a stage gives up: it opens on the
 Agent of the Provider slot the stage was on, carrying that stage's exact
-resume command. It is not a stage and pins no model or effort. On a host with
-interactive places, the wake starts that Agent interactively with the wake
-prompt on the argv (never print mode with an empty prompt) and stays open as
-a visible notice; on hosts where nobody may be attached, it also prints in the
-launching conversation with the resume command (ADR-0032). How each host shows
-the wake is in the environment guide and the host's own notes.
+resume command. It is not a stage and pins no model or effort. On a
+multiplexer host with interactive places, the wake starts that Agent
+interactively with the wake prompt on the argv (never print mode with an empty
+prompt) and stays open as a visible notice; on multiplexer hosts where nobody
+may be attached, it also prints in the launching conversation with the resume
+command (ADR-0032). How each multiplexer host shows the wake is in the
+environment guide and the multiplexer host's own notes.
 _Avoid_: alert, notification (the wake is a notice, not a ping).
 
 **Finished place**:
 A place whose stage has ended and whose foreground is a bare shell with
-no agent and no running launch script. A host that keeps places by name may
-send `exit`, wait until the place is finished, and reuse its name for the next
-launch of that stage (ADR-0025, ADR-0032). An agent or running launch script is
-not a finished place.
+no agent and no running launch script. A multiplexer host that keeps places
+by name may send `exit`, wait until the place is finished, and reuse its name
+for the next launch of that stage (ADR-0025, ADR-0032). An agent or running
+launch script is not a finished place.
 _Avoid_: stale tab, empty session.
 
 **Usage-limit wait**:

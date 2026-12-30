@@ -244,8 +244,8 @@ function stageSlotLines(row) {
 
 /**
  * Run all checks and return the lines and the full missing list. Pure except
- * for the chain-files write probe (which cleans up), host detection probes
- * and the read-only issue tracker command.
+ * for the chain-files write probe (which cleans up), multiplexer host detection
+ * probes and the read-only issue tracker command.
  */
 export async function runPreflight({ spec, deps = {} } = {}) {
   const env = deps.env ?? process.env;
@@ -295,9 +295,9 @@ export async function runPreflight({ spec, deps = {} } = {}) {
     hostSelection = await resolveHost({ ...deps, env });
   } catch (error) {
     hostError = error;
-    missing.push(`host: ${error.message}`);
+    missing.push(`multiplexer host: ${error.message}`);
   }
-  let reach = "unavailable until the host selection error is fixed";
+  let reach = "unavailable until the multiplexer host selection error is fixed";
   let operate = reach;
   if (hostSelection) {
     const context = { spec, env, deps, worktreePath };
@@ -330,8 +330,8 @@ export async function runPreflight({ spec, deps = {} } = {}) {
     "== software-factory preflight ==",
     `worktree: ${worktreePath}`,
     "",
-    "-- host:",
-    `host: ${hostSelection?.host?.name ?? "unavailable"}`,
+    "-- multiplexer host:",
+    `multiplexer host: ${hostSelection?.host?.name ?? "unavailable"}`,
     `reason: ${hostSelection?.reason ?? hostError?.message ?? "unknown"}`,
     `reach: ${reach}`,
     `operate: ${operate}`,

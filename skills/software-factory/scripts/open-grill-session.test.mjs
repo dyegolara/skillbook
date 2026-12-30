@@ -114,7 +114,24 @@ test("grill re-entry carries per-stage Provider names", () => {
   assert.ok(prompt.includes("DEV_ENV_PROVIDER_DEV_FLOW='opencode-go'"));
 });
 
-test("the Kepler host owns the adapter check and the grill pin's adapter", () => {
+test("grill re-entry derives both forms of the pin context from one environment read", () => {
+  const reads = new Map();
+  const env = new Proxy(
+    { DEV_ENV_PROVIDER: "anthropic" },
+    {
+      get(target, prop) {
+        if (typeof prop === "string") reads.set(prop, (reads.get(prop) ?? 0) + 1);
+        return target[prop];
+      },
+    }
+  );
+  withRunPinContext(RE_ENTRY_PROMPT, env);
+  for (const name of Object.keys(runPinEnvironment({}))) {
+    assert.equal(reads.get(name) ?? 0, 1, `${name} is read once`);
+  }
+});
+
+test("the Kepler multiplexer host owns the adapter check and the grill pin's adapter", () => {
   assert.equal(NO_KEPLER_ADAPTER, "NO_KEPLER_ADAPTER");
   assert.equal(keplerAdapterId("pi", "unused"), "pi");
   let thrown;
@@ -474,7 +491,7 @@ test("a missing Kepler data dir falls back to the pause with the read error's me
   }
 });
 
-// --- person pause on hosts whose place nobody may be attached to ---
+// --- person pause on multiplexer hosts whose place nobody may be attached to ---
 
 test("the shared handoff extractor reads the handoff doc path from a prompt", () => {
   assert.equal(
@@ -485,7 +502,7 @@ test("the shared handoff extractor reads the handoff doc path from a prompt", ()
   assert.equal(extractHandoffPath("Re-enter: read the review report only."), null);
 });
 
-test("on the none host the grill pause prints the finding, handoff path and exact resume command", async () => {
+test("on the none multiplexer host the grill pause prints the finding, handoff path and exact resume command", async () => {
   const prompt =
     "Re-enter the grill for spec #55: read skills/software-factory/grill-with-spec/SKILL.md. Read the handoff doc at /tmp/handoff-55.md and the review report at /r/review.md.";
   const env = { ...GRILL_ENV, SKILLBOOK_HOST: "none" };
@@ -513,7 +530,7 @@ test("on the none host the grill pause prints the finding, handoff path and exac
   assert.equal(lines.length, 7);
 });
 
-test("on the none host without a handoff doc the grill pause says so honestly", async () => {
+test("on the none multiplexer host without a handoff doc the grill pause says so honestly", async () => {
   const lines = [];
   await main(["55", RE_ENTRY_PROMPT], {
     env: { ...GRILL_ENV, SKILLBOOK_HOST: "none" },

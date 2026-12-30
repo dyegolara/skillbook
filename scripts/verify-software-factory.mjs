@@ -24,9 +24,10 @@
  *      shared sources, with open-grill-session.mjs keyed to
  *      GRILL_ROUTE_SKILLS and pr-status.mjs keyed to PR_STATUS_SKILLS;
  *   6. the launch, grill and wake helpers resolve through env-defaults.mjs,
- *      agent-commands.mjs and the host contract: the helpers name no host
- *      module directly, the Agent names import the launch table directly, and
- *      the host-specific adapter and pin resolve in the host module — the
+ *      agent-commands.mjs and the host contract: the helpers name no
+ *      multiplexer host module directly, the Agent names import the launch
+ *      table directly, and the adapter configured for the multiplexer host and
+ *      its pin resolve in the multiplexer host module — the
  *      grill helper's resolved pin (model, effort, the grill agent's
  *      adapterId) comes from the same DEFAULTS tables the chain skills'
  *      frontmatter is checked against;
@@ -78,7 +79,8 @@
  *      weaken trust-boundary validation, data-loss handling, security, or
  *      accessibility.
  *  15. reviewer reuse (spec #349, ADR-0024): later code-review-loop rounds
- *      reuse the labeled reviewer place on hosts that keep places by name;
+ *      reuse the labeled reviewer place on multiplexer hosts that keep places
+ *      by name;
  *      handoff rules and code-review-loop prose document the ADR-0022
  *      exception; forbidden running-conversation regressions stay enforced.
  *  16. review convergence (spec #367, ADR-0024): round 1 reviews the whole
@@ -88,14 +90,15 @@
  *  17. create-pr finish body (#356): every step-5 path that finishes the PR
  *      applies the written body with `gh pr edit … --body-file`; draft runs
  *      that edit before `gh pr ready`; the ready path must not skip the edit.
- *  18. environment docs and host-name leaks (spec #444, ADR-0032): a
- *      multiplexer name derived from the registry's host imports appears only
- *      in its host module, the registry, its host-owned `<name>-*` support
- *      modules, the guide/host notes under docs/**, tests, and historical
- *      records outside the pack — never in a stage skill, the pack README,
- *      GLOSSARY.md or a helper; the registry's host modules and their
- *      `<name>-*` support modules are checked as packaged helpers and sized
- *      modules too; every stage skill carries the same short
+ *  18. environment docs and multiplexer-name leaks (spec #444, ADR-0032): a
+ *      multiplexer name derived from the registry's multiplexer host imports
+ *      appears only in its multiplexer host module, the registry, its own
+ *      `<name>-*` support modules, the guide and multiplexer host notes under
+ *      docs/**, tests, and historical records outside the pack — never in a
+ *      stage skill, the pack README, GLOSSARY.md or a helper; the registry's
+ *      multiplexer host modules and their `<name>-*` support modules are
+ *      checked as packaged helpers and sized modules too; every stage skill
+ *      carries the same short
  *      "## Where you run" section pointing to preflight.mjs; the environment
  *      guide exists with one section per environment, the three pack install
  *      commands, the minimum variables, detection order, tmux session/attach
@@ -935,10 +938,11 @@ function bracedBlock(text, open) {
 }
 
 /**
- * The grill helper goes through the host contract: it selects its host
- * through the registry and hands the route to openAgent. It carries no pin or
- * adapter table and names no host module. The grill pin (model, effort and
- * the first filled slot's adapter) resolves in the host module.
+ * The grill helper goes through the host contract: it selects its multiplexer
+ * host through the registry and hands the route to openAgent. It carries no
+ * pin or adapter table and names no multiplexer host module. The grill pin
+ * (model, effort and the first filled slot's adapter) resolves in the
+ * multiplexer host module.
  */
 function checkGrillMechanism(problems, packDir) {
   const helperPath = join(packDir, "scripts", "open-grill-session.mjs");
@@ -948,7 +952,7 @@ function checkGrillMechanism(problems, packDir) {
   }
   const text = readFileSync(helperPath, "utf8");
   if (!/from\s+"\.\/host-registry\.mjs"/.test(text)) {
-    problems.push(`${GRILL_HELPER_FILE}: does not import the host registry`);
+    problems.push(`${GRILL_HELPER_FILE}: does not import the multiplexer host registry`);
   }
   if (!/\bchooseHost\b/.test(text) || !/\bopenAgent\b/.test(text)) {
     problems.push(`${GRILL_HELPER_FILE}: does not delegate the grill to the host contract`);
@@ -958,7 +962,7 @@ function checkGrillMechanism(problems, packDir) {
   }
   const hostImport = directHostImportPattern(packDir);
   if (hostImport?.test(text)) {
-    problems.push(`${GRILL_HELPER_FILE}: names a host module directly instead of the registry`);
+    problems.push(`${GRILL_HELPER_FILE}: names a multiplexer host module directly instead of the registry`);
   }
   const keplerPath = join(packDir, "scripts", "host-kepler.mjs");
   if (!existsSync(keplerPath)) return;
@@ -1619,35 +1623,43 @@ function checkCreatePrFinishBody(problems, packDir) {
   }
 }
 
-/** The host module files the registry imports (its host entries). */
+/** The multiplexer host module files the registry imports (its multiplexer host entries). */
 function registryHostModuleFiles(packDir) {
   const path = join(packDir, "scripts", "host-registry.mjs");
   if (!existsSync(path)) return [];
   return registryHostModulesFromText(readFileSync(path, "utf8"));
 }
 
-function registryHostModulesFromText(text) {
-  const files = new Set();
-  for (const match of String(text).matchAll(/from\s+["']\.\/(host-[a-z0-9-]+\.mjs)["']/gi)) {
-    files.add(match[1]);
-  }
-  return [...files];
+/** The relative `.mjs` import targets in a module's source text. */
+function relativeImportTargets(text) {
+  return [...String(text).matchAll(/from\s+["']\.\/([a-z0-9-]+\.mjs)["']/gi)].map(
+    (match) => match[1]
+  );
 }
 
-/** The host name a registry-imported host module filename gives. */
+function registryHostModulesFromText(text) {
+  return [
+    ...new Set(
+      relativeImportTargets(text).filter((file) => /^host-[a-z0-9-]+\.mjs$/i.test(file))
+    ),
+  ];
+}
+
+/** The multiplexer host name a registry-imported host module filename gives. */
 function hostNameFromFile(file) {
   return /^host-(.+)\.mjs$/i.exec(file)?.[1] ?? null;
 }
 
-/** The registry's host module files with the name each filename gives. */
+/** The registry's multiplexer host module files with the name each filename gives. */
 function registryHostEntries(packDir) {
   return registryHostModuleFiles(packDir).map((file) => ({ file, name: hostNameFromFile(file) }));
 }
 
 /**
- * The host support modules (`<name>-*`) the registry's host modules import,
- * directly or through another support module. A new host's ids/vocabulary
- * helpers are packaged and size-checked without a verifier name list.
+ * The multiplexer host support modules (`<name>-*`) the registry's multiplexer
+ * host modules import, directly or through another support module. A new
+ * multiplexer host's ids/vocabulary helpers are packaged and size-checked
+ * without a verifier name list.
  */
 function registryHostSupportFiles(packDir) {
   const scriptsDir = join(packDir, "scripts");
@@ -1664,8 +1676,7 @@ function registryHostSupportFiles(packDir) {
     const { file, name, text } = pending.shift();
     if (seen.has(file)) continue;
     seen.add(file);
-    for (const match of String(text).matchAll(/from\s+["']\.\/([a-z0-9-]+\.mjs)["']/gi)) {
-      const imported = match[1];
+    for (const imported of relativeImportTargets(text)) {
       if (!imported.startsWith(`${name}-`)) continue;
       if (support.has(imported)) continue;
       support.add(imported);
@@ -1678,7 +1689,7 @@ function registryHostSupportFiles(packDir) {
   return [...support];
 }
 
-/** The registry's host modules and their `<name>-*` support modules. */
+/** The registry's multiplexer host modules and their `<name>-*` support modules. */
 function registryHostHelperFiles(packDir) {
   return [...new Set([...registryHostModuleFiles(packDir), ...registryHostSupportFiles(packDir)])];
 }
@@ -1695,9 +1706,9 @@ function directHostImportPattern(packDir) {
 
 /**
  * The multiplexer host names and the files allowed to name them, derived from
- * the registry's host imports rather than a hardcoded list. A host's own
- * `<name>-*` support modules live beside it and are allowed too; the
- * no-multiplexer fallback module contributes no name to scan.
+ * the registry's multiplexer host imports rather than a hardcoded list. A
+ * multiplexer host's own `<name>-*` support modules live beside it and are
+ * allowed too; the no-multiplexer fallback module contributes no name to scan.
  */
 function multiplexerHostInfo(packDir) {
   const entries = registryHostEntries(packDir);
@@ -1800,11 +1811,12 @@ function multiplexerScanFiles(packDir, repoRoot, allowedHostFiles) {
 }
 
 /**
- * Host names live only in the host modules, the registry, their own support
- * modules, the guide/host notes (docs/**), tests, and historical records
- * outside the pack. A stage skill, pack README, GLOSSARY or helper naming one
- * is the coupling regression ADR-0032 guards. The names and allowed files are
- * derived from the registry's host imports, so a new host is covered without
+ * Multiplexer host names live only in the multiplexer host modules, the
+ * registry, their own support modules, the guide and multiplexer host notes
+ * (docs/**), tests, and historical records outside the pack. A stage skill,
+ * pack README, GLOSSARY or helper naming one is the coupling regression
+ * ADR-0032 guards. The names and allowed files are derived from the registry's
+ * multiplexer host imports, so a new multiplexer host is covered without
  * editing a list here.
  */
 function checkMultiplexerNames(problems, packDir, repoRoot) {
@@ -1816,7 +1828,7 @@ function checkMultiplexerNames(problems, packDir, repoRoot) {
     const match = namePattern.exec(text);
     if (match !== null) {
       problems.push(
-        `${file.label}: names a multiplexer host ("${match[0]}") outside its host module, the registry, the guide and the tests`
+        `${file.label}: names a multiplexer host ("${match[0]}") outside its multiplexer host module, the registry, the guide and the tests`
       );
     }
   }
@@ -2049,12 +2061,16 @@ function checkLaunchMechanism(problems, packDir, repoRoot, agentCommandsText) {
   checkPinnedCommand(problems, ownerText, agentCommandsText);
 
   if (agentCommandsText.includes("adapterId")) {
-    problems.push(`${AGENT_COMMANDS_FILE}: still carries adapterId; adapter ids live in the host module`);
+    problems.push(
+      `${AGENT_COMMANDS_FILE}: still carries adapterId; adapter ids live in the multiplexer host module`
+    );
   }
   const launch = sources.find((source) => source.name === "launch-stage.mjs");
   const hostImport = directHostImportPattern(packDir);
   if (launch && hostImport?.test(launch.text)) {
-    problems.push(`${HELPER_FILE}: names a host module directly instead of the registry`);
+    problems.push(
+      `${HELPER_FILE}: names a multiplexer host module directly instead of the registry`
+    );
   }
   if (launch && functionBody(launch.text, "keplerAdapterId") !== null) {
     problems.push(`${HELPER_FILE}: still declares keplerAdapterId`);

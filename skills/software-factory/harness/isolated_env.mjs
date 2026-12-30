@@ -2,11 +2,12 @@
  * isolated_env.mjs — the one way the harness, the integration suite, and the
  * script tests build a child process's environment.
  *
- * A stage that fails runs the wake helper, and that helper finds its host from
- * the environment: `HC_TERMINAL_ID` names a live hc core, `HOME` the installed
- * Kepler's data directory (Node falls back to the login home when `HOME` is
- * unset). An environment that skips `isolateEnv` can open a place on the
- * operator's host and start a real agent there.
+ * A stage that fails runs the wake helper, and that helper finds its
+ * multiplexer host from the environment: `HC_TERMINAL_ID` names a live hc
+ * core, `HOME` the installed Kepler's data directory (Node falls back to the
+ * login home when `HOME` is unset). An environment that skips `isolateEnv` can
+ * open a place on the operator's multiplexer host and start a real agent
+ * there.
  */
 import { spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync } from "node:fs";
@@ -125,7 +126,8 @@ function processHome() {
  * `base` without `HC_OUTSIDE_VARS` and with a throwaway home laid over it. A
  * `base` that names no `TMPDIR` gets this process's.
  * Lay a child's own variables into `base` (`{ ...process.env, PATH }`); a
- * variable that names a fake or throwaway hc host goes on the result.
+ * variable that names a fake or throwaway hc multiplexer host goes on the
+ * result.
  *
  * @param {Object} base
  * @param {string} [home] a throwaway directory the caller owns; by default one shared by the process

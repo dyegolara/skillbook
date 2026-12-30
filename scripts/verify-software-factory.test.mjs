@@ -169,7 +169,7 @@ const DRIFTED_HANDOFF_RULES = HANDOFF_RULES.replace(
 const WHERE_YOU_RUN_SECTION = [
   "## Where you run",
   "",
-  "This stage runs in whatever environment the chain was started in, and the installed pack carries only this skill text and its scripts. Before the first launch, run the preflight from the shared worktree; it prints the detected environment and host, why it was chosen, how a person reaches the stage there, the filled Provider slots and Agent binaries, the packs the chain calls, the chain files folder, the issue tracker check, and the permissions table plus the Claude Code settings block:",
+  "This stage runs in whatever environment the chain was started in, and the installed pack carries only this skill text and its scripts. Before the first launch, run the preflight from the shared worktree; it prints the detected environment and multiplexer host, why it was chosen, how a person reaches the stage there, the filled Provider slots and Agent binaries, the packs the chain calls, the chain files folder, the issue tracker check, and the permissions table plus the Claude Code settings block:",
   "",
   "```bash",
   'node "<skill-dir>/scripts/preflight.mjs" [spec]',
@@ -231,11 +231,11 @@ function environmentGuideText() {
     "",
     "Minimum variables: `DEV_ENV_PROVIDER`, `DEV_ENV_MODEL_<STAGE>`, plus `DEV_ENV_PROVIDER_FALLBACK_1` and `DEV_ENV_PROVIDER_FALLBACK_2`. There is no default Provider.",
     "",
-    "## Preflight and hosts",
+    "## Preflight and multiplexer hosts",
     "",
     'Run `node "<skill-dir>/scripts/preflight.mjs" [spec]` before the first launch.',
     "",
-    "`SKILLBOOK_HOST` forces a host. Detection order: hc when its terminal variable names a live terminal; tmux when the process runs inside a tmux session; Kepler when its data directory is readable; tmux when only the binary is on PATH; none.",
+    "`SKILLBOOK_HOST` forces a multiplexer host. Detection order: hc when its terminal variable names a live terminal; tmux when the process runs inside a tmux session; Kepler when its data directory is readable; tmux when only the binary is on PATH; none.",
     "",
     "Chain files live under `.scratch/software-factory/`. An ephemeral container loses the shared worktree as well unless the worktree or branch is pushed. tmux sessions are named `skillbook-chain-<spec>`; attach with `tmux attach -t skillbook-chain-<spec>`.",
     "",
@@ -316,27 +316,27 @@ const CHAIN_MAP_ROWS = {
   "dev-flow": {
     label: "Tickets",
     skill: "`dev-flow`",
-    harness: "Provider's Agent (place opened by the host)",
+    harness: "Provider's Agent (place opened by the multiplexer host)",
   },
   "implement-spec": {
     label: "Implement",
     skill: "`implement-spec` (referenced)",
-    harness: "Provider's Agent (place opened by the host)",
+    harness: "Provider's Agent (place opened by the multiplexer host)",
   },
   "code-review-loop": {
     label: "Review",
     skill: "`code-review-loop`",
-    harness: "Provider's Agent (place opened by the host)",
+    harness: "Provider's Agent (place opened by the multiplexer host)",
   },
   "create-pr": {
     label: "PR",
     skill: "`create-pr`",
-    harness: "Provider's Agent (place opened by the host)",
+    harness: "Provider's Agent (place opened by the multiplexer host)",
   },
   "babysit-pr": {
     label: "Babysit PR",
     skill: "`babysit-pr`",
-    harness: "Provider's Agent (place opened by the host)",
+    harness: "Provider's Agent (place opened by the multiplexer host)",
   },
 };
 
@@ -934,7 +934,7 @@ test("rejects a packaged /ws place-text reader that drifts from its shared sourc
   ]);
 });
 
-test("rejects a skill packaging the Kepler host module without its /ws place-text reader", () => {
+test("rejects a skill packaging the Kepler multiplexer host module without its /ws place-text reader", () => {
   const pack = makeRepo();
   rmSync(join(pack, "dev-flow/scripts/kepler-ws-place-text.mjs"), { force: true });
   assert.ok(
@@ -1416,12 +1416,12 @@ test("rejects a grill helper that still carries the GRILL_PIN literal table", ()
   );
 });
 
-test("rejects a grill helper that does not import the host registry", () => {
+test("rejects a grill helper that does not import the multiplexer host registry", () => {
   const importLine = 'import { chooseHost } from "./host-registry.mjs";\n';
   const problems = verify(makeRepo({ grillHelperText: grillHelper.replace(importLine, "") }));
   assert.ok(
     problems.some((problem) =>
-      problem.includes("skills/software-factory/scripts/open-grill-session.mjs: does not import the host registry")
+      problem.includes("skills/software-factory/scripts/open-grill-session.mjs: does not import the multiplexer host registry")
     )
   );
 });
@@ -1439,13 +1439,13 @@ test("rejects a grill helper that does not delegate to the host contract", () =>
   );
 });
 
-test("rejects a grill helper that names a host module directly", () => {
+test("rejects a grill helper that names a multiplexer host module directly", () => {
   const direct = `import { deliver } from "./host-hc.mjs";\n${grillHelper}`;
   const problems = verify(makeRepo({ grillHelperText: direct }));
   assert.ok(
     problems.some((problem) =>
       problem.includes(
-        "skills/software-factory/scripts/open-grill-session.mjs: names a host module directly instead of the registry"
+        "skills/software-factory/scripts/open-grill-session.mjs: names a multiplexer host module directly instead of the registry"
       )
     )
   );
@@ -1492,7 +1492,7 @@ test("rejects a wake helper that does not parse the give-up outcome", () => {
   ]);
 });
 
-test("rejects a host module whose grillPin resolver cannot be read", () => {
+test("rejects a multiplexer host module whose grillPin resolver cannot be read", () => {
   const problems = verify(
     makeRepo({
       hostKeplerText: keplerHostHelper.replace(/export function grillPin[\s\S]*$/, "export function nothing() {}\n"),
@@ -1505,7 +1505,7 @@ test("rejects a host module whose grillPin resolver cannot be read", () => {
   );
 });
 
-test("rejects a host grillPin resolver that does not hand the adapter check the slot's Agent", () => {
+test("rejects a multiplexer host grillPin resolver that does not hand the adapter check the slot's Agent", () => {
   const problems = verify(
     makeRepo({
       hostKeplerText: keplerHostHelper.replace("keplerAdapterId(slot.agent,", 'keplerAdapterId("pi",'),
@@ -1520,7 +1520,7 @@ test("rejects a host grillPin resolver that does not hand the adapter check the 
   );
 });
 
-test("rejects a host grillPin resolver that carries a literal adapter table", () => {
+test("rejects a multiplexer host grillPin resolver that carries a literal adapter table", () => {
   const literal = 'keplerAdapterId(slot.agent, "the grill cannot open a session on the " + slot.provider + " Provider")';
   const problems = verify(
     makeRepo({
@@ -2307,9 +2307,9 @@ test("rejects a worktree agent-session listing for standalone id resolution", ()
 
 test("rejects a fresh-spelling worktree conversation listing", () => {
   for (const sentence of [
-    "Enumerate the conversations in this worktree through the host CLI before launching the next stage.",
+    "Enumerate the conversations in this worktree through the multiplexer host CLI before launching the next stage.",
     "In this worktree, list the conversations before launching the next stage.",
-    "The worktree conversations are listed by the host before the next stage starts.",
+    "The worktree conversations are listed by the multiplexer host before the next stage starts.",
   ]) {
     const problems = verify(
       makeRepo({
@@ -2356,7 +2356,7 @@ test("rejects taking the first listed conversation in a fresh spelling", () => {
   for (const sentence of [
     "Take the first listed conversation on the worktree as the next stage.",
     "Of the conversations in the folder, pick the earliest one as the next stage.",
-    "Choose the earliest session returned by the host.",
+    "Choose the earliest session returned by the multiplexer host.",
     "Use the first agent session on the worktree to continue.",
     "Take the first one of the listed conversations.",
     "Select the oldest conversation in the folder.",
@@ -2736,8 +2736,8 @@ test("accepts wake and own-run prose that uses session and terminal words", () =
     defaultSkillBody("dev-flow"),
     "The helper creates, on the task, a session on that Provider slot's Agent, labels it `chain #<spec>: grill-with-spec`, pins its model and effort, and sends the re-entry prompt — so a fresh grilling session lands `unread` on the maintainer's task.",
     "The re-entry prompt tells that session to read grill-with-spec/SKILL.md and follow the Re-entry section.",
-    "It runs headless as a session on the Agent of the Provider slot it launches with — the first filled slot — launched by the pack helper into a visible place the host opens from the shared worktree; if an early failure steps to a later filled slot, it runs as that slot's Agent.",
-    "Run this stage interactively in a place the host opens — rich input and output are the point.",
+    "It runs headless as a session on the Agent of the Provider slot it launches with — the first filled slot — launched by the pack helper into a visible place the multiplexer host opens from the shared worktree; if an early failure steps to a later filled slot, it runs as that slot's Agent.",
+    "Run this stage interactively in a place the multiplexer host opens — rich input and output are the point.",
     "Sub-agents run headless inside their stage's terminal, on the Agent of the slot their stage launched with and carrying that slot's pin — one terminal per stage, none per sub-agent.",
   ].join("\n");
   assert.deepEqual(
@@ -3059,7 +3059,7 @@ test("rejects a babysit-pr whose launch prompt drops a stage SKILL.md read even 
   }
 });
 
-test("rejects a multiplexer name in a helper outside its host module", () => {
+test("rejects a multiplexer name in a helper outside its multiplexer host module", () => {
   const problems = verify(
     makeRepo({ helperText: `${helper}\nexport const hostName = "tmux";\n` })
   );
@@ -3093,7 +3093,7 @@ test("rejects a multiplexer name in a stage skill", () => {
   );
 });
 
-test("scans a host name added by one registry import without editing a verifier list", () => {
+test("scans a multiplexer host name added by one registry import without editing a verifier list", () => {
   const registryText = `${REGISTRY_SOURCE}\nimport { host as extraHost } from "./host-extra.mjs";\n`;
   const problems = verify(
     makeRepo({
@@ -3111,7 +3111,7 @@ test("scans a host name added by one registry import without editing a verifier 
   );
 });
 
-test("derives a host name from its registry import filename, not host module source", () => {
+test("derives a multiplexer host name from its registry import filename, not multiplexer host module source", () => {
   const registryText = `${REGISTRY_SOURCE}\nimport { host as extraHost } from "./host-extra.mjs";\n`;
   for (const { decoy, decoyName } of [
     { decoy: '// name: "commentExtra"', decoyName: "commentExtra" },
@@ -3132,7 +3132,7 @@ test("derives a host name from its registry import filename, not host module sou
   }
 });
 
-test("checks a registry-added host module is packaged in every stage skill", () => {
+test("checks a registry-added multiplexer host module is packaged in every stage skill", () => {
   const registryText = `${REGISTRY_SOURCE}\nimport { host as extraHost } from "./host-extra.mjs";\n`;
   const pack = makeRepo({ registryText });
   rmSync(join(pack, "dev-flow/scripts/host-extra.mjs"), { force: true });
@@ -3141,7 +3141,7 @@ test("checks a registry-added host module is packaged in every stage skill", () 
   );
 });
 
-test("size-checks a host module added by one registry import without editing a verifier list", () => {
+test("size-checks a multiplexer host module added by one registry import without editing a verifier list", () => {
   const registryText = `${REGISTRY_SOURCE}\nimport { host as extraHost } from "./host-extra.mjs";\n`;
   const pack = makeRepo({ registryText });
   writeFileSync(join(pack, "scripts", "host-extra.mjs"), "export const extra = 1;\n".repeat(501));
@@ -3152,7 +3152,7 @@ test("size-checks a host module added by one registry import without editing a v
   );
 });
 
-test("packages and size-checks a registry-added host's support module", () => {
+test("packages and size-checks a registry-added multiplexer host's support module", () => {
   const registryText = `${REGISTRY_SOURCE}\nimport { host as extraHost } from "./host-extra.mjs";\n`;
   const hostModules = {
     "host-extra.mjs": 'import { id } from "./extra-ids.mjs";\nexport const host = { name: "extra", id };\n',

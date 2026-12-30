@@ -1,6 +1,7 @@
 /**
- * host-kepler.mjs — the Kepler host on the shared host contract. Its ids and
- * adapter ids live only here; the helpers call the contract and name no host.
+ * host-kepler.mjs — the Kepler multiplexer host on the shared host contract.
+ * Its ids and adapter ids live only here; the helpers call the contract and
+ * name no multiplexer host.
  */
 import { spawn } from "node:child_process";
 import { mkdirSync } from "node:fs";
@@ -427,7 +428,7 @@ function keplerResultLine(tool, result) {
   return [];
 }
 
-/** The Kepler host on the shared host contract. */
+/** The Kepler multiplexer host on the shared host contract. */
 export const host = Object.freeze({
   name: "kepler",
   detect: async (deps = {}) => (await keplerDetectReason(deps)) !== null,

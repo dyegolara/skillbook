@@ -481,7 +481,7 @@ test("the Kepler status place lists a failed stage it reads over /ws", async () 
     });
     const list = await (await fetch(`${api.apiBase}/terminal/list`)).json();
     const status = list.find((entry) => entry.label === "chain #164: status");
-    assert.ok(status, "the host opened the labelled status place");
+    assert.ok(status, "the multiplexer host opened the labelled status place");
     let text = "";
     for (const deadline = Date.now() + 10_000; !text.includes("-- failed stages:\n  chain #164: dev-flow") && Date.now() < deadline; ) {
       await sleep(50);
@@ -696,7 +696,7 @@ test("an hc call timeout the chain swallows still fails when the lab stops", { t
   const { bin, home } = writeStubHc(t, "get t-host");
   const observer = await startStubHcFlowHost(t, bin);
 
-  // Host detection reads a failed `hc get` as "no hc here" and goes on.
+  // Multiplexer host detection reads a failed `hc get` as "no hc here" and goes on.
   const opened = await openStatusPlace({ spec: "164", deps: observer.deps });
   assert.equal(opened.kind, "none");
   await assert.rejects(observer.stop(), /^Error: hc get: timed out after 2000 ms$/);

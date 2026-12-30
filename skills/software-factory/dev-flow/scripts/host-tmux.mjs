@@ -3,9 +3,9 @@
  *
  * A place is a tmux window named after the chain label (the same name rule as
  * hc). Inside a tmux session the window opens in that session; outside one the
- * host creates a detached session named after the chain and prints the attach
- * command. Every tmux interaction goes through the tmux command line, so the
- * host works with no TTY.
+ * multiplexer host creates a detached session named after the chain and
+ * prints the attach command. Every tmux interaction goes through the tmux
+ * command line, so the multiplexer host works with no TTY.
  */
 import { spawnSync } from "node:child_process";
 import { shellQuote } from "./chain-wrapper.mjs";
@@ -433,7 +433,7 @@ function tmuxResultLine(tool, result) {
   return [];
 }
 
-/** The tmux host on the shared host contract. */
+/** The tmux multiplexer host on the shared host contract. */
 export const host = Object.freeze({
   name: "tmux",
   detect: async (deps = {}) => (await tmuxDetectReason(deps)) !== null,

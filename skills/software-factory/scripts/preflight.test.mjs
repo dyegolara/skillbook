@@ -159,7 +159,10 @@ test("a prepared environment passes preflight and prints every section", () => {
   assert.deepEqual(parseMissing(ran.stdout), []);
   const out = ran.stdout;
   assert.match(out, /^== software-factory preflight ==/);
-  assert.match(out, /-- host:\nhost: none\nreason: forced by SKILLBOOK_HOST=none/);
+  assert.match(
+    out,
+    /-- multiplexer host:\nmultiplexer host: none\nreason: forced by SKILLBOOK_HOST=none/
+  );
   assert.match(out, /reach: No multiplexer hosts this conversation.*\.scratch\/software-factory\/stage-logs/);
   assert.match(out, /resume command/);
   assert.match(out, /operate: Run launch, status, grill and wake helpers/);
@@ -319,7 +322,7 @@ test("missing, unauthenticated or failing gh is reported; working gh is reported
   assertNoAgentExecuted(unusableGh);
 });
 
-test("host forced and auto-detected reasons are printed; unknown and unusable forced hosts fail", () => {
+test("multiplexer host forced and auto-detected reasons are printed; unknown and unusable forced multiplexer hosts fail", () => {
   const forcedTmux = makeFixture(test);
   writeFakeTmux(forcedTmux.bin, forcedTmux.tmuxLog);
   const tmuxOut = runPreflightCli(forcedTmux, {
@@ -327,7 +330,7 @@ test("host forced and auto-detected reasons are printed; unknown and unusable fo
     env: { SKILLBOOK_HOST: "tmux" },
   });
   assert.equal(tmuxOut.status, 0, tmuxOut.stdout + tmuxOut.stderr);
-  assert.match(tmuxOut.stdout, /host: tmux\nreason: forced by SKILLBOOK_HOST=tmux/);
+  assert.match(tmuxOut.stdout, /multiplexer host: tmux\nreason: forced by SKILLBOOK_HOST=tmux/);
   assert.ok(tmuxOut.stdout.includes("tmux attach -t skillbook-chain-450"));
   assertNoAgentExecuted(forcedTmux);
 
@@ -338,7 +341,10 @@ test("host forced and auto-detected reasons are printed; unknown and unusable fo
     env: { SKILLBOOK_HOST: undefined, TMUX: "/tmp/tmux-1000/default,1,0" },
   });
   assert.equal(sessionOut.status, 0, sessionOut.stdout + sessionOut.stderr);
-  assert.match(sessionOut.stdout, /host: tmux\nreason: the process runs inside a tmux session/);
+  assert.match(
+    sessionOut.stdout,
+    /multiplexer host: tmux\nreason: the process runs inside a tmux session/
+  );
   assert.match(sessionOut.stdout, /current tmux session/);
   assertNoAgentExecuted(autoSession);
 
@@ -346,14 +352,14 @@ test("host forced and auto-detected reasons are printed; unknown and unusable fo
   writeFakeTmux(autoBinary.bin, autoBinary.tmuxLog);
   const binaryOut = runPreflightCli(autoBinary, { env: { SKILLBOOK_HOST: undefined } });
   assert.equal(binaryOut.status, 0, binaryOut.stdout + binaryOut.stderr);
-  assert.match(binaryOut.stdout, /host: tmux\nreason: the tmux binary is on PATH/);
+  assert.match(binaryOut.stdout, /multiplexer host: tmux\nreason: the tmux binary is on PATH/);
   assert.ok(binaryOut.stdout.includes("tmux attach -t skillbook-chain-<spec>"));
   assertNoAgentExecuted(autoBinary);
 
   const autoNone = makeFixture(test);
   const noneOut = runPreflightCli(autoNone, { env: { SKILLBOOK_HOST: undefined } });
   assert.equal(noneOut.status, 0, noneOut.stdout + noneOut.stderr);
-  assert.match(noneOut.stdout, /host: none\nreason: no multiplexer host matched/);
+  assert.match(noneOut.stdout, /multiplexer host: none\nreason: no multiplexer host matched/);
   assertNoAgentExecuted(autoNone);
 
   const unknown = makeFixture(test);

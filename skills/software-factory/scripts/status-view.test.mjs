@@ -118,7 +118,7 @@ test("one line of the status view covers branch log, fix tickets, chain places a
   }
 });
 
-test("the status view lists chain places and failed stages on Kepler through its host", async () => {
+test("the status view lists chain places and failed stages on Kepler through its multiplexer host", async () => {
   const wt = worktree();
   const bin = ghBin(wt.root);
   const api = await startFakeKeplerApi();
@@ -150,7 +150,7 @@ test("the status view lists chain places and failed stages on Kepler through its
   }
 });
 
-test("the status view reads tmux places through the tmux host and the real program", async (t) => {
+test("the status view reads tmux places through the tmux multiplexer host and the real program", async (t) => {
   if (!tmuxOnPath(process.env)) {
     t.skip("tmux binary not on PATH — tmux status view test skipped");
     return;

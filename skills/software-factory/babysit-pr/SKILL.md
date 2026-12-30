@@ -22,9 +22,9 @@ every PR in the house repos is Dev Master's. The dependabot-only legacy repos
 
 **Model pin**: `opencode-go/glm-5.3`, `--thinking max`. It runs headless as a
 session on the Agent of the Provider slot it launches with — the first filled
-slot — launched by the pack helper into a visible place the host opens from the
-shared worktree; if an early failure steps to a later filled slot, it runs as
-that slot's Agent. Started by `create-pr` or directly with `/babysit-pr` on a
+slot — launched by the pack helper into a visible place the multiplexer host
+opens from the shared worktree; if an early failure steps to a later filled
+slot, it runs as that slot's Agent. Started by `create-pr` or directly with `/babysit-pr` on a
 PR.
 
 **Standalone entry**: `/babysit-pr` without a PR asks the user which open PR
@@ -32,15 +32,15 @@ it watches before it reads the handoff doc; the answer names `owner/repo` and
 the PR number. Opening the next stage follows
 [ADR-0022](../../../docs/adr/0022-the-running-conversation-starts-the-next-assistant.md)
 and the §Handoff rules below — this conversation does not list conversations
-in the folder to derive ids. The pack helper resolves the launch on the host.
-When the host cannot open the new conversation, say here that it cannot be
-opened and stop after the handoff.
+in the folder to derive ids. The pack helper resolves the launch on the
+multiplexer host. When the multiplexer host cannot open the new conversation,
+say here that it cannot be opened and stop after the handoff.
 
 **Ponytail**: This stage does not load ponytail.
 
 ## Where you run
 
-This stage runs in whatever environment the chain was started in, and the installed pack carries only this skill text and its scripts. Before the first launch, run the preflight from the shared worktree; it prints the detected environment and host, why it was chosen, how a person reaches the stage there, the filled Provider slots and Agent binaries, the packs the chain calls, the chain files folder, the issue tracker check, and the permissions table plus the Claude Code settings block:
+This stage runs in whatever environment the chain was started in, and the installed pack carries only this skill text and its scripts. Before the first launch, run the preflight from the shared worktree; it prints the detected environment and multiplexer host, why it was chosen, how a person reaches the stage there, the filled Provider slots and Agent binaries, the packs the chain calls, the chain files folder, the issue tracker check, and the permissions table plus the Claude Code settings block:
 
 ```bash
 node "<skill-dir>/scripts/preflight.mjs" [spec]

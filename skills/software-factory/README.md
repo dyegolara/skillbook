@@ -37,11 +37,11 @@ untangle-with-spec ─────┘              │
 |---|---|---|---|---|
 | Grill and spec | `grill-with-spec` | Provider's Agent (interactive place) | `opencode-go/glm-5.3` | max |
 | Untangle and first Block | `untangle-with-spec` | Provider's Agent (interactive place) | `opencode-go/glm-5.3` | max |
-| Tickets | `dev-flow` | Provider's Agent (place opened by the host) | `opencode-go/glm-5.3` | max |
-| Implement | `implement-spec` (referenced) | Provider's Agent (place opened by the host) | `opencode-go/deepseek-v4.1-flash` | max |
-| Review | `code-review-loop` | Provider's Agent (place opened by the host) | `opencode-go/mimo-v2.6-pro` | high |
-| PR | `create-pr` | Provider's Agent (place opened by the host) | `opencode-go/muse-spark-1.3-contributor` | xhigh |
-| Babysit PR | `babysit-pr` | Provider's Agent (place opened by the host) | `opencode-go/glm-5.3` | max |
+| Tickets | `dev-flow` | Provider's Agent (place opened by the multiplexer host) | `opencode-go/glm-5.3` | max |
+| Implement | `implement-spec` (referenced) | Provider's Agent (place opened by the multiplexer host) | `opencode-go/deepseek-v4.1-flash` | max |
+| Review | `code-review-loop` | Provider's Agent (place opened by the multiplexer host) | `opencode-go/mimo-v2.6-pro` | high |
+| PR | `create-pr` | Provider's Agent (place opened by the multiplexer host) | `opencode-go/muse-spark-1.3-contributor` | xhigh |
+| Babysit PR | `babysit-pr` | Provider's Agent (place opened by the multiplexer host) | `opencode-go/glm-5.3` | max |
 
 The definition pairs one Agent with each Provider: `openrouter` runs as `pi`,
 `opencode-go` as `opencode`, `openai` as `codex`, `xai` as `grok-build`,
@@ -109,9 +109,9 @@ Authentication is user-managed: log in to each provider for its Agent before
 running the chain. The launch does not check a key and does not check that a
 login exists — a missing account shows up as the program failing or asking you
 to sign in, and a login prompt stays on screen. The launch helper does not
-transmit API keys to the host or the launched agent, and the detached fallback
-removes the known provider API-key and credential-like variables from the
-child environment. The repo root's [`.env.example`](../../.env.example) lists
+transmit API keys to the multiplexer host or the launched agent, and the
+detached fallback removes the known provider API-key and credential-like
+variables from the child environment. The repo root's [`.env.example`](../../.env.example) lists
 pin variables only and remains commented and source-safe.
 
 An off-list provider is a hard error naming the variable and listing the
@@ -145,9 +145,9 @@ that slot and names the model and the Provider.
   match the shared sources in `scripts/`, enforced by the pack verifier.
   The helper opens a `chain #<spec>: <stage>` place on the first round of a
   stage, injects the slot's command under a retry wrapper, and prints the
-  host's result line. A later `code-review-loop` round on the same spec and
-  branch delivers into the existing reviewer place instead of starting a second
-  one (ADR-0024).
+  multiplexer host's result line. A later `code-review-loop` round on the same
+  spec and branch delivers into the existing reviewer place instead of starting
+  a second one (ADR-0024).
   The wrapper is Agent-agnostic — no binary is load-bearing — and walks the
   filled slots in order, so the stage runs as the Agent of the slot it ends
   on. A program that fails before the stage has begun its
@@ -156,37 +156,38 @@ that slot and names the model and the Provider.
   ~10-minute window). On the last failure it leaves a loud FAILED marker in
   the place text (Provider, launch error, stage, spec, the exact resume
   command) and actuates a wake on that slot's Agent — an interactive notice
-  place on a host that has one, or a printed pause in the launching
+  place on a multiplexer host that has one, or a printed pause in the launching
   conversation carrying that resume command where a person cannot reach the
   place. A launch that never
   executes is caught by the helper's post-injection check, which confirms the
   wrapper started after injection and recovers. A connection-level failure
-  before a place exists takes the host's own fallback and reports which path
-  it took, preserving `error.message`.
+  before a place exists takes the multiplexer host's own fallback and reports
+  which path it took, preserving `error.message`.
   `grill-with-spec` is the one interactive stage; it opens as an interactive
   place on the first filled Provider slot's Agent.
   [ADR-0006](../../docs/adr/0006-chain-skills-cross-model-handoffs.md) is the
   canonical record of the shared chain rules and the pins they carry; this copy
   stays for self-containment.
-- Host-specific API notes live in the pack's `docs/` folder; the environment
-  guide ([`docs/environments.md`](docs/environments.md)) covers each
-  environment and how to add a host.
+- API notes for a multiplexer host live in the pack's `docs/` folder; the
+  environment guide ([`docs/environments.md`](docs/environments.md)) covers
+  each environment and how to add a multiplexer host.
 
 ## Where to watch a chain run
 
 A headless stage prints nothing until it finishes, so a running chain is
 watched through:
 
-- **The place text.** On a host with places, a stage place keeps its text
-  after the stage exits: it holds the launch command plus the stage's final
-  response. On the none host, read the stage logs under
+- **The place text.** On a multiplexer host with places, a stage place keeps
+  its text after the stage exits: it holds the launch command plus the stage's
+  final response. On the none multiplexer host, read the stage logs under
   `.scratch/software-factory/stage-logs/`.
 - **The transcripts.** Each stage's full transcript lives in its Agent's own
   session store — for `pi`, `~/.pi/agent/sessions/<worktree>`.
 - **The live view.** Live progress is the artifacts — commits on the shared
   worktree and the spec's tickets — plus the status place
-  `chain #<spec>: status` on a host with places. `grill-with-spec` checks it
-  once the spec is published in the Fresh start and when the chain resumes;
+  `chain #<spec>: status` on a multiplexer host with places.
+  `grill-with-spec` checks it once the spec is published in the Fresh start
+  and when the chain resumes;
   the status place runs the status view every 30 seconds. The status view
   command, `node "<skill-dir>/scripts/status-view.mjs" <spec>`, prints one pass
   in every environment.

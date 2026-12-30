@@ -541,9 +541,9 @@ test("a connection-level failure after the session exists is still a hard error 
   ]);
 });
 
-// --- person pause on hosts whose place nobody may be attached to ---
+// --- person pause on multiplexer hosts whose place nobody may be attached to ---
 
-test("on the none host the wake pause prints the failure, handoff path and exact resume command", async () => {
+test("on the none multiplexer host the wake pause prints the failure, handoff path and exact resume command", async () => {
   const resumeCommand = `opencode run --model ${CODE_REVIEW_PIN.model}#${CODE_REVIEW_PIN.effort} 'Re-run the code-review-loop stage for spec #55: Read the handoff doc at /tmp/handoff-wake-55.md and the review report at /r/review.md.'`;
   const lines = [];
   const result = await main(
@@ -564,7 +564,7 @@ test("on the none host the wake pause prints the failure, handoff path and exact
   ]);
 });
 
-test("on the none host a stayed give-up names the stayed failure sentence", async () => {
+test("on the none multiplexer host a stayed give-up names the stayed failure sentence", async () => {
   const lines = [];
   await main(
     ["dev-flow", "55", RESUME_COMMAND, "--agent", "pi", "--outcome", RETRIES_EXHAUSTED],
@@ -577,7 +577,7 @@ test("on the none host a stayed give-up names the stayed failure sentence", asyn
   );
 });
 
-test("on the none host without a handoff doc the wake pause says so honestly", async () => {
+test("on the none multiplexer host without a handoff doc the wake pause says so honestly", async () => {
   const lines = [];
   await main(
     ["code-review-loop", "55", RESUME_COMMAND, "--agent", "pi", "--outcome", SLOT_STEP],

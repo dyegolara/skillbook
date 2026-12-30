@@ -14,9 +14,9 @@
  */
 import { fileURLToPath } from "node:url";
 import {
-  pinEnvironmentAssignments,
   resumeCommandPrefix,
   runPinEnvironment,
+  shellEnvironmentAssignments,
   shellQuote,
   stageLabel,
 } from "./chain-wrapper.mjs";
@@ -58,7 +58,7 @@ export function grillStallMarkerDeps({ spec, prompt, worktreePath, env = process
 /** Add only the allowlisted, non-secret run pins to a grill re-entry prompt. */
 export function withRunPinContext(prompt, env = process.env) {
   const pins = runPinEnvironment(env);
-  const assignments = pinEnvironmentAssignments(env);
+  const assignments = shellEnvironmentAssignments(pins);
   return (
     `${prompt}\n\n` +
     "Run pin configuration for this chain (empty values intentionally select shared defaults):\n" +

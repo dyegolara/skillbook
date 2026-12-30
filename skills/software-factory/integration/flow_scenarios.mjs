@@ -1,13 +1,13 @@
 /**
  * flow_scenarios.mjs — observable chain paths for mux integration (#364, #392, #393).
  *
- * Every flow asserts what an observer sees, read back through the host's own
- * read (Kepler `/ws` place text, `hc read`/`hc get`, the no-host log): the
- * start line, the handoff file the stub agent writes, and the place label.
- * With no host there is no place, so no label to read. The `close` flow also
- * asserts the closed place.
+ * Every flow asserts what an observer sees, read back through the multiplexer
+ * host's own read (Kepler `/ws` place text, `hc read`/`hc get`, the none
+ * multiplexer host log): the start line, the handoff file the stub agent
+ * writes, and the place label. With no multiplexer host there is no place, so
+ * no label to read. The `close` flow also asserts the closed place.
  * Nothing here reads a fake's internals, so the same witnesses hold on a real
- * host.
+ * multiplexer host.
  */
 import assert from "node:assert/strict";
 import { spawn as nodeSpawn, spawnSync } from "node:child_process";
@@ -212,7 +212,7 @@ export function fakeHcRunner({ env }) {
   };
 }
 
-/** `fake`, `lab` (the real host from its lab env, ADR-0029), `real` (tmux), or `none`. */
+/** `fake`, `lab` (the real multiplexer host from its lab env, ADR-0029), `real` (tmux), or `none`. */
 export function flowHostKind(host, env = process.env) {
   if (host === "tmux") return "real";
   const labVar = MUX_LAB_VARS[host];
@@ -221,13 +221,13 @@ export function flowHostKind(host, env = process.env) {
 }
 
 /**
- * The host a flow runs on: the deps the chain helpers take there, the task
- * flags and worktree they act on, plus the reads an outside observer makes —
- * the place text, the place label, and the close result. The fakes answer
- * those reads the way the real host does — a fake lists what it opened and
- * runs what a place would run — so every witness is the same on fake and lab.
- * `stop` tears the host down. `hcTimeoutMs` is the limit for each `hc` call on
- * the hc lab.
+ * The multiplexer host a flow runs on: the deps the chain helpers take there,
+ * the task flags and worktree they act on, plus the reads an outside observer
+ * makes — the place text, the place label, and the close result. The fakes
+ * answer those reads the way the real multiplexer host does — a fake lists
+ * what it opened and runs what a place would run — so every witness is the
+ * same on fake and lab. `stop` tears the multiplexer host down. `hcTimeoutMs`
+ * is the limit for each `hc` call on the hc lab.
  */
 export async function startFlowHost(host, { env, hcTimeoutMs }) {
   const kind = flowHostKind(host);
@@ -473,7 +473,7 @@ export async function startFlowHost(host, { env, hcTimeoutMs }) {
     };
   }
 
-  // No host: the stage runs detached with its output in a log file.
+  // No multiplexer host: the stage runs detached with its output in a log file.
   const exits = new Map();
   const children = [];
   const spawnImpl = (command, args, options) => {
@@ -540,13 +540,13 @@ export async function startFlowHost(host, { env, hcTimeoutMs }) {
     /** Wait for the detached stage to finish; resolves its exit code. */
     async stageExit(result) {
       const exited = exits.get(result.log);
-      assert.ok(exited, "the no-host launch spawned the stage");
+      assert.ok(exited, "the none multiplexer host launch spawned the stage");
       // The timer also keeps the loop alive: the detached child is unref'd.
       let timer;
       return Promise.race([
         exited,
         new Promise((_, reject) => {
-          timer = setTimeout(() => reject(new Error("the no-host stage did not finish")), OBSERVE_TIMEOUT_MS);
+          timer = setTimeout(() => reject(new Error("the none multiplexer host stage did not finish")), OBSERVE_TIMEOUT_MS);
         }),
       ]).finally(() => clearTimeout(timer));
     },
@@ -570,9 +570,9 @@ export async function startFlowHost(host, { env, hcTimeoutMs }) {
 }
 
 /**
- * Launch one stage on the host and assert its witness: the start line in the
- * host's own read of the place, the handoff file from the stub agent, and the
- * place label where there is a place.
+ * Launch one stage on the multiplexer host and assert its witness: the start
+ * line in the multiplexer host's own read of the place, the handoff file from
+ * the stub agent, and the place label where there is a place.
  */
 async function launchAndWitness(observer, stage, handoffPath) {
   const spec = INTEGRATION_SPEC;
@@ -608,8 +608,8 @@ export function deliveredResumeCommand(text) {
  * outside the worktree, and assert that the stage starts again there with
  * `FIXTURE.pointers`.
  *
- * The shell has a temp directory and home of its own, no host, no pins but the
- * command's, and a PATH whose only agent is the stub. The log must be under
+ * The shell has a temp directory and home of its own, no multiplexer host, no
+ * pins but the command's, and a PATH whose only agent is the stub. The log must be under
  * the worktree's chain files folder, not in that temp directory, and the
  * stub's handoff path is relative, so it lands in the directory the command
  * changed to: no earlier launch can supply either.
@@ -710,8 +710,8 @@ async function assertKeplerStatusPlace(observer, label) {
 
 /**
  * The hc status place as an observer sees it: its label, a live place on a
- * bare shell, and the typed 30 second loop. On the real host the loop also
- * prints a pass of the status view.
+ * bare shell, and the typed 30 second loop. On the real multiplexer host the
+ * loop also prints a pass of the status view.
  */
 async function assertHcStatusPlace(observer, place, label) {
   const spec = INTEGRATION_SPEC;
@@ -747,9 +747,10 @@ async function assertTmuxStatusPlace(observer, place, label) {
 }
 
 /**
- * Run one named flow on a host (`kepler` | `hc` | `none`): on the real host
- * when its lab env is set (`KEPLER_SERVER_ROOT`, `HC_LAB_BIN`), on the fake
- * otherwise (ADR-0027, ADR-0029). Returns the host kind it ran on.
+ * Run one named flow on a multiplexer host (`kepler` | `hc` | `none`): on the
+ * real multiplexer host when its lab env is set (`KEPLER_SERVER_ROOT`,
+ * `HC_LAB_BIN`), on the fake otherwise (ADR-0027, ADR-0029). Returns the
+ * multiplexer host kind it ran on.
  */
 export async function runFlow(host, flowName, handoffPath) {
   assert.ok(FLOW_NAMES.includes(flowName), `unknown flow ${flowName}`);
@@ -760,8 +761,8 @@ export async function runFlow(host, flowName, handoffPath) {
   /**
    * A wake or grill that runs the stub agent: the prompt reaches the agent,
    * which writes it into the handoff, and it holds each of `carries`. With no
-   * host there is no place to run it in, and the observer sees the printed
-   * fallback instead.
+   * multiplexer host there is no place to run it in, and the observer sees the
+   * printed fallback instead.
    */
   const agentWitness = async (carries, open) => {
     writeFileSync(handoffPath, "");
@@ -793,7 +794,7 @@ export async function runFlow(host, flowName, handoffPath) {
         await launchAndWitness(observer, "implement-spec", handoffPath);
         break;
       case "resume": {
-        // A later review round goes back into the reviewer's place; with no host there is no place to reuse.
+        // A later review round goes back into the reviewer's place; with no multiplexer host there is no place to reuse.
         const first = await launchAndWitness(observer, "code-review-loop", handoffPath);
         const again = await launchAndWitness(observer, "code-review-loop", handoffPath);
         if (host !== "none") {

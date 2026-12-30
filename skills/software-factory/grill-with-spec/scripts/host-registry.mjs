@@ -2,34 +2,35 @@
  * host-registry.mjs — the multiplexer hosts in detection order and the one
  * selection point.
  *
- * A host is one module that fills the same contract: detect itself and say why
- * (detect, detectReason, installedReason, usable), validate arguments, open a
- * place, send text, read its text, close it, find a place by label on the
- * worktree, list the chain places on the worktree, report failed stages (from
- * its places or its stage logs), free the name of a finished place, open an
- * interactive Agent with a prompt, say how a person reaches a place and how to
- * operate the chain there (reachPlace, reachGuidance, operateGuidance), supply
- * the environment for a command inside one of its places, supply its own
- * result line, and supply any person-pause lines. Adding a host is one module
- * plus one entry in HOSTS.
+ * A multiplexer host is one module that fills the same contract: detect
+ * itself and say why (detect, detectReason, installedReason, usable), validate
+ * arguments, open a place, send text, read its text, close it, find a place by
+ * label on the worktree, list the chain places on the worktree, report failed
+ * stages (from its places or its stage logs), free the name of a finished
+ * place, open an interactive Agent with a prompt, say how a person reaches a
+ * place and how to operate the chain there (reachPlace, reachGuidance,
+ * operateGuidance), supply the environment for a command inside one of its
+ * places, supply its own result line, and supply any person-pause lines.
+ * Adding a multiplexer host is one module plus one entry in HOSTS.
  *
  * Every `openPlace` and `openAgent` result carries a `kind` naming its route:
- * `place` (a multiplexer place), `api` (a host API place or session), `nohup`
- * (a detached launch), `none` (no place), `pause` (the grill could not open),
- * or `fallback` (the wake could not open). The launch helper returns a `nohup`
- * result without injection or confirmation; the status helper sends its loop
- * only for `place` or `api`. Hosts may add their own fields for their
- * `resultLine`; the launch helper adds `reach` from the host's `reachPlace`.
+ * `place` (a multiplexer place), `api` (a multiplexer host API place or
+ * session), `nohup` (a detached launch), `none` (no place), `pause` (the grill
+ * could not open), or `fallback` (the wake could not open). The launch helper
+ * returns a `nohup` result without injection or confirmation; the status
+ * helper sends its loop only for `place` or `api`. Multiplexer hosts may add
+ * their own fields for their `resultLine`; the launch helper adds `reach` from
+ * the multiplexer host's `reachPlace`.
  */
 import { host as hcHost } from "./host-hc.mjs";
 import { host as tmuxHost } from "./host-tmux.mjs";
 import { host as keplerHost } from "./host-kepler.mjs";
 import { host as noneHost } from "./host-none.mjs";
 
-/** The hosts in automatic detection order. */
+/** The multiplexer hosts in automatic detection order. */
 export const HOSTS = Object.freeze([hcHost, tmuxHost, keplerHost, noneHost]);
 
-/** The operations every registered host implements. */
+/** The operations every registered multiplexer host implements. */
 export const HOST_CONTRACT_OPERATIONS = Object.freeze([
   "detect",
   "detectReason",
@@ -77,7 +78,7 @@ async function detectHostWithReason(deps = {}) {
     if (host === noneHost) continue;
     if (!(await host.detect(deps))) continue;
     const reason = await host.detectReason(deps);
-    return { host, reason: reason ?? "the host detected itself" };
+    return { host, reason: reason ?? "the multiplexer host detected itself" };
   }
   for (const host of HOSTS) {
     if (host === noneHost) continue;
@@ -88,14 +89,17 @@ async function detectHostWithReason(deps = {}) {
 }
 
 /**
- * The selected host and the rule that selected it. A caller-injected host
- * (`deps.host`) wins first for tests and flow observers; otherwise
- * SKILLBOOK_HOST forces a host; otherwise the registry detects the host in
- * its order.
+ * The selected multiplexer host and the rule that selected it. A
+ * caller-injected multiplexer host (`deps.host`) wins first for tests and flow
+ * observers; otherwise SKILLBOOK_HOST forces a multiplexer host; otherwise the
+ * registry detects the multiplexer host in its order.
  */
 export async function resolveHost(deps = {}) {
   if (deps.host) {
-    return { host: deps.host, reason: `host injected by the caller (${deps.host.name ?? "unnamed"})` };
+    return {
+      host: deps.host,
+      reason: `multiplexer host injected by the caller (${deps.host.name ?? "unnamed"})`,
+    };
   }
   const env = deps.env ?? process.env;
   const forced = env?.[HOST_ENV_VAR];
@@ -105,7 +109,10 @@ export async function resolveHost(deps = {}) {
   return detectHostWithReason(deps);
 }
 
-/** The selected host for this call; see resolveHost for the selection order. */
+/**
+ * The selected multiplexer host for this call; see resolveHost for the
+ * selection order.
+ */
 export async function chooseHost(deps = {}) {
   return (await resolveHost(deps)).host;
 }

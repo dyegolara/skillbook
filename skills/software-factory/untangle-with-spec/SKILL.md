@@ -19,7 +19,7 @@ current behaviour. This stage is interactive like grilling; every later stage
 runs headless.
 
 **Model pin**: `opencode-go/glm-5.3`, effort max. Run this stage interactively
-in a place the host opens — rich input and output are the point.
+in a place the multiplexer host opens — rich input and output are the point.
 
 **Chain position**: `untangle-with-spec → dev-flow → implement-spec →
 code-review-loop → (dev-flow | create-pr → babysit-pr | grill-with-spec)`.
@@ -30,7 +30,7 @@ The `grill-with-spec` entry shares the same tail. The full map is in
 
 ## Where you run
 
-This stage runs in whatever environment the chain was started in, and the installed pack carries only this skill text and its scripts. Before the first launch, run the preflight from the shared worktree; it prints the detected environment and host, why it was chosen, how a person reaches the stage there, the filled Provider slots and Agent binaries, the packs the chain calls, the chain files folder, the issue tracker check, and the permissions table plus the Claude Code settings block:
+This stage runs in whatever environment the chain was started in, and the installed pack carries only this skill text and its scripts. Before the first launch, run the preflight from the shared worktree; it prints the detected environment and multiplexer host, why it was chosen, how a person reaches the stage there, the filled Provider slots and Agent binaries, the packs the chain calls, the chain files folder, the issue tracker check, and the permissions table plus the Claude Code settings block:
 
 ```bash
 node "<skill-dir>/scripts/preflight.mjs" [spec]

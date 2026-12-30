@@ -26,7 +26,7 @@ const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 function requireTmux(t) {
   if (HAS_TMUX) return true;
-  t.skip("tmux binary not on PATH — tmux host tests skipped");
+  t.skip("tmux binary not on PATH — tmux multiplexer host tests skipped");
   return false;
 }
 
@@ -138,7 +138,7 @@ test("inside a tmux session a place opens in that session and prints no attach c
   await host.close(place, insideDeps);
 });
 
-test("a host window opened by tmux sees the forced host variable and stays a bare shell", async (t) => {
+test("a tmux window opened by tmux sees the forced multiplexer host variable and stays a bare shell", async (t) => {
   if (!requireTmux(t)) return;
   const fx = tmuxFixture(t, { SKILLBOOK_HOST: "tmux" });
   const place = await host.openPlace({
@@ -151,7 +151,7 @@ test("a host window opened by tmux sees the forced host variable and stays a bar
   });
   await eventually(
     async () => (await tmuxWindowInfo(place.terminalId, fx.deps))?.foregroundKind === "bare-shell",
-    "the host window is a bare shell"
+    "the tmux window is a bare shell"
   );
   const marker = join(fx.root, "host-env");
   await host.sendText(place, `printf '%s' "$SKILLBOOK_HOST" > '${marker}'\n`, fx.deps);
@@ -299,7 +299,7 @@ test("a finished tmux bare-shell window frees its name; an agent or running laun
   );
 });
 
-test("a live agent grill receives the re-entry prompt through the tmux host", async (t) => {
+test("a live agent grill receives the re-entry prompt through the tmux multiplexer host", async (t) => {
   if (!requireTmux(t)) return;
   const fx = tmuxFixture(t);
   const bin = join(fx.root, "bin");

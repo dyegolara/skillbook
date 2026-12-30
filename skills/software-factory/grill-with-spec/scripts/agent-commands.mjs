@@ -6,9 +6,9 @@
  * (`launch-stage.mjs`), the wake helper (`open-wake-session.mjs`) and the
  * contract generator import it directly: every Agent's binary and argv build
  * from here, and the model-id emission formats live beside the table
- * (ADR-0011). A host keeps its own adapter ids in its own module. The pin
- * definition and its resolution stay in `env-defaults.mjs` (ADR-0021); this
- * module re-exports none of them.
+ * (ADR-0011). A multiplexer host keeps its own adapter ids in its own module.
+ * The pin definition and its resolution stay in `env-defaults.mjs`
+ * (ADR-0021); this module re-exports none of them.
  */
 
 /**
@@ -74,8 +74,8 @@ function flag(name, value, shape) {
  * prepends the binary. Binaries verified 2026-10-16 (ticket #161): `pi→pi`,
  * `opencode→opencode` (v2), `codex→codex`, `claude-code→claude`; and
  * 2026-12-08 (ticket #259): `grok-build→grok` (unified 2.x, ADR-0017),
- * `copilot→copilot`, `hermes→hermes`. Host adapter ids live in the host's own
- * module; `hermes` has no adapter (ADR-0019).
+ * `copilot→copilot`, `hermes→hermes`. Adapter ids live in the multiplexer
+ * host's own module; `hermes` has no adapter (ADR-0019).
  */
 export const AGENT_COMMANDS = {
   // Today's exact pinned shape: `pi --print --provider <p> --model <m>
@@ -232,9 +232,9 @@ export const AGENT_COMMANDS = {
   // flag because the Hermes docs document none, so a slot's present Effort
   // drops deliberately and the program runs at its own default effort: the
   // drop is neither a slot failure nor a step (ADR-0019 records the decision
-  // and its rejected alternatives). The host keeps no adapter id for this
-  // Agent (ADR-0019): a grill or wake for this Provider fails the slot instead
-  // of inventing one.
+  // and its rejected alternatives). The multiplexer host keeps no adapter id
+  // for this Agent (ADR-0019): a grill or wake for this Provider fails the
+  // slot instead of inventing one.
   hermes: {
     binary: "hermes",
     docs: ["https://github.com/NousResearch/hermes-agent"],

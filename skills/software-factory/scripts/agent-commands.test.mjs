@@ -151,7 +151,7 @@ test("every AGENT_COMMANDS row declares its model-id format and applies it to th
   }
 });
 
-test("every AGENT_COMMANDS row carries a binary, a doc source and an args builder; adapters live in the Kepler host", () => {
+test("every AGENT_COMMANDS row carries a binary, a doc source and an args builder; adapters live in the Kepler multiplexer host", () => {
   assert.deepEqual([...Object.keys(AGENT_COMMANDS)].sort(), [...AGENTS].sort());
   const expected = {
     pi: { binary: "pi" },
