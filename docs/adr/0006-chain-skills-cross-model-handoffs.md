@@ -306,7 +306,8 @@ context is not independent.
   the recipe does not retry the start — the missing terminal is the
   liveness gap (i), not a bootstrap failure.
 - Context travels by pointers, never by conversation: each stage runs the
-  `handoff` skill (compacted doc in the OS temp dir) and the next session reads
+  `handoff` skill (compacted doc under `.scratch/software-factory/` of the
+  shared worktree) and the next session reads
   durable artifacts — the spec issue, tickets, ADRs, `GLOSSARY.md`, the
   untracked review report. The git worktree is shared by every stage. Amended
   2026-10-13, maintainer decision (seventh, `6153458701`): the work stays on
