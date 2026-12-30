@@ -66,6 +66,7 @@ import {
 import { failureLines } from "./host-shared.mjs";
 import { sentinelSeen, sentinelSeenAfter, stripAnsi } from "./host-place.mjs";
 import {
+  STAGE_ENDINGS,
   STAGE_ENDING_ENV,
   attemptIdentityFromEnv,
   hasStageEnding,
@@ -3030,6 +3031,113 @@ test("a stage-done record from an earlier attempt or run never satisfies a later
       hasStageEnding({ worktreePath: worktree, spec: "55", stage: "babysit-pr", attempt: "later-attempt" }),
       false
     );
+  } finally {
+    rmSync(worktree, { recursive: true, force: true });
+  }
+});
+
+test("stage endings name exactly the three recorded ending values", () => {
+  assert.deepEqual(STAGE_ENDINGS, ["next-stage", "pause", "done"]);
+  assert.equal(Object.isFrozen(STAGE_ENDINGS), true);
+});
+
+test("each valid stage ending can be written and read back", () => {
+  const worktree = mkdtempSync(join(tmpdir(), "stage-ending-valid-"));
+  try {
+    for (const ending of ["next-stage", "pause", "done"]) {
+      const identity = { worktreePath: worktree, spec: "55", stage: "dev-flow", attempt: `attempt-${ending}` };
+      writeStageEnding(identity, { ending });
+      assert.equal(hasStageEnding(identity), true, ending);
+      const record = JSON.parse(readFileSync(stageEndingPath(worktree, "55"), "utf8"));
+      assert.equal(record.ending, ending);
+    }
+  } finally {
+    rmSync(worktree, { recursive: true, force: true });
+  }
+});
+
+test("writing a stage ending rejects a missing or unknown ending", () => {
+  const worktree = mkdtempSync(join(tmpdir(), "stage-ending-invalid-"));
+  const identity = { worktreePath: worktree, spec: "55", stage: "dev-flow", attempt: "attempt-1" };
+  const env = {
+    ...slotEnv("dev-flow"),
+    [STAGE_ENDING_ENV.spec]: "55",
+    [STAGE_ENDING_ENV.stage]: "dev-flow",
+    [STAGE_ENDING_ENV.attempt]: "attempt-1",
+    [STAGE_ENDING_ENV.worktree]: worktree,
+  };
+  try {
+    assert.throws(() => writeStageEnding(identity, { ending: "next" }), /ending/);
+    assert.throws(() => writeStageEnding(identity, {}), /ending/);
+    assert.throws(() => writeStageEndingForEnv({ env, worktreePath: worktree, ending: "typo" }), /ending/);
+    assert.throws(() => writeStageEndingForEnv({ env, worktreePath: worktree }), /ending/);
+    assert.equal(existsSync(stageEndingPath(worktree, "55")), false);
+  } finally {
+    rmSync(worktree, { recursive: true, force: true });
+  }
+});
+
+test("checking a stage ending rejects a record whose ending is missing or unknown", () => {
+  const worktree = mkdtempSync(join(tmpdir(), "stage-ending-read-invalid-"));
+  const identity = { worktreePath: worktree, spec: "55", stage: "dev-flow", attempt: "attempt-1" };
+  const path = stageEndingPath(worktree, "55");
+  try {
+    writeStageEnding(identity, { ending: "pause" });
+    assert.equal(hasStageEnding(identity), true);
+    for (const ending of [undefined, "next", "Next-stage", ""]) {
+      const record = { spec: "55", stage: "dev-flow", attempt: "attempt-1" };
+      if (ending !== undefined) record.ending = ending;
+      writeFileSync(path, JSON.stringify(record));
+      assert.equal(hasStageEnding(identity), false, String(ending));
+    }
+  } finally {
+    rmSync(worktree, { recursive: true, force: true });
+  }
+});
+
+test("caller details cannot override the stage ending record's fixed fields", () => {
+  const worktree = mkdtempSync(join(tmpdir(), "stage-ending-fixed-"));
+  const identity = { worktreePath: worktree, spec: "55", stage: "dev-flow", attempt: "attempt-1" };
+  const env = {
+    ...slotEnv("dev-flow"),
+    [STAGE_ENDING_ENV.spec]: "55",
+    [STAGE_ENDING_ENV.stage]: "dev-flow",
+    [STAGE_ENDING_ENV.attempt]: "attempt-1",
+    [STAGE_ENDING_ENV.worktree]: worktree,
+  };
+  try {
+    writeStageEnding(identity, {
+      ending: "pause",
+      spec: "999",
+      stage: "create-pr",
+      attempt: "other-attempt",
+      at: "1999-01-01T00:00:00.000Z",
+      nextStage: "babysit-pr",
+    });
+    const record = JSON.parse(readFileSync(stageEndingPath(worktree, "55"), "utf8"));
+    assert.equal(record.spec, "55");
+    assert.equal(record.stage, "dev-flow");
+    assert.equal(record.attempt, "attempt-1");
+    assert.equal(record.ending, "pause");
+    assert.notEqual(record.at, "1999-01-01T00:00:00.000Z");
+    assert.ok(record.at);
+    assert.equal(record.nextStage, "babysit-pr");
+
+    writeStageEndingForEnv({
+      env,
+      worktreePath: worktree,
+      ending: "done",
+      spec: "999",
+      stage: "create-pr",
+      attempt: "other-attempt",
+      at: "1999-01-01T00:00:00.000Z",
+    });
+    const envRecord = JSON.parse(readFileSync(stageEndingPath(worktree, "55"), "utf8"));
+    assert.equal(envRecord.spec, "55");
+    assert.equal(envRecord.stage, "dev-flow");
+    assert.equal(envRecord.attempt, "attempt-1");
+    assert.equal(envRecord.ending, "done");
+    assert.notEqual(envRecord.at, "1999-01-01T00:00:00.000Z");
   } finally {
     rmSync(worktree, { recursive: true, force: true });
   }
