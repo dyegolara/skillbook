@@ -35,7 +35,7 @@ export async function openStatusPlace({ spec, deps = {} }) {
   const existing = await host.findPlaceByLabel({ label, worktreePath, deps: contextDeps });
   let result;
   if (existing) {
-    result = { ...existing, kind: existing.kind ?? "place", label, reused: true, command };
+    result = { ...existing, label, reused: true, command };
   } else {
     const place = await host.openPlace({
       kind: "status",
@@ -46,7 +46,7 @@ export async function openStatusPlace({ spec, deps = {} }) {
       statusCommand: command,
       deps: contextDeps,
     });
-    if (place?.placeId || place?.terminalId) {
+    if (place.kind === "place" || place.kind === "api") {
       const placeEnv = host.placeEnv({ spec, label, worktreePath, env, deps: contextDeps });
       const loop = buildStatusLoop({ command, worktreePath, env: placeEnv });
       await host.sendText(place, `${loop}\n`, contextDeps);

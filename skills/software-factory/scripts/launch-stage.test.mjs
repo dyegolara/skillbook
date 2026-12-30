@@ -2471,6 +2471,63 @@ test("a missing Kepler data dir falls back to nohup with the read error's messag
   }
 });
 
+test("the launch helper returns a nohup result by kind without injection or confirmation", async () => {
+  const events = [];
+  const nohup = { kind: "nohup", label: "chain #55: dev-flow", log: "/work/log", reason: "offline" };
+  const host = {
+    name: "injected",
+    validateArgs: () => {},
+    async openPlace() {
+      events.push("openPlace");
+      return nohup;
+    },
+    async sendText() {
+      events.push("sendText");
+    },
+    async readPlaceText() {
+      events.push("readPlaceText");
+      return "";
+    },
+    async close() {
+      events.push("close");
+    },
+    reachPlace: () => null,
+  };
+  const result = await launchStage({
+    stage: "dev-flow",
+    spec: "55",
+    pointers: "pointers",
+    flags: [],
+    deps: { host, env: slotEnv("dev-flow"), worktreePath: WORKTREE_PATH, sleepImpl: async () => {} },
+  });
+  assert.deepEqual(result, nohup);
+  assert.deepEqual(events, ["openPlace"]);
+});
+
+test("the launch helper trusts the result kind instead of synthesizing one", async () => {
+  const host = {
+    name: "injected",
+    validateArgs: () => {},
+    async openPlace() {
+      return { label: "chain #55: dev-flow" };
+    },
+    async sendText() {},
+    async readPlaceText() {
+      return `${stageSentinel("55", "dev-flow")}\n`;
+    },
+    async close() {},
+    reachPlace: () => null,
+  };
+  const result = await launchStage({
+    stage: "dev-flow",
+    spec: "55",
+    pointers: "pointers",
+    flags: [],
+    deps: { host, env: slotEnv("dev-flow"), worktreePath: WORKTREE_PATH, sleepImpl: async () => {} },
+  });
+  assert.equal(result.kind, undefined);
+});
+
 test("an HTTP error from a reachable API is a hard error with zero spawns", async () => {
   const { fetchImpl, WebSocketImpl } = mockKeplerApi({ handlers: { list: () => errorResponse(500) } });
   const { spawnImpl, calls: spawnCalls } = spawnRecorder();
