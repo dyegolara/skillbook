@@ -32,7 +32,7 @@ import {
 import { readTerminalPlaceText } from "./kepler-ws-place-text.mjs";
 import { failedStagesFromPlaces } from "./host-place.mjs";
 import { HOST_ENV_VAR, keepFinishedPlaceName } from "./host-shared.mjs";
-import { STAGE_ENDING_ENV } from "./stage-ending.mjs";
+import { STAGE_ENDING_ENV, stageEndingEnvironment } from "./stage-ending.mjs";
 
 /**
  * The one no-Kepler-adapter error code: the grill's route reads it to take
@@ -479,26 +479,23 @@ export function launchDetached({
 }) {
   const slot = firstUsableSlot(stage, env);
   const command = buildSlotCommand(slot, pointers);
+  const identity = {
+    worktreePath,
+    spec,
+    stage,
+    attempt: `nohup-${process.pid}-${Date.now()}-${randomUUID()}`,
+  };
+  const stageEnv = stageEndingEnvironment(identity);
   const dir = chainFilesDir(worktreePath);
   mkdirSync(dir, { recursive: true });
   const log = join(dir, `skillbook-${stage}-${slot.agent}.log`);
   const logArg = isShellSafeToken(log) ? log : shellQuote(log);
   const inherited = agentEnvironment(env);
   for (const name of Object.values(STAGE_ENDING_ENV)) delete inherited[name];
-  const childEnv =
-    spec === undefined
-      ? inherited
-      : {
-          ...inherited,
-          [STAGE_ENDING_ENV.spec]: specNumber(spec),
-          [STAGE_ENDING_ENV.stage]: stage,
-          [STAGE_ENDING_ENV.attempt]: `nohup-${process.pid}-${Date.now()}-${randomUUID()}`,
-          [STAGE_ENDING_ENV.worktree]: worktreePath,
-        };
   const child = spawnImpl("sh", ["-c", `nohup ${command} > ${logArg} 2>&1 &`], {
     detached: true,
     stdio: "ignore",
-    env: { ...childEnv, ...stageProgramEnvironment(slot.agent) },
+    env: { ...inherited, ...stageEnv, ...stageProgramEnvironment(slot.agent) },
   });
   child.unref?.();
   return { kind: "nohup", command, log };

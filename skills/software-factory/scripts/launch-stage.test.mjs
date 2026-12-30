@@ -922,9 +922,9 @@ test("the verification constants are the recorded choices: 250 ms poll, 5000 ms 
 
 test("the retry wrapper streams stage output while the program runs", () => {
   const wrapper = buildRetryWrapper("dev-flow", "55", "pointers", WORKTREE_PATH, WRAPPER_ENV);
-  assert.ok(wrapper.includes('eval "$chain_env$chain_command" 2>&1 | tee "$chain_mix"'));
+  assert.ok(wrapper.includes('eval "$chain_env$2" 2>&1 | tee "$chain_mix"'));
   assert.ok(wrapper.includes("chain_status=${PIPESTATUS[0]}"));
-  assert.ok(!wrapper.includes('eval "$chain_env$chain_command" >"$chain_mix" 2>&1; chain_status=$?; cat "$chain_mix"'));
+  assert.ok(!wrapper.includes('eval "$chain_env$2" >"$chain_mix" 2>&1; chain_status=$?; cat "$chain_mix"'));
 });
 
 test("the retry wrapper attempts the command 5 times with doubling sleeps over a 10-minute window", () => {
@@ -2546,6 +2546,7 @@ test("the detached fallback creates the worktree chain files folder and quotes a
   };
   const result = launchDetached({
     stage: "dev-flow",
+    spec: "55",
     pointers: "pointers",
     worktreePath,
     spawnImpl,
@@ -2559,6 +2560,30 @@ test("the detached fallback creates the worktree chain files folder and quotes a
   assert.equal(existsSync(dir), true, "the chain files folder is created before the spawn");
 });
 
+test("the detached fallback requires a spec identity", () => {
+  const root = mkdtempSync(join(tmpdir(), "launch-detached-identity-"));
+  try {
+    let spawned = false;
+    assert.throws(
+      () =>
+        launchDetached({
+          stage: "dev-flow",
+          pointers: "pointers",
+          worktreePath: root,
+          spawnImpl: () => {
+            spawned = true;
+            return { unref() {} };
+          },
+          env: LAUNCH_ENV,
+        }),
+      /stage ending identity requires worktreePath/
+    );
+    assert.equal(spawned, false);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test("the detached fallback sets the print-mode wait ceiling only for a Claude Code slot", () => {
   const root = mkdtempSync(join(tmpdir(), "launch-detached-env-"));
   try {
@@ -2569,6 +2594,7 @@ test("the detached fallback sets the print-mode wait ceiling only for a Claude C
     };
     launchDetached({
       stage: "dev-flow",
+      spec: "55",
       pointers: "pointers",
       worktreePath: root,
       spawnImpl,
@@ -2580,6 +2606,7 @@ test("the detached fallback sets the print-mode wait ceiling only for a Claude C
     assert.equal(calls[0][2].env.CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS, "0");
     launchDetached({
       stage: "dev-flow",
+      spec: "55",
       pointers: "pointers",
       worktreePath: root,
       spawnImpl,
@@ -2768,6 +2795,54 @@ test("a later reviewer round reusing the reviewer place writes the record after 
       hasStageEnding({ worktreePath: worktree, spec, stage: "create-pr", attempt: "review-round-two" }),
       true
     );
+  } finally {
+    rmSync(worktree, { recursive: true, force: true });
+  }
+});
+
+test("a reused reviewer place error before confirmation leaves no stage ending record", async () => {
+  const worktree = mkdtempSync(join(tmpdir(), "launch-stage-ending-reuse-error-"));
+  const spec = "66";
+  const label = stageLabel(spec, "code-review-loop");
+  const env = {
+    ...slotEnv("code-review-loop"),
+    [STAGE_ENDING_ENV.spec]: spec,
+    [STAGE_ENDING_ENV.stage]: "create-pr",
+    [STAGE_ENDING_ENV.attempt]: "review-round-two",
+    [STAGE_ENDING_ENV.worktree]: worktree,
+  };
+  const host = {
+    name: "injected",
+    validateArgs: () => {},
+    async findPlaceByLabel({ label: wanted, worktreePath }) {
+      return { kind: "place", placeId: "p-review", label: wanted, worktreePath };
+    },
+    async openPlace({ existing, label: wanted }) {
+      return existing
+        ? { ...existing, kind: "place", label: wanted, reused: true }
+        : { kind: "place", placeId: "p-new", label: wanted };
+    },
+    async sendText() {
+      throw new Error("send failed");
+    },
+    async readPlaceText() {
+      return "";
+    },
+    async close() {},
+    reachPlace: () => null,
+  };
+  try {
+    await assert.rejects(
+      launchStage({
+        stage: "code-review-loop",
+        spec,
+        pointers: "round two pointers",
+        flags: [],
+        deps: { host, env, worktreePath: worktree, sleepImpl: async () => {} },
+      }),
+      /send failed/
+    );
+    assert.equal(existsSync(stageEndingPath(worktree, spec)), false);
   } finally {
     rmSync(worktree, { recursive: true, force: true });
   }
@@ -3778,13 +3853,10 @@ test("a stage ending record from an earlier attempt or run never satisfies a lat
   const { dir, log, env } = stubEnvironment({ recordEnding: "never", logArgs: true });
   const worktree = join(dir, "worktree");
   mkdirSync(worktree, { recursive: true });
-  writeStageEnding({
-    worktreePath: worktree,
-    spec: "55",
-    stage: "dev-flow",
-    attempt: "earlier-attempt",
-    ending: "next-stage",
-  });
+  writeStageEnding(
+    { worktreePath: worktree, spec: "55", stage: "dev-flow", attempt: "earlier-attempt" },
+    { ending: "next-stage" }
+  );
   try {
     const result = runWrapper("dev-flow", "55", "pointers", env, { workBegunSeconds: 60, worktree });
     assert.equal(result.status, 0, result.stderr);
@@ -3873,13 +3945,10 @@ test("a stage-done record from an earlier attempt or run does not satisfy a late
   const { dir, log, env } = stubEnvironment({ recordEnding: "never", logArgs: true });
   const worktree = join(dir, "worktree");
   mkdirSync(worktree, { recursive: true });
-  writeStageEnding({
-    worktreePath: worktree,
-    spec: "55",
-    stage: "babysit-pr",
-    attempt: "earlier-attempt",
-    ending: "done",
-  });
+  writeStageEnding(
+    { worktreePath: worktree, spec: "55", stage: "babysit-pr", attempt: "earlier-attempt" },
+    { ending: "done" }
+  );
   try {
     const result = runWrapper("babysit-pr", "55", "pointers", env, {
       workBegunSeconds: 60,

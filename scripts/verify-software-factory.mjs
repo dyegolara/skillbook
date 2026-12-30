@@ -199,21 +199,30 @@ const HANDOFF_RULES_SKILLS = LAUNCHED_STAGE_SKILLS;
 const LAST_STAGE_SKILL = "babysit-pr";
 const STAGE_DONE_FILE = "skills/software-factory/scripts/stage-done.mjs";
 const ENDINGS_HEADING = "Endings";
-const ENDINGS_SECTION_REQUIRED = [
-  "launching the next stage through the pack helper",
-  "opening the decision-forcing pause on the person",
-  "for the last stage only",
-  "stage-done command (`skills/software-factory/scripts/stage-done.mjs`)",
-  "A question in the final message is not an ending",
-  "never ends its turn while a sub-agent is running",
-];
-const IMPLEMENT_SPEC_ENDINGS_REQUIRED = [
-  "launching the next stage through the pack helper",
-  "opening the decision-forcing pause on the person",
-  "for the last stage only",
-  "stage-done command (skills/software-factory/scripts/stage-done.mjs)",
-  "A question in the final message is not an ending",
-  "Never end the turn while a sub-agent is running",
+// The Endings rules, in the exact phrasing each surface uses: the stage skill
+// section and the implement-spec launch prompt.
+const ENDINGS_RULES = [
+  {
+    section: "launching the next stage through the pack helper",
+    prompt: "launching the next stage through the pack helper",
+  },
+  {
+    section: "opening the decision-forcing pause on the person",
+    prompt: "opening the decision-forcing pause on the person",
+  },
+  { section: "for the last stage only", prompt: "for the last stage only" },
+  {
+    section: "stage-done command (`skills/software-factory/scripts/stage-done.mjs`)",
+    prompt: "stage-done command (skills/software-factory/scripts/stage-done.mjs)",
+  },
+  {
+    section: "A question in the final message is not an ending",
+    prompt: "A question in the final message is not an ending",
+  },
+  {
+    section: "never ends its turn while a sub-agent is running",
+    prompt: "Never end the turn while a sub-agent is running",
+  },
 ];
 // Stages that hand off to the next stage carry the running-conversation flow.
 const OPENING_NEXT_STAGE_SKILLS = [
@@ -1957,6 +1966,12 @@ function checkWhereYouRun(problems, packDir) {
   }
 }
 
+function missingEndingRules(normalized, surface) {
+  return ENDINGS_RULES.map((rule) => rule[surface]).filter(
+    (phrase) => !normalized.includes(phrase.replace(/\s+/g, " "))
+  );
+}
+
 function checkEndings(problems, packDir) {
   const sections = new Map();
   for (const skill of LAUNCHED_STAGE_SKILLS) {
@@ -1970,10 +1985,8 @@ function checkEndings(problems, packDir) {
     }
     sections.set(label, section);
     const normalized = section.replace(/\s+/g, " ");
-    for (const phrase of ENDINGS_SECTION_REQUIRED) {
-      if (!normalized.includes(phrase.replace(/\s+/g, " "))) {
-        problems.push(`${label}: "## ${ENDINGS_HEADING}" section omits "${phrase}"`);
-      }
+    for (const phrase of missingEndingRules(normalized, "section")) {
+      problems.push(`${label}: "## ${ENDINGS_HEADING}" section omits "${phrase}"`);
     }
   }
   if (sections.size !== LAUNCHED_STAGE_SKILLS.length) return;
@@ -1992,10 +2005,8 @@ function checkImplementSpecEndings(problems, packDir) {
     if (!existsSync(file)) continue;
     for (const prompt of implementSpecLaunchPrompts(readFileSync(file, "utf8"))) {
       const normalized = prompt.replace(/\s+/g, " ");
-      for (const phrase of IMPLEMENT_SPEC_ENDINGS_REQUIRED) {
-        if (!normalized.includes(phrase.replace(/\s+/g, " "))) {
-          problems.push(`${label}: implement-spec launch prompt omits endings phrase "${phrase}"`);
-        }
+      for (const phrase of missingEndingRules(normalized, "prompt")) {
+        problems.push(`${label}: implement-spec launch prompt omits endings phrase "${phrase}"`);
       }
     }
   }

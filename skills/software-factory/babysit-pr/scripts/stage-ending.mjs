@@ -53,17 +53,29 @@ export function attemptIdentityFromEnv(env = process.env) {
 }
 
 /**
- * Write the stage ending record for one attempt. `ending` names the helper
- * route that ended the stage: `next-stage`, `pause`, or `done`.
+ * The environment variables a launched attempt identity exports to its stage
+ * program. The identity is `{ worktreePath, spec, stage, attempt }`.
  */
-export function writeStageEnding({
-  worktreePath,
-  spec,
-  stage,
-  attempt,
-  ending = "next-stage",
-  ...details
-}) {
+export function stageEndingEnvironment(identity) {
+  const { worktreePath, spec, stage, attempt } = identity ?? {};
+  if (!worktreePath || !spec || !stage || !attempt) {
+    throw new Error("stage ending identity requires worktreePath, spec, stage and attempt");
+  }
+  return {
+    [STAGE_ENDING_ENV.spec]: specNumber(spec),
+    [STAGE_ENDING_ENV.stage]: String(stage),
+    [STAGE_ENDING_ENV.attempt]: String(attempt),
+    [STAGE_ENDING_ENV.worktree]: String(worktreePath),
+  };
+}
+
+/**
+ * Write the stage ending record for one attempt identity
+ * `{ worktreePath, spec, stage, attempt }`. `ending` names the helper route
+ * that ended the stage: `next-stage`, `pause`, or `done`.
+ */
+export function writeStageEnding(identity, { ending = "next-stage", ...details } = {}) {
+  const { worktreePath, spec, stage, attempt } = identity ?? {};
   if (!worktreePath || !spec || !stage || !attempt) {
     throw new Error("writeStageEnding requires worktreePath, spec, stage and attempt");
   }
@@ -91,11 +103,12 @@ export function writeStageEndingForEnv({ env = process.env, worktreePath, ending
   if (!identity) return null;
   const target = identity.worktreePath ?? worktreePath;
   if (!target) return null;
-  return writeStageEnding({ ...identity, worktreePath: target, ending, ...details });
+  return writeStageEnding({ ...identity, worktreePath: target }, { ending, ...details });
 }
 
-/** Whether the record on disk belongs to this exact spec, stage and attempt. */
-export function hasStageEnding({ worktreePath, spec, stage, attempt }) {
+/** Whether the record on disk belongs to this exact attempt identity. */
+export function hasStageEnding(identity) {
+  const { worktreePath, spec, stage, attempt } = identity ?? {};
   let body;
   try {
     body = JSON.parse(readFileSync(stageEndingPath(worktreePath, spec), "utf8"));
@@ -124,14 +137,16 @@ export function main(argv = process.argv.slice(2)) {
   if (command !== "check") {
     throw new Error("usage: stage-ending.mjs check --worktree <path> --spec <n> --stage <stage> --attempt <id>");
   }
-  const worktreePath = parseFlag(argv, "--worktree");
-  const spec = parseFlag(argv, "--spec");
-  const stage = parseFlag(argv, "--stage");
-  const attempt = parseFlag(argv, "--attempt");
-  if (!worktreePath || !spec || !stage || !attempt) {
+  const identity = {
+    worktreePath: parseFlag(argv, "--worktree"),
+    spec: parseFlag(argv, "--spec"),
+    stage: parseFlag(argv, "--stage"),
+    attempt: parseFlag(argv, "--attempt"),
+  };
+  if (!identity.worktreePath || !identity.spec || !identity.stage || !identity.attempt) {
     throw new Error("check requires --worktree, --spec, --stage, and --attempt");
   }
-  process.exitCode = hasStageEnding({ worktreePath, spec, stage, attempt }) ? 0 : 1;
+  process.exitCode = hasStageEnding(identity) ? 0 : 1;
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {

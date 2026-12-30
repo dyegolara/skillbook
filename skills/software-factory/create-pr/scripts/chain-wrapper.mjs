@@ -396,9 +396,9 @@ export function buildRetryWrapper(
     `SKILLBOOK_CHAIN_ATTEMPT="${value}" SKILLBOOK_CHAIN_WORKTREE=${quotedWorktree}; `;
   const unsetIdentity =
     "unset SKILLBOOK_CHAIN_SPEC SKILLBOOK_CHAIN_STAGE SKILLBOOK_CHAIN_ATTEMPT SKILLBOOK_CHAIN_WORKTREE; ";
+  // The printf format comes from the JS line so the wording has one source.
   const retryLine =
-    `printf '%s\\n' "RETRY: chain #${spec} ${stage} ended without a handoff on provider '$chain_provider' — ` +
-    'running the stage once more"; ';
+    `printf ${shellQuote(`${endedWithoutHandoffRetryLine(spec, stage, "%s")}\\n`)} "$chain_provider"; `;
   const markerReason =
     `chain_marker_reason=retries-exhausted; [ "$chain_outcome" -eq "$chain_ended_without_handoff" ] ` +
     `&& chain_marker_reason=${shellQuote(ENDED_WITHOUT_HANDOFF_MARKER_REASON)}; `;
@@ -422,27 +422,36 @@ export function buildRetryWrapper(
     `chain_wrap=0; chain_attempt_id=''; ` +
     // Exit 0 reads only the current attempt's record, never the output (#421).
     `chain_recorded() { ${recordCheck}; }; ` +
-    "chain_after_zero() { " +
+    // One launcher and exit-0 helper for the first attempt, the wraparound
+    // attempt and the usage-limit wait. chain_launch returns 2 to fall through
+    // to failure handling and the handled outcome code otherwise.
+    "chain_run() { " +
+    'chain_mix=$(mktemp "${TMPDIR:-/tmp}/skillbook-chain.XXXXXX"); ' +
+    'chain_attempt_id="${chain_mix##*/}-$chain_slot-$chain_attempt$1"; ' +
+    attemptExport('"$chain_attempt_id"') +
+    'set -o pipefail; eval "$chain_env$2" 2>&1 | tee "$chain_mix"; chain_status=${PIPESTATUS[0]}; ' +
+    unsetIdentity +
+    "}; " +
+    "chain_accept() { " +
     'rm -f "$chain_mix"; ' +
     'if chain_recorded "$chain_attempt_id"; then chain_outcome=$chain_success; return 0; fi; ' +
+    "return 1; }; " +
+    "chain_after_zero() { " +
+    "if chain_accept; then return 0; fi; " +
     'if [ "$chain_wrap" -eq 0 ]; then ' +
     "chain_wrap=1; " +
     retryLine +
     "chain_started=$(date +%s); " +
-    'chain_mix=$(mktemp "${TMPDIR:-/tmp}/skillbook-chain.XXXXXX"); ' +
-    'chain_attempt_id="${chain_mix##*/}-$chain_slot-$chain_attempt-wrap"; ' +
-    attemptExport("$chain_attempt_id") +
-    'set -o pipefail; eval "$chain_env$chain_command_notice" 2>&1 | tee "$chain_mix"; chain_status=${PIPESTATUS[0]}; ' +
-    unsetIdentity +
-    'if [ "$chain_status" -eq 0 ]; then ' +
-    'rm -f "$chain_mix"; ' +
-    'if chain_recorded "$chain_attempt_id"; then chain_outcome=$chain_success; return 0; fi; ' +
-    `chain_reason="${ENDED_WITHOUT_HANDOFF_REASON}"; chain_outcome=$chain_ended_without_handoff; return 1; ` +
-    "fi; " +
-    "chain_outcome=0; return 2; " +
+    'chain_launch "-wrap" "$chain_command_notice"; chain_zero_rc=$?; ' +
+    'if [ "$chain_zero_rc" -eq 2 ]; then chain_outcome=0; return 2; fi; ' +
+    'return "$chain_zero_rc"; ' +
     "fi; " +
     `chain_reason="${ENDED_WITHOUT_HANDOFF_REASON}"; chain_outcome=$chain_ended_without_handoff; return 1; ` +
     "}; " +
+    "chain_launch() { " +
+    'chain_run "$1" "$2"; ' +
+    '[ "$chain_status" -eq 0 ] || return 2; ' +
+    "chain_after_zero; return $?; }; " +
     'while [ "$chain_slot" -le "$chain_total" ]; do ' +
     `case "$chain_slot" in ${cases} esac; ` +
     "chain_outcome=0; " +
@@ -452,12 +461,7 @@ export function buildRetryWrapper(
     "chain_begun=0; chain_waited=0; " +
     `chain_attempt=1; while [ "$chain_attempt" -le ${RETRY_ATTEMPTS} ]; do ` +
     "chain_started=$(date +%s); " +
-    'chain_mix=$(mktemp "${TMPDIR:-/tmp}/skillbook-chain.XXXXXX"); ' +
-    'chain_attempt_id="${chain_mix##*/}-$chain_slot-$chain_attempt"; ' +
-    attemptExport("$chain_attempt_id") +
-    'set -o pipefail; eval "$chain_env$chain_command" 2>&1 | tee "$chain_mix"; chain_status=${PIPESTATUS[0]}; ' +
-    unsetIdentity +
-    'if [ "$chain_status" -eq 0 ]; then chain_after_zero; chain_zero_rc=$?; if [ "$chain_zero_rc" -eq 2 ]; then :; else break; fi; fi; ' +
+    'chain_launch "" "$chain_command"; chain_zero_rc=$?; [ "$chain_zero_rc" -eq 2 ] || break; ' +
     `chain_limit=$(${nodeBin} ${usageLimitCli} classify --agent "$chain_agent" <"$chain_mix"); rm -f "$chain_mix"; ` +
     'if echo "$chain_limit" | grep -q \'"limit":true\'; then ' +
     'if [ "$chain_slot" -lt "$chain_total" ]; then chain_reason="usage limit on $chain_provider"; chain_outcome=$chain_slot_step; break; fi; ' +
@@ -468,12 +472,7 @@ export function buildRetryWrapper(
     `chain_until=$(${nodeBin} -e 'process.stdout.write(new Date(Date.now()+Number(process.argv[1])*1000).toISOString())' "$chain_sleep"); ` +
     `printf '%s\\n' "WAITING: chain #${spec} ${stage} on $chain_provider usage limit until $chain_until"; ` +
     '${CHAIN_SLEEP:-sleep} "$chain_sleep"; chain_waited=$((chain_waited + chain_sleep)); ' +
-    'chain_mix=$(mktemp "${TMPDIR:-/tmp}/skillbook-chain.XXXXXX"); ' +
-    'chain_attempt_id="${chain_mix##*/}-$chain_slot-$chain_attempt-wait"; ' +
-    attemptExport("$chain_attempt_id") +
-    'set -o pipefail; eval "$chain_env$chain_command" 2>&1 | tee "$chain_mix"; chain_status=${PIPESTATUS[0]}; ' +
-    unsetIdentity +
-    'if [ "$chain_status" -eq 0 ]; then chain_after_zero; chain_zero_rc=$?; if [ "$chain_zero_rc" -eq 2 ]; then :; else break 2; fi; fi; ' +
+    'chain_launch "-wait" "$chain_command"; chain_zero_rc=$?; [ "$chain_zero_rc" -eq 2 ] || break 2; ' +
     `chain_limit=$(${nodeBin} ${usageLimitCli} classify --agent "$chain_agent" <"$chain_mix"); rm -f "$chain_mix"; ` +
     'echo "$chain_limit" | grep -q \'"limit":true\' || { chain_reason="exited $chain_status after usage-limit wait"; break; }; ' +
     "done; " +

@@ -10,7 +10,6 @@
  *   node status-view.mjs <spec>
  */
 import { spawnSync } from "node:child_process";
-import { readFileSync } from "node:fs";
 import {
   ENDED_WITHOUT_HANDOFF_MARKER_REASON,
   ENDED_WITHOUT_HANDOFF_REASON,
@@ -19,7 +18,7 @@ import {
 } from "./chain-wrapper.mjs";
 import { chooseHost } from "./host-registry.mjs";
 import { runCli } from "./host-shared.mjs";
-import { stalledMarkerPath } from "./stalled-marker.mjs";
+import { stalledMarkerStage } from "./stalled-marker.mjs";
 
 function run(command, args, { cwd, env }) {
   try {
@@ -75,21 +74,6 @@ async function chainPlaceLines({ host, worktreePath, deps }) {
   return chain.length ? chain : ["  (none)"];
 }
 
-/**
- * The stage whose stalled marker carries the ended-without-handoff reason, or
- * null when the marker is absent, unreadable or names another reason. The
- * status view maps the marker value to the wording the failed entry shows.
- */
-function endedWithoutHandoffStage({ worktreePath, spec }) {
-  try {
-    const marker = JSON.parse(readFileSync(stalledMarkerPath(worktreePath, spec), "utf8"));
-    if (marker?.reason !== ENDED_WITHOUT_HANDOFF_MARKER_REASON || !marker.stage) return null;
-    return marker.stage;
-  } catch {
-    return null;
-  }
-}
-
 async function failedStageLines({ spec, host, worktreePath, deps }) {
   let stages;
   try {
@@ -98,7 +82,11 @@ async function failedStageLines({ spec, host, worktreePath, deps }) {
     return ["  (unreadable)"];
   }
   if (stages === null || !Array.isArray(stages)) return ["  (unreadable)"];
-  const endedStage = endedWithoutHandoffStage({ worktreePath, spec });
+  const endedStage = stalledMarkerStage({
+    worktreePath,
+    spec,
+    reason: ENDED_WITHOUT_HANDOFF_MARKER_REASON,
+  });
   const failed = stages
     .map((stage) => {
       const entry =

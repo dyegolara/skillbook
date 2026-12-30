@@ -2,7 +2,7 @@
 /**
  * stalled-marker.mjs — durable stall notice under .scratch/software-factory/
  */
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { specNumber } from "./chain-wrapper.mjs";
@@ -31,6 +31,20 @@ export function writeStalledMarker({ worktreePath, spec, stage, reason, resumeCo
   mkdirSync(dirname(path), { recursive: true });
   writeFileSync(path, `${JSON.stringify(body, null, 2)}\n`, "utf8");
   return path;
+}
+
+/**
+ * The stage named by a spec's stalled marker when its reason matches, or null
+ * when the marker is absent, unreadable or names another reason.
+ */
+export function stalledMarkerStage({ worktreePath, spec, reason }) {
+  let marker;
+  try {
+    marker = JSON.parse(readFileSync(stalledMarkerPath(worktreePath, spec), "utf8"));
+  } catch {
+    return null;
+  }
+  return marker?.reason === reason && marker.stage ? marker.stage : null;
 }
 
 function parseFlag(argv, name) {
