@@ -33,7 +33,7 @@ const CHAIN_LABEL = "chain #1: dev-flow";
  * API response for the listed chain places. Both the conformance test (no
  * places) and the placeId test (one record per host) use these shapes.
  */
-function listPlaceDeps({ worktreePath = WORKTREE_PATH, places = [] } = {}) {
+function listPlaceDeps({ places = [] } = {}) {
   const placesOn = (host) =>
     places.filter((place) => place.host === host).map((place) => ({ label: CHAIN_LABEL, ...place }));
   return {
@@ -45,7 +45,7 @@ function listPlaceDeps({ worktreePath = WORKTREE_PATH, places = [] } = {}) {
           terminals: placesOn("hc").map(({ placeId, label }) => ({
             address: placeId,
             state: "live",
-            cwd: worktreePath,
+            cwd: WORKTREE_PATH,
             labels: { title: label },
           })),
         }),
@@ -64,7 +64,7 @@ function listPlaceDeps({ worktreePath = WORKTREE_PATH, places = [] } = {}) {
                 "sess",
                 placeName(label),
                 encodeURIComponent(label),
-                encodeURIComponent(worktreePath),
+                encodeURIComponent(WORKTREE_PATH),
                 "pane1",
                 "1",
                 "bash",
@@ -85,7 +85,7 @@ function listPlaceDeps({ worktreePath = WORKTREE_PATH, places = [] } = {}) {
           JSON.stringify(
             placesOn("kepler").map(({ placeId, label }) => ({
               id: placeId,
-              worktreePath,
+              worktreePath: WORKTREE_PATH,
               label,
             }))
           ),

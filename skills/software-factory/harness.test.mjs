@@ -588,23 +588,11 @@ test("killing under a directory detects a process through the pgrep fallback whe
 });
 
 test("stopTmuxServer kills the throwaway server, waits for processes under the root, then removes the root", { timeout: 30_000 }, async (t) => {
-  if (!tmuxOnPath(process.env)) {
-    t.skip("tmux binary not on PATH — tmux teardown tests skipped");
-    return;
-  }
-  const base = mkdtempSync(join(tmpdir(), "skillbook-tmux-stop-"));
-  const root = join(base, "root");
-  const tmuxDir = join(root, "tmp");
-  const worktree = join(root, "worktree");
-  for (const dir of [tmuxDir, worktree]) mkdirSync(dir, { recursive: true });
-  const env = isolateEnv({ PATH: process.env.PATH }, join(root, "home"));
-  env.TMUX_TMPDIR = tmuxDir;
+  const fixture = tmuxRootFixture(t, "skillbook-tmux-stop-");
+  if (!fixture) return;
+  const { base, root, worktree, env } = fixture;
   const ready = join(base, "ready");
   const sawRoot = join(base, "hup-saw-root");
-  t.after(() => {
-    killProcessesUnder(root);
-    rmSync(base, { recursive: true, force: true });
-  });
   const script = `trap 'sleep 0.2; if [ -d "${root}" ]; then echo yes; else echo no; fi > "${sawRoot}"; exit 0' HUP; : > "${ready}"; while :; do sleep 0.05; done`;
   const started = await tmuxExec(
     ["new-session", "-d", "-s", "keeper", "-n", "keeper", "-c", worktree, "--", "bash", "-c", script],
@@ -623,25 +611,12 @@ test("stopTmuxServer kills the throwaway server, waits for processes under the r
 });
 
 test("stopTmuxServer tolerates a server that is already gone and waits for a process under the root", { timeout: 30_000 }, async (t) => {
-  if (!tmuxOnPath(process.env)) {
-    t.skip("tmux binary not on PATH — tmux teardown tests skipped");
-    return;
-  }
-  const root = mkdtempSync(join(tmpdir(), "skillbook-tmux-gone-"));
-  const tmuxDir = join(root, "tmp");
-  const worktree = join(root, "worktree");
-  for (const dir of [tmuxDir, worktree]) mkdirSync(dir, { recursive: true });
+  const fixture = tmuxRootFixture(t, "skillbook-tmux-gone-");
+  if (!fixture) return;
+  const { root, worktree, env } = fixture;
   writeFileSync(join(worktree, "file"), "x");
-  const env = isolateEnv({ PATH: process.env.PATH }, join(root, "home"));
-  env.TMUX_TMPDIR = tmuxDir;
   const stubborn = spawn("sleep", ["300"], { env: isolateEnv({ ...process.env, NAMED: root }), stdio: "ignore" });
   const exited = once(stubborn, "exit");
-  t.after(() => {
-    try {
-      process.kill(stubborn.pid, "SIGKILL");
-    } catch {}
-    rmSync(root, { recursive: true, force: true });
-  });
   await once(stubborn, "spawn");
 
   await stopTmuxServer(root, env);
@@ -740,6 +715,29 @@ function fakePgrep(t, pid) {
   writeFileSync(join(bin, "pgrep"), `#!/bin/sh\nprintf '%s\\n' "$*" >> "${calls}"\n${report}`, { mode: 0o755 });
   process.env.PATH = `${bin}:${savedPath}`;
   return calls;
+}
+
+/**
+ * A throwaway tmux root for one test: its socket dir, worktree and isolated
+ * env, removed after the test. Skips the test when tmux is not on PATH.
+ */
+function tmuxRootFixture(t, prefix) {
+  if (!tmuxOnPath(process.env)) {
+    t.skip("tmux binary not on PATH — tmux teardown tests skipped");
+    return null;
+  }
+  const base = mkdtempSync(join(tmpdir(), prefix));
+  const root = join(base, "root");
+  const tmuxDir = join(root, "tmp");
+  const worktree = join(root, "worktree");
+  for (const dir of [tmuxDir, worktree]) mkdirSync(dir, { recursive: true });
+  const env = isolateEnv({ PATH: process.env.PATH }, join(root, "home"));
+  env.TMUX_TMPDIR = tmuxDir;
+  t.after(() => {
+    killProcessesUnder(root);
+    rmSync(base, { recursive: true, force: true });
+  });
+  return { base, root, worktree, env };
 }
 
 test("closing the Kepler fake ends a status pass that never ends, and its reader", { timeout: 30_000 }, async (t) => {
