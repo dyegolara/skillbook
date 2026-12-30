@@ -182,7 +182,7 @@ export function stripAnsi(text) {
 export class SentinelTimeoutError extends Error {
   constructor({ placeId, sentinel, timeoutMs, relaunched }) {
     super(
-      `terminal ${placeId} did not show "${sentinel}" within ${timeoutMs}ms` +
+      `place ${placeId} did not show "${sentinel}" within ${timeoutMs}ms` +
         (relaunched ? " after one relaunch" : "") +
         " — the stage launch is wedged"
     );

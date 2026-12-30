@@ -337,7 +337,7 @@ test("a registered multiplexer host is the only multiplexer host the launch, sta
     },
     async openAgent({ kind }) {
       events.push(`openAgent:${kind}`);
-      return { kind: "api", label: "chain #55: grill-with-spec", sessionId: "injected-session" };
+      return { kind: "api", label: "chain #55: grill-with-spec", placeId: "injected-session" };
     },
     reachPlace: () => null,
     reachGuidance: () => "injected reach",

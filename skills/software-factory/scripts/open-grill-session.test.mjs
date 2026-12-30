@@ -155,7 +155,7 @@ test("the full flow creates, renames, pins model and effort, and sends the promp
   );
 
   assert.equal(result.kind, "api");
-  assert.equal(result.sessionId, "sess-new");
+  assert.equal(result.placeId, "sess-new");
   assert.equal(result.label, "chain #55: grill-with-spec");
   assert.deepEqual(lines, ["open-grill-session: opened chain #55: grill-with-spec as Kepler session sess-new"]);
 
@@ -618,7 +618,7 @@ test("a create response without a sessionId is a hard error", async () => {
   );
 });
 
-test("a failure after the session exists is a hard error carrying the session id", async () => {
+test("a failure after the session exists is a hard error carrying the place id", async () => {
   const lines = [];
   const { fetchImpl } = mockAgentApi({
     sessionId: "sess-created",
@@ -634,12 +634,12 @@ test("a failure after the session exists is a hard error carrying the session id
     }),
     (error) => {
       assert.match(error.message, /HTTP 500/);
-      assert.equal(error.sessionId, "sess-created");
+      assert.equal(error.placeId, "sess-created");
       return true;
     }
   );
   assert.deepEqual(lines, []);
-  assert.deepEqual(failureLines("open-grill-session", { message: "HTTP 500", sessionId: "sess-created" }), [
+  assert.deepEqual(failureLines("open-grill-session", { message: "HTTP 500", placeId: "sess-created" }), [
     "open-grill-session: HTTP 500",
     "open-grill-session: place sess-created was already created — terminate it or reuse it",
   ]);
@@ -665,12 +665,12 @@ test("a connection-level failure after the session exists is still a hard error 
     }),
     (error) => {
       assert.match(error.message, /socket hang up/);
-      assert.equal(error.sessionId, "sess-created");
+      assert.equal(error.placeId, "sess-created");
       return true;
     }
   );
   assert.deepEqual(lines, []);
-  assert.deepEqual(failureLines("open-grill-session", { message: "fetch failed: socket hang up", sessionId: "sess-created" }), [
+  assert.deepEqual(failureLines("open-grill-session", { message: "fetch failed: socket hang up", placeId: "sess-created" }), [
     "open-grill-session: fetch failed: socket hang up",
     "open-grill-session: place sess-created was already created — terminate it or reuse it",
   ]);

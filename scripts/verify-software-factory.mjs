@@ -1632,23 +1632,39 @@ function registryHostModuleFiles(packDir) {
   return registryHostModulesFromText(readFileSync(path, "utf8"));
 }
 
+/** The relative `.mjs` imports in a module's source text with their bound names. */
+function relativeImports(text) {
+  const imports = [];
+  for (const match of String(text).matchAll(
+    /import\s+([\s\S]*?)\s+from\s+["']\.\/([a-z0-9-]+\.mjs)["']/gi
+  )) {
+    const clause = match[1];
+    const bindings = [];
+    const named = /\{([^}]*)\}/.exec(clause)?.[1] ?? "";
+    for (const specifier of named.split(",")) {
+      const binding = specifier.trim().split(/\s+as\s+/i)[0].trim();
+      if (binding) bindings.push(binding);
+    }
+    const namespace = /\*\s+as\s+([A-Za-z_$][\w$]*)/i.exec(clause)?.[1];
+    if (namespace) bindings.push(namespace);
+    const defaultBinding = /^\s*([A-Za-z_$][\w$]*)\s*(?:,|$)/.exec(clause)?.[1];
+    if (defaultBinding) bindings.push(defaultBinding);
+    imports.push({ target: match[2], bindings });
+  }
+  return imports;
+}
+
 /** The relative `.mjs` import targets in a module's source text. */
 function relativeImportTargets(text) {
-  return [...String(text).matchAll(/from\s+["']\.\/([a-z0-9-]+\.mjs)["']/gi)].map(
-    (match) => match[1]
-  );
+  return relativeImports(text).map(({ target }) => target);
 }
 
 function registryHostModulesFromText(text) {
   const files = new Set();
-  for (const match of String(text).matchAll(
-    /import\s*\{([^}]+)\}\s*from\s+["']\.\/(host-[a-z0-9-]+\.mjs)["']/gi
-  )) {
-    const bindings = match[1]
-      .split(",")
-      .map((specifier) => specifier.trim().split(/\s+as\s+/i)[0]);
+  for (const { target, bindings } of relativeImports(text)) {
+    if (!/^host-[a-z0-9-]+\.mjs$/i.test(target)) continue;
     if (!bindings.includes("host")) continue;
-    files.add(match[2]);
+    files.add(target);
   }
   return [...files];
 }

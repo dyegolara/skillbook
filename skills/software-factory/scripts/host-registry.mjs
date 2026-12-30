@@ -57,8 +57,6 @@ export const HOST_CONTRACT_OPERATIONS = Object.freeze([
   "pauseLines",
 ]);
 
-export { HOST_ENV_VAR };
-
 export function hostByName(name) {
   return HOSTS.find((host) => host.name === name) ?? null;
 }

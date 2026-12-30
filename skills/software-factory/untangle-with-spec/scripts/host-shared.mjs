@@ -87,8 +87,8 @@ export function personPauseLines({ kind, label, finding, failure, handoffPath, r
  */
 export function failureLines(toolName, error) {
   const lines = [`${toolName}: ${error.message}`];
-  if (error.sessionId) {
-    lines.push(`${toolName}: place ${error.sessionId} was already created — terminate it or reuse it`);
+  if (error.placeId) {
+    lines.push(`${toolName}: place ${error.placeId} was already created — terminate it or reuse it`);
   }
   return lines;
 }

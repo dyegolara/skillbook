@@ -3177,6 +3177,24 @@ test("scans a multiplexer host name added by one registry import without editing
   );
 });
 
+test("detects a registry-added multiplexer host imported with a default and named bindings", () => {
+  const registryText = `${REGISTRY_SOURCE}\nimport extraDefault, { host as extraHost } from "./host-extra.mjs";\n`;
+  const problems = verify(
+    makeRepo({
+      registryText,
+      helperText: `${helper}\nexport const hostName = "extra";\n`,
+    })
+  );
+  assert.ok(
+    problems.some(
+      (problem) =>
+        problem.includes("skills/software-factory/scripts/launch-stage.mjs: names a multiplexer host") &&
+        problem.includes("extra")
+    ),
+    problems.join("\n")
+  );
+});
+
 test("derives a multiplexer host name from its registry import filename, not multiplexer host module source", () => {
   const registryText = `${REGISTRY_SOURCE}\nimport { host as extraHost } from "./host-extra.mjs";\n`;
   for (const { decoy, decoyName } of [

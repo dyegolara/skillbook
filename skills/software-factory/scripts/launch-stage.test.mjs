@@ -1655,7 +1655,7 @@ test("reachApi throws an HTTP error from a reachable API — never a classificat
 // --- the grill and wake routes' shared failure report ---
 
 test("failureLines names the route's tool, the error and the created place's id", () => {
-  assert.deepEqual(failureLines("open-grill-session", { message: "HTTP 500", sessionId: "sess-1" }), [
+  assert.deepEqual(failureLines("open-grill-session", { message: "HTTP 500", placeId: "sess-1" }), [
     "open-grill-session: HTTP 500",
     "open-grill-session: place sess-1 was already created — terminate it or reuse it",
   ]);
@@ -1682,7 +1682,7 @@ test("createLabeledSession creates, renames, runs the route's pre-send step, the
     },
   });
 
-  assert.deepEqual(result, { sessionId: "sess-new", label: "chain #55: grill-with-spec" });
+  assert.deepEqual(result, { placeId: "sess-new", label: "chain #55: grill-with-spec" });
   assert.deepEqual(preSend, ["sess-new"]);
   assert.deepEqual(calls, [
     {
@@ -1752,7 +1752,7 @@ test("createLabeledSession records the caller's adapter on the create request", 
   assert.equal(calls[0].body.adapterId, "cursor");
 });
 
-test("createLabeledSession tags every failure after creation with the session id", async () => {
+test("createLabeledSession tags every failure after creation with the place id", async () => {
   const base = {
     adapterId: "pi",
     label: "chain #55: wake — dev-flow",
@@ -1765,7 +1765,7 @@ test("createLabeledSession tags every failure after creation with the session id
   const rename = mockAgentApi({ handlers: { rename: () => errorResponse(500) } });
   await assert.rejects(createLabeledSession({ ...base, fetchImpl: rename.fetchImpl }), (error) => {
     assert.match(error.message, /HTTP 500/);
-    assert.equal(error.sessionId, "sess-new");
+    assert.equal(error.placeId, "sess-new");
     return true;
   });
 
@@ -1780,7 +1780,7 @@ test("createLabeledSession tags every failure after creation with the session id
     }),
     (error) => {
       assert.match(error.message, /pin failed/);
-      assert.equal(error.sessionId, "sess-new");
+      assert.equal(error.placeId, "sess-new");
       return true;
     }
   );
@@ -2700,7 +2700,7 @@ test("the helper's post-injection check: a second timeout after the relaunch is 
   await assert.rejects(
     main(["dev-flow", "55", "pointers"], verifyDeps({ fetchImpl, WebSocketImpl, spawnImpl })),
     (error) => {
-      assert.match(error.message, /terminal term-new-2 did not show "CHAIN-STAGE-START: chain #55 dev-flow"/);
+      assert.match(error.message, /place term-new-2 did not show "CHAIN-STAGE-START: chain #55 dev-flow"/);
       assert.match(error.message, /after one relaunch/);
       return true;
     }

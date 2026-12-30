@@ -233,10 +233,13 @@ module and its `<name>-*` support modules. The verifier derives the multiplexer 
 names, their packaged modules and `<name>-*` support modules from the registry
 imports. A multiplexer host name outside its own module, its support modules,
 the registry, this guide, its own notes, or the tests fails the verifier. The
-conformance test runs against every registered multiplexer host; a new
-multiplexer host must pass it, the contract flows, and the tmux-style
-real-program checks where applicable. Add the multiplexer host's section to
-this guide and keep its API notes in `skills/software-factory/docs/`.
+no-multiplexer host module filename fails the verifier in a helper, a stage
+skill, the pack README or GLOSSARY outside its module, the registry, this
+guide and the tests; the bare word `none` is not scanned. The conformance test
+runs against every registered multiplexer host; a new multiplexer host must
+pass it, the contract flows, and the tmux-style real-program checks where
+applicable. Add the multiplexer host's section to this guide and keep its API
+notes in `skills/software-factory/docs/`.
 
 ## Permissions
 
