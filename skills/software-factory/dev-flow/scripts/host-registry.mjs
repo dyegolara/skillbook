@@ -9,11 +9,12 @@
  * Adding a host is one module plus one entry in HOSTS.
  */
 import { host as hcHost } from "./host-hc.mjs";
+import { host as tmuxHost } from "./host-tmux.mjs";
 import { host as keplerHost } from "./host-kepler.mjs";
 import { host as noneHost } from "./host-none.mjs";
 
 /** The hosts in automatic detection order. */
-export const HOSTS = Object.freeze([hcHost, keplerHost, noneHost]);
+export const HOSTS = Object.freeze([hcHost, tmuxHost, keplerHost, noneHost]);
 
 /** The operations every registered host implements. */
 export const HOST_CONTRACT_OPERATIONS = Object.freeze([
@@ -69,10 +70,20 @@ export async function chooseHost(deps = {}) {
   return detectHost(deps);
 }
 
-/** The first host whose own detection accepts this process. */
+/**
+ * The first host whose own detection accepts this process, then any host with
+ * a weaker installed-only signal, then the none host. tmux is therefore chosen
+ * inside a session before a readable Kepler directory, and by its binary on
+ * PATH only after it.
+ */
 export async function detectHost(deps = {}) {
   for (const host of HOSTS) {
+    if (host === noneHost) continue;
     if (await host.detect(deps)) return host;
   }
-  throw new Error("no multiplexer host could be detected in this process");
+  for (const host of HOSTS) {
+    if (host === noneHost || typeof host.installed !== "function") continue;
+    if (await host.installed(deps)) return host;
+  }
+  return noneHost;
 }

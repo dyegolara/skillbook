@@ -92,6 +92,8 @@ export async function launchStage({ stage, spec, pointers, flags, deps = {} }) {
     terminalId: confirmed.terminalId ?? confirmed.placeId ?? place.terminalId ?? place.placeId,
     reused,
   };
+  const reach = host.reachPlace?.(confirmed) ?? host.reachPlace?.(place) ?? null;
+  if (reach) result.reach = reach;
   if (place.missingSpace !== undefined && !reused) result.missingSpace = place.missingSpace;
   if (confirmed.log !== undefined) result.log = confirmed.log;
   if (confirmed.logPath !== undefined) result.log = confirmed.logPath;

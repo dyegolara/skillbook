@@ -6,20 +6,13 @@
  * `HC_TERMINAL_ID` and does not copy `herdr.tab`.
  */
 import { spawn } from "node:child_process";
-import { basename } from "node:path";
 import { realpathSync } from "node:fs";
-import { AGENT_COMMANDS, buildAgentCommandInteractive } from "./agent-commands.mjs";
-import { PROVIDER_AGENTS, resolveProviderSlots } from "./env-defaults.mjs";
-import { missingProviderError } from "./chain-wrapper.mjs";
+import { classifyForeground, interactiveAgentProgram, placeName } from "./host-place.mjs";
 import { writeStalledMarker } from "./stalled-marker.mjs";
 
 export const MISSING_SPACE_LINE = "launch-stage: hosting terminal has no herdr.space label";
 export const HC_FREE_WAIT_MS = 10_000;
 export const HC_FREE_POLL_MS = 100;
-
-const SHELL_BASES = new Set(["bash", "sh", "zsh"]);
-const AGENT_BINARIES = new Set(Object.values(AGENT_COMMANDS).map((row) => row.binary));
-const LAUNCH_SCRIPT = /skillbook-chain-[^/]*\/launch\.sh$/;
 
 export function nameTakenError(name) {
   return `name_taken: a live terminal is already named "${name}"`;
@@ -32,12 +25,7 @@ export function nameTakenError(name) {
  * @returns {HcForegroundKind}
  */
 export function classifyHcForeground(foreground) {
-  const argv = Array.isArray(foreground?.argv) ? foreground.argv : [];
-  if (argv.some((part) => LAUNCH_SCRIPT.test(String(part)))) return "launch";
-  const base = basename(String(argv[0] ?? ""));
-  if (AGENT_BINARIES.has(base)) return "agent";
-  if (SHELL_BASES.has(base)) return argv.length <= 1 ? "bare-shell" : "launch";
-  return "blocked";
+  return classifyForeground(foreground);
 }
 
 function parseHcTerminal(stdout) {
@@ -85,12 +73,7 @@ export async function findHcPlaceByTitle({ label, worktreePath, deps = {} }) {
 }
 
 export function hcPlaceName(label) {
-  const cleaned = String(label)
-    .toLowerCase()
-    .replace(/[^a-z0-9_-]+/g, "-")
-    .replace(/-+/g, "-")
-    .replace(/^-|-$/g, "");
-  return (cleaned || "chain-place").slice(0, 32);
+  return placeName(label);
 }
 
 export function hcExec(argv, deps = {}) {
@@ -239,33 +222,13 @@ export async function hcClose(placeId, deps = {}) {
   if (removed.status !== 0) throw new Error(removed.stderr.trim() || "hc rm failed");
 }
 
-function providerForAgent(agent) {
-  return Object.keys(PROVIDER_AGENTS).find((provider) => PROVIDER_AGENTS[provider] === agent);
-}
-
 /**
  * Start the notice place and send its prompt.
  * hc starts the program where Kepler leaves an unread session.
  */
 export async function openHcNotice({ kind, spec, stage, label, prompt, agent, deps = {} }) {
   const env = deps.env ?? process.env;
-  let program;
-  if (kind === "grill") {
-    const slots = resolveProviderSlots("GRILL", env);
-    const slot = slots[0];
-    if (!slot) throw missingProviderError("grill-with-spec");
-    program = buildAgentCommandInteractive(slot.agent, {
-      provider: slot.provider,
-      ...(slot.model ? { model: slot.model } : {}),
-      ...(slot.effort ? { effort: slot.effort } : {}),
-      pointers: prompt,
-    });
-  } else {
-    program = buildAgentCommandInteractive(agent, {
-      provider: providerForAgent(agent),
-      pointers: prompt,
-    });
-  }
+  const program = interactiveAgentProgram({ kind, prompt, agent, env });
   const place = await openHcPlace({
     label,
     program,

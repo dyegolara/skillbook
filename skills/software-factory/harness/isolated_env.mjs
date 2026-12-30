@@ -14,9 +14,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 /**
- * Inherited variables that would point hc at a core outside the throwaway
- * home: an explicit socket, the hosting terminal and its socket, a session,
- * and the runtime and bus dirs a systemd user start reads.
+ * Inherited variables that would point hc or tmux at a core/server outside the
+ * throwaway home: an explicit socket, the hosting terminal and its socket, a
+ * session, the tmux session and socket dir, and the runtime and bus dirs a
+ * systemd user start reads.
  */
 export const HC_OUTSIDE_VARS = Object.freeze([
   "HC_SOCKET",
@@ -24,6 +25,9 @@ export const HC_OUTSIDE_VARS = Object.freeze([
   "HC_SCOPE",
   "HC_TERMINAL_ID",
   "HC_TERMINAL_SOCKET",
+  "TMUX",
+  "TMUX_PANE",
+  "TMUX_TMPDIR",
   "XDG_RUNTIME_DIR",
   "DBUS_SESSION_BUS_ADDRESS",
 ]);

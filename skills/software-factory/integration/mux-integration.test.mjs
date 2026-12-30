@@ -24,10 +24,12 @@ import { launchStage } from "../scripts/launch-stage.mjs";
 import { sentinelSeen, sleep, stripAnsi } from "../scripts/host-place.mjs";
 import { findHcPlaceByTitle, hcClose, hcGetTerminal, hcRead, openHcPlace } from "../scripts/host-hc.mjs";
 import { FIXTURE } from "../harness/fixture_data.mjs";
+import { tmuxOnPath } from "../scripts/host-tmux.mjs";
 import {
   FLOW_NAMES,
   assertResumes,
   deliveredResumeCommand,
+  eventually,
   fakeHcRunner,
   flowHostKind,
   keplerStartLine,
@@ -52,13 +54,23 @@ function skipUnselected(t, host) {
   return true;
 }
 
-/** What an environment must never carry into a harness process: the operator's hc core and bus. */
+/** Marks a tmux case skipped with its note when the tmux binary is missing. */
+function skipMissingTmux(t, host) {
+  if (host !== "tmux" || tmuxOnPath(process.env)) return false;
+  t.skip("tmux binary not on PATH — tmux cases skipped");
+  return true;
+}
+
+/** What an environment must never carry into a harness process: the operator's hosts and mux. */
 const OPERATOR_VARS = Object.freeze({
   HC_SOCKET: "/operator/hc.sock",
   HC_SESSION: "operator",
   HC_SCOPE: "operator",
   HC_TERMINAL_ID: "t-operator",
   HC_TERMINAL_SOCKET: "/operator/terminal.sock",
+  TMUX: "/operator/tmux.sock,1,0",
+  TMUX_PANE: "%99",
+  TMUX_TMPDIR: "/operator/tmux",
   XDG_RUNTIME_DIR: "/operator/run",
   DBUS_SESSION_BUS_ADDRESS: "unix:path=/operator/bus",
 });
@@ -109,12 +121,25 @@ async function asOperator(t) {
   };
 }
 
+const TMUX_PANE_VARS = new Set(["TMUX", "TMUX_PANE", "TMUX_TMPDIR"]);
+
 /** Assert that `env` (a `NAME=value` dump) is cut off from the operator. */
 function assertIsolated(dump, operatorHome, what) {
   const env = Object.fromEntries(
     dump.split("\n").filter((line) => line.includes("=")).map((line) => [line.slice(0, line.indexOf("=")), line.slice(line.indexOf("=") + 1)])
   );
-  for (const name of Object.keys(OPERATOR_VARS)) assert.equal(env[name], undefined, `${what}: ${name} leaked`);
+  for (const name of Object.keys(OPERATOR_VARS)) {
+    if (TMUX_PANE_VARS.has(name)) {
+      // A tmux place gets its own throwaway TMUX/TMUX_PANE, never the operator's.
+      assert.notEqual(env[name], OPERATOR_VARS[name], `${what}: ${name} is the operator's`);
+      if (env[name] !== undefined && name !== "TMUX_PANE") {
+        assert.ok(env[name].startsWith(tmpdir()), `${what}: ${name} ${env[name]} is not throwaway`);
+      }
+      if (name === "TMUX_PANE" && env[name] !== undefined) assert.match(env[name], /^%\d+$/);
+      continue;
+    }
+    assert.equal(env[name], undefined, `${what}: ${name} leaked`);
+  }
   assert.ok(env.HOME, `${what}: HOME is set, so nothing falls back to the login home`);
   assert.notEqual(env.HOME, operatorHome, `${what}: HOME is the operator's`);
   assert.ok(env.HOME.startsWith(tmpdir()), `${what}: HOME ${env.HOME} is not throwaway`);
@@ -124,15 +149,16 @@ function assertIsolated(dump, operatorHome, what) {
 }
 
 describe("mux integration", { concurrency: 1 }, () => {
-  test("mux filter default is hc, kepler, and none", () => {
-    assert.deepEqual(parseMuxHosts({}), ["hc", "kepler", "none"]);
-    assert.deepEqual(parseMuxHosts({ MUX_HOSTS: "" }), ["hc", "kepler", "none"]);
-    assert.deepEqual(parseMuxHosts({ MUX_HOSTS: " , " }), ["hc", "kepler", "none"]);
+  test("mux filter default is hc, kepler, tmux, and none", () => {
+    assert.deepEqual(parseMuxHosts({}), ["hc", "kepler", "tmux", "none"]);
+    assert.deepEqual(parseMuxHosts({ MUX_HOSTS: "" }), ["hc", "kepler", "tmux", "none"]);
+    assert.deepEqual(parseMuxHosts({ MUX_HOSTS: " , " }), ["hc", "kepler", "tmux", "none"]);
   });
 
   test("mux filter accepts any subset of the hosts", () => {
     assert.deepEqual(parseMuxHosts({ MUX_HOSTS: "hc" }), ["hc"]);
     assert.deepEqual(parseMuxHosts({ MUX_HOSTS: "kepler" }), ["kepler"]);
+    assert.deepEqual(parseMuxHosts({ MUX_HOSTS: "tmux" }), ["tmux"]);
     assert.deepEqual(parseMuxHosts({ MUX_HOSTS: "none" }), ["none"]);
     assert.deepEqual(parseMuxHosts({ MUX_HOSTS: " none, hc " }), ["none", "hc"]);
   });
@@ -149,6 +175,8 @@ describe("mux integration", { concurrency: 1 }, () => {
     assert.equal(flowHostKind("hc", {}), "fake");
     assert.equal(flowHostKind("hc", { HC_LAB_BIN: "/lab/hc" }), "lab");
     assert.equal(flowHostKind("hc", { KEPLER_SERVER_ROOT: "/lab/kepler" }), "fake");
+    assert.equal(flowHostKind("tmux", {}), "real");
+    assert.equal(flowHostKind("tmux", { HC_LAB_BIN: "/lab/hc", KEPLER_SERVER_ROOT: "/lab/kepler" }), "real");
     assert.equal(flowHostKind("none", { KEPLER_SERVER_ROOT: "/lab/kepler", HC_LAB_BIN: "/lab/hc" }), "none");
   });
 
@@ -339,6 +367,7 @@ describe("mux integration", { concurrency: 1 }, () => {
   for (const host of ALL_MUX_HOSTS) {
     test(`a failing stub agent on ${host} reaches no operator hc, Kepler, or agent`, async (t) => {
       if (skipUnselected(t, host)) return;
+      if (skipMissingTmux(t, host)) return;
       if (flowHostKind(host) === "lab") {
         t.skip(`${host} is a lab here; this test covers the fake`);
         return;
@@ -356,6 +385,15 @@ describe("mux integration", { concurrency: 1 }, () => {
       const observer = await startFlowHost(host, { env });
       // The give-up path writes its stalled marker in the worktree.
       const deps = { ...observer.deps, worktreePath };
+      const wake = {
+        stage: "dev-flow",
+        spec: INTEGRATION_SPEC,
+        resumeCommand: "resume-command-fixture",
+        agent: providerAgent("xai"),
+        route: "slotStep",
+        flags: observer.flags,
+        deps,
+      };
       try {
         const launched = await launchStage({
           stage: "dev-flow",
@@ -365,27 +403,43 @@ describe("mux integration", { concurrency: 1 }, () => {
           deps,
         });
         if (host === "none") await observer.stageExit(launched);
-        const text = stripAnsi(await observer.placeText(launched));
-        assert.deepEqual(operator.hits(), []);
-        assert.match(text, /FAILED: chain #359 dev-flow gave up/);
-        // The wake helper ran, found no host, and printed its fallback.
-        assert.match(text, /open-wake-session: no multiplexer is hosting this conversation/);
-        assert.equal(readdirSync(dumps).length, 1, "the stub agent ran once, for the stage");
-        // The command the wrapper itself built and printed starts the stage again.
-        await assertResumes(deliveredResumeCommand(text), worktreePath);
+        if (host === "tmux") {
+          // Inside a tmux window the wrapper's wake opens a real wake place and
+          // runs the stub agent there too; the place keeps the FAILED marker.
+          const text = await eventually(async () => {
+            const current = stripAnsi(await observer.placeText(launched));
+            return /FAILED: chain #359 dev-flow gave up/.test(current) && current;
+          }, "the FAILED marker in the tmux stage place");
+          assert.deepEqual(operator.hits(), []);
+          await eventually(async () => {
+            const current = stripAnsi(await observer.placeText(launched));
+            return /open-wake-session: woke chain #359: wake/.test(current) && current;
+          }, "the wake result in the tmux stage place");
+          const resume = /FAILED: resume with: ([^\r\n]+)/.exec(text)?.[1];
+          assert.ok(resume, `no resume command in: ${text}`);
+          await eventually(() => readdirSync(dumps).length >= 2, "the stage and its wake agent ran");
+          assert.equal(readdirSync(dumps).length, 2, "the stub agent ran for the stage and the wake");
+          // The command the wrapper itself built and printed starts the stage again.
+          await assertResumes(resume, worktreePath);
+          const opened = await openWakeSession(wake);
+          assert.equal(opened.path, "tmux");
+          await eventually(() => readdirSync(dumps).length >= 3, "the explicit wake agent ran");
+          assert.equal(readdirSync(dumps).length, 3, "the stub agent ran for the explicit wake");
+        } else {
+          const text = stripAnsi(await observer.placeText(launched));
+          assert.deepEqual(operator.hits(), []);
+          assert.match(text, /FAILED: chain #359 dev-flow gave up/);
+          // The wake helper ran, found no host, and printed its fallback.
+          assert.match(text, /open-wake-session: no multiplexer is hosting this conversation/);
+          assert.equal(readdirSync(dumps).length, 1, "the stub agent ran once, for the stage");
+          // The command the wrapper itself built and printed starts the stage again.
+          await assertResumes(deliveredResumeCommand(text), worktreePath);
 
-        // A place opened on the agent itself: Kepler's ACP turn, hc's program launch.
-        if (host !== "none") {
-          await openWakeSession({
-            stage: "dev-flow",
-            spec: INTEGRATION_SPEC,
-            resumeCommand: "resume-command-fixture",
-            agent: providerAgent("xai"),
-            route: "slotStep",
-            flags: observer.flags,
-            deps,
-          });
-          assert.equal(readdirSync(dumps).length, 2, "the stub agent ran for the wake");
+          // A place opened on the agent itself: Kepler's ACP turn, hc's program launch.
+          if (host !== "none") {
+            await openWakeSession(wake);
+            assert.equal(readdirSync(dumps).length, 2, "the stub agent ran for the wake");
+          }
         }
         for (const name of readdirSync(dumps)) assertIsolated(readFileSync(join(dumps, name), "utf8"), operator.home, host);
         assert.deepEqual(operator.hits(), []);
@@ -440,6 +494,7 @@ describe("mux integration", { concurrency: 1 }, () => {
     for (const flow of FLOW_NAMES) {
       test(`flow ${flow} on ${host} (fake/lab as configured)`, async (t) => {
         if (skipUnselected(t, host)) return;
+        if (skipMissingTmux(t, host)) return;
         const handoff = join(tmpdir(), `handoff-${host}-${flow}-${process.pid}.md`);
         try {
           t.diagnostic(`ran on ${await runFlow(host, flow, handoff)}`);

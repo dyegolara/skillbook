@@ -11,13 +11,18 @@ import { writeExitStub, writeStubGrok } from "../harness/stub-grok.mjs";
 export const INTEGRATION_SPEC = "359";
 
 /** Each host and the variable that puts its flows on the real one (ADR-0029). No host has no lab. */
-export const MUX_LAB_VARS = Object.freeze({ hc: "HC_LAB_BIN", kepler: "KEPLER_SERVER_ROOT", none: null });
+export const MUX_LAB_VARS = Object.freeze({
+  hc: "HC_LAB_BIN",
+  kepler: "KEPLER_SERVER_ROOT",
+  tmux: null,
+  none: null,
+});
 
 export const ALL_MUX_HOSTS = Object.keys(MUX_LAB_VARS);
 
 /**
  * The hosts a run covers: MUX_HOSTS as a comma list, any subset
- * of ALL_MUX_HOSTS. Unset or blank means all three.
+ * of ALL_MUX_HOSTS. Unset or blank means all four.
  * @returns {string[]}
  */
 export function parseMuxHosts(env = process.env) {

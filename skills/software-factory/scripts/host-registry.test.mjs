@@ -14,13 +14,16 @@ const HC_STALE = {
   env: { SKILLBOOK_HOST: "hc", HC_TERMINAL_ID: "t-gone" },
   hcRunner: async () => ({ status: 3, stdout: "", stderr: "not_found" }),
 };
+const NO_TMUX = { tmuxOnPath: () => false };
+const TMUX_BIN = { tmuxOnPath: () => true };
+const INSIDE_TMUX = "/tmp/tmux-1000/default,123,0";
 
 test("host contract conformance: the registry lists hosts in detection order and every host fills every operation", async () => {
   assert.deepEqual(
     HOSTS.map((host) => host.name),
-    ["hc", "kepler", "none"]
+    ["hc", "tmux", "kepler", "none"]
   );
-  const noHostDeps = { env: {}, keplerReadable: async () => false };
+  const noHostDeps = { env: {}, keplerReadable: async () => false, ...NO_TMUX };
   for (const host of HOSTS) {
     for (const operation of HOST_CONTRACT_OPERATIONS) {
       assert.equal(typeof host[operation], "function", `${host.name} lacks ${operation}`);
@@ -38,25 +41,31 @@ test("SKILLBOOK_HOST picks the host and wins over detection and injected Kepler 
   const hc = await chooseHost({
     ...HC_LIVE,
     keplerReadable: async () => true,
+    ...TMUX_BIN,
   });
   assert.equal(hc.name, "hc");
+
+  const tmux = await chooseHost({
+    env: { SKILLBOOK_HOST: "tmux", HC_TERMINAL_ID: "t-host" },
+    hcRunner: HC_LIVE.hcRunner,
+    keplerReadable: async () => true,
+    ...TMUX_BIN,
+  });
+  assert.equal(tmux.name, "tmux");
 
   const kepler = await chooseHost({
     env: { SKILLBOOK_HOST: "kepler", HC_TERMINAL_ID: "t-host" },
     hcRunner: HC_LIVE.hcRunner,
     keplerReadable: async () => true,
+    ...TMUX_BIN,
   });
   assert.equal(kepler.name, "kepler");
 
-  const none = await chooseHost({
-    ...HC_LIVE,
-    keplerReadable: async () => true,
-  });
-  assert.equal(none.name, "hc");
   const forcedNone = await chooseHost({
     env: { ...HC_LIVE.env, SKILLBOOK_HOST: "none" },
     hcRunner: HC_LIVE.hcRunner,
     keplerReadable: async () => true,
+    ...TMUX_BIN,
     apiBase: "http://api.test",
   });
   assert.equal(forcedNone.name, "none");
@@ -65,38 +74,78 @@ test("SKILLBOOK_HOST picks the host and wins over detection and injected Kepler 
 test("an unknown or unusable SKILLBOOK_HOST is a hard error", async () => {
   await assert.rejects(
     () => chooseHost({ env: { SKILLBOOK_HOST: "no-such-host" } }),
-    /unknown SKILLBOOK_HOST "no-such-host".*hc, kepler, none/
+    /unknown SKILLBOOK_HOST "no-such-host".*hc, tmux, kepler, none/
   );
   await assert.rejects(
-    () => chooseHost({ ...HC_STALE, keplerReadable: async () => true }),
+    () => chooseHost({ ...HC_STALE, keplerReadable: async () => true, ...TMUX_BIN }),
     /SKILLBOOK_HOST=hc is not usable/
   );
   await assert.rejects(
     () => chooseHost({ env: { SKILLBOOK_HOST: "kepler" }, keplerReadable: async () => false }),
     /SKILLBOOK_HOST=kepler is not usable/
   );
+  await assert.rejects(
+    () => chooseHost({ env: { SKILLBOOK_HOST: "tmux" }, ...NO_TMUX }),
+    /SKILLBOOK_HOST=tmux is not usable/
+  );
 });
 
-test("automatic detection keeps today's order: live hc, readable kepler, none", async () => {
+test("automatic detection follows the host order: live hc, tmux session, Kepler, tmux binary, none", async () => {
+  // A live hc terminal still wins over tmux and Kepler.
   const live = await chooseHost({
-    env: { HC_TERMINAL_ID: "t-host" },
+    env: { HC_TERMINAL_ID: "t-host", TMUX: INSIDE_TMUX },
     hcRunner: async () => ({ status: 0, stdout: "{}" }),
     keplerReadable: async () => true,
+    ...TMUX_BIN,
   });
   assert.equal(live.name, "hc");
 
+  // Inside a tmux session, tmux wins over a readable Kepler directory.
+  const insideTmux = await chooseHost({
+    env: { TMUX: INSIDE_TMUX },
+    hcRunner: async () => ({ status: 3, stdout: "", stderr: "not_found" }),
+    keplerReadable: async () => true,
+    ...TMUX_BIN,
+  });
+  assert.equal(insideTmux.name, "tmux");
+
+  // Inside a session with no tmux binary usable, the host falls through.
+  const insideNoBinary = await chooseHost({
+    env: { TMUX: INSIDE_TMUX },
+    hcRunner: async () => {
+      throw new Error("hc is not installed");
+    },
+    keplerReadable: async () => true,
+    ...NO_TMUX,
+  });
+  assert.equal(insideNoBinary.name, "kepler");
+
+  // A readable Kepler directory still wins over a tmux binary on PATH.
   const stale = await chooseHost({
     env: { HC_TERMINAL_ID: "t-gone" },
     hcRunner: async () => ({ status: 3, stdout: "", stderr: "not_found" }),
     keplerReadable: async () => true,
+    ...TMUX_BIN,
   });
   assert.equal(stale.name, "kepler");
 
   const noHc = await chooseHost({
     env: {},
     keplerReadable: async () => true,
+    ...TMUX_BIN,
   });
   assert.equal(noHc.name, "kepler");
+
+  // Only the tmux binary on PATH is left: tmux is chosen.
+  const binaryOnly = await chooseHost({
+    env: {},
+    hcRunner: async () => {
+      throw new Error("hc is not installed");
+    },
+    keplerReadable: async () => false,
+    ...TMUX_BIN,
+  });
+  assert.equal(binaryOnly.name, "tmux");
 
   const none = await chooseHost({
     env: { HC_TERMINAL_ID: "t-gone" },
@@ -104,6 +153,7 @@ test("automatic detection keeps today's order: live hc, readable kepler, none", 
       throw new Error("hc is not installed");
     },
     keplerReadable: async () => false,
+    ...NO_TMUX,
   });
   assert.equal(none.name, "none");
 });
