@@ -16,6 +16,10 @@
  *
  * Plain ESM per ADR-0002, zero dependencies beyond Node.
  */
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { chainFilesDir } from "../scripts/chain-files.mjs";
 import { KEPLER_ADAPTERS } from "../scripts/host-kepler.mjs";
 import {
   DEFAULTS,
@@ -26,6 +30,11 @@ import {
   stageKey,
 } from "../scripts/env-defaults.mjs";
 
+// The fixtures' worktree is real because the launch script and markers live
+// under its .scratch/software-factory/ folder; removed when the process exits.
+const FIXTURE_WORKTREE = mkdtempSync(join(tmpdir(), "skillbook-fixture-worktree-"));
+process.once("exit", () => rmSync(FIXTURE_WORKTREE, { recursive: true, force: true }));
+
 /** The fixture's fixed launch facts: spec, pointers, ids and worktree. */
 export const FIXTURE = Object.freeze({
   spec: "164",
@@ -33,7 +42,7 @@ export const FIXTURE = Object.freeze({
   reEntryPrompt:
     "Re-enter the grill for spec #164: read skills/software-factory/grill-with-spec/SKILL.md and the review report at /reports/review-164.md.",
   ids: { repoId: "repo-fixture", worktreeId: "worktree-fixture", taskId: "task-fixture" },
-  worktreePath: "/fixture/software-factory",
+  worktreePath: FIXTURE_WORKTREE,
 });
 
 /** Every launch-stage name the harness drives, in the defaults table's order. */
@@ -219,6 +228,10 @@ export const FALLBACK_SCENARIO = {
   ids: {},
   fetchError: "fetch failed: ECONNREFUSED",
   expectedCommand: defaultCommand("dev-flow"),
+  expectedLog: join(
+    chainFilesDir(FIXTURE.worktreePath),
+    `skillbook-dev-flow-${providerAgent(DEFAULT_PROVIDER)}.log`
+  ),
 };
 
 /**

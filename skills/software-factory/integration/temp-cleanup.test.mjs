@@ -105,6 +105,7 @@ describe("temp leftovers", { concurrency: true }, () => {
       assert.equal(output.includes(`${host} not in the mux filter`), !HOSTS.includes(host), `${host}: ${output}`);
     }
     assert.deepEqual({ left, running }, CLEAN);
+    assert.equal(existsSync(join(PACK, ".scratch")), false, "no chain files left in the pack directory");
   });
 
   // The pack's own suites and fixture: the mux filter does not apply to them.

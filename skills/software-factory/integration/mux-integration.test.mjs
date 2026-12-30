@@ -355,6 +355,12 @@ describe("mux integration", { concurrency: 1 }, () => {
         deps: observer.deps,
       });
       assert.equal(result.path, "none");
+      const chainFiles = join(observer.worktreePath, ".scratch", "software-factory");
+      assert.ok(result.log.startsWith(join(chainFiles, "stage-logs")), `the none log lives under the worktree chain files: ${result.log}`);
+      assert.ok(
+        readdirSync(chainFiles).some((name) => name.startsWith("skillbook-chain-")),
+        "the launch script lives under the worktree chain files"
+      );
       const log = readFileSync(result.log, "utf8");
       assert.match(log, new RegExp(stageSentinel(INTEGRATION_SPEC, "dev-flow")));
       assert.equal(await observer.stageExit(result), 0);

@@ -121,8 +121,8 @@ that slot and names the model and the Provider.
 ## How context travels between stages
 
 - Each stage runs the `handoff` skill before starting the next one. The
-  compacted doc goes to the OS temp directory; the next conversation reads it
-  by pointer.
+  compacted doc goes under `.scratch/software-factory/` of the shared worktree;
+  the next conversation reads it by pointer.
 - Context never travels as conversation. The durable artifacts are the spec
   issue, the tickets (sub-issues of the spec), the ADRs, `GLOSSARY.md`, the
   untracked review report, and the git worktree the whole chain shares.

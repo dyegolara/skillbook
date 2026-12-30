@@ -188,8 +188,9 @@ An own skill a chain stage names in order to run one user-invoked referenced ski
 _Avoid_: clone, wrapper, copy, proxy, stage
 
 **Handoff doc**:
-The compacted-conversation document the `handoff` skill writes to the OS
-temp directory; the next chain stage's session reads it by pointer.
+The compacted-conversation document the `handoff` skill writes under
+`.scratch/software-factory/` of the shared worktree; the next chain stage's
+session reads it by pointer.
 _Avoid_: handoff file, handoff note.
 
 **Review report**:

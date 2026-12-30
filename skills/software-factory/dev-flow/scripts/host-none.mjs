@@ -5,18 +5,17 @@
  */
 import { spawn } from "node:child_process";
 import { mkdirSync, mkdtempSync, openSync, readFileSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { agentEnvironment } from "./chain-wrapper.mjs";
+import { chainFilesDir } from "./chain-files.mjs";
 import { personPauseLines } from "./host-place.mjs";
 
 /**
- * Where none stage logs live. Today one OS temp directory holds a launch
- * folder per stage; #449 moves this under the shared worktree's chain files,
- * so callers read the location only here.
+ * Where none stage logs live: a stage-logs folder under the shared worktree's
+ * chain files, so callers read the location only here.
  */
-export function noneStageLogsDir() {
-  return join(tmpdir(), "skillbook-none");
+export function noneStageLogsDir(worktreePath = process.cwd()) {
+  return join(chainFilesDir(worktreePath), "stage-logs");
 }
 
 function noneResultLine(tool, result) {
@@ -33,15 +32,16 @@ function noneResultLine(tool, result) {
 }
 
 async function openNonePlace({ kind, label, worktreePath, statusCommand, deps = {} }) {
+  const worktree = worktreePath ?? deps.worktreePath ?? process.cwd();
   if (kind === "status") {
     return {
       path: "none",
       label,
       command: statusCommand,
-      stageLogs: noneStageLogsDir(),
+      stageLogs: noneStageLogsDir(worktree),
     };
   }
-  const root = noneStageLogsDir();
+  const root = noneStageLogsDir(worktree);
   mkdirSync(root, { recursive: true });
   const dir = mkdtempSync(join(root, "launch-"));
   const logPath = join(dir, "stage.log");
@@ -53,7 +53,7 @@ async function openNonePlace({ kind, label, worktreePath, statusCommand, deps = 
     terminalId: logPath,
     logPath,
     log: logPath,
-    worktreePath: worktreePath ?? deps.worktreePath ?? process.cwd(),
+    worktreePath: worktree,
   };
 }
 

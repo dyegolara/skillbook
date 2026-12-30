@@ -6,9 +6,10 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { specNumber } from "./chain-wrapper.mjs";
+import { chainFilesRelPath } from "./chain-files.mjs";
 
 export function stalledMarkerRelPath(spec) {
-  return join(".scratch", "software-factory", `stalled-${specNumber(spec)}.json`);
+  return chainFilesRelPath(`stalled-${specNumber(spec)}.json`);
 }
 
 export function stalledMarkerPath(worktreePath, spec) {

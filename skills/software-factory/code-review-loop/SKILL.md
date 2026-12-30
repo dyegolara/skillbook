@@ -223,8 +223,9 @@ back to a printed notice waiting on a manual `/grill-with-spec` re-entry.
 The chain's rules apply at this stage and every later one:
 
 - Run `handoff-step` before launching the next stage. It follows the installed
-  `handoff` skill, which writes the compacted doc to the OS temp directory;
-  the next conversation reads it by pointer.
+  `handoff` skill, which writes the compacted doc under
+  `.scratch/software-factory/` of the shared worktree; the next conversation
+  reads it by pointer.
 - Context travels as pointers to durable artifacts — the spec issue, tickets,
   ADRs, `GLOSSARY.md`, the review report — never as conversation.
 - Opening the next stage: this conversation opens it as a new conversation in

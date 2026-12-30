@@ -77,14 +77,17 @@ test("opening the status place on none prints the status command and stage logs 
     assert.equal(result.path, "none");
     assert.equal(result.label, "chain #55: status");
     assert.match(result.command, /^node '.*\/status-view\.mjs' 55$/);
-    assert.equal(result.stageLogs, noneStageLogsDir());
+    const chainFiles = join(wt.path, ".scratch", "software-factory");
+    assert.equal(result.stageLogs, noneStageLogsDir(wt.path));
+    assert.ok(result.stageLogs.startsWith(chainFiles), result.stageLogs);
     assert.deepEqual(lines, [
       `open-status-place: status view: ${result.command}`,
-      `open-status-place: stage logs: ${noneStageLogsDir()}`,
+      `open-status-place: stage logs: ${noneStageLogsDir(wt.path)}`,
     ]);
 
     const place = await noneHost.openPlace({ kind: "launch", label: "chain #55: dev-flow", worktreePath: wt.path, deps: { env: {} } });
-    assert.ok(place.logPath.startsWith(noneStageLogsDir()), place.logPath);
+    assert.ok(place.logPath.startsWith(noneStageLogsDir(wt.path)), place.logPath);
+    assert.ok(place.logPath.startsWith(chainFiles), place.logPath);
     assert.equal(existsSync(place.logPath), true);
   } finally {
     wt.cleanup();

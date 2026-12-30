@@ -1,9 +1,10 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { DEFAULTS, providerAgent } from "./env-defaults.mjs";
 import { stageSentinel, stageLabel } from "./chain-wrapper.mjs";
 import { launchStage, main as launchMain } from "./launch-stage.mjs";
@@ -17,6 +18,7 @@ import { fakeKeplerSocket } from "../harness/kepler_fake_ws.mjs";
 
 ownTempRoot();
 
+const WORKTREE_PATH = mkdtempSync(join(tmpdir(), "host-place-wt-"));
 const PROVIDER = DEFAULTS.stages.DEV_FLOW.model.split("/")[0];
 const AGENT = providerAgent(PROVIDER);
 const SPACE = "sp0123456789abcdef0123456789abcd";
@@ -66,7 +68,7 @@ function hcDeps(fixture, extra = {}) {
     deps: {
       env: { ...slotEnv(), HC_TERMINAL_ID: "t-host", ...extra.env },
       hcRunner: fixture.runner,
-      worktreePath: "/work/tree",
+      worktreePath: WORKTREE_PATH,
       sleepImpl: async () => {},
       write: (line) => lines.push(line),
       spawnImpl: extra.spawnImpl,
@@ -108,7 +110,7 @@ test("an hc stage place copies herdr.space, keeps the parent, and does not fetch
   assert.ok(argv.includes("--bg"));
   assert.ok(argv.includes("--outlive-parent"));
   assert.equal(argv.includes("--no-parent"), false);
-  assert.ok(argv.includes("--cwd") && argv[argv.indexOf("--cwd") + 1] === "/work/tree");
+  assert.ok(argv.includes("--cwd") && argv[argv.indexOf("--cwd") + 1] === WORKTREE_PATH);
   assert.ok(labelValues(argv).includes("title=chain #55: dev-flow"));
   assert.ok(labelValues(argv).includes(`herdr.space=${SPACE}`));
   assert.equal(labelValues(argv).some((value) => value.startsWith("herdr.tab=")), false);
@@ -161,7 +163,7 @@ test("an injected Kepler fetch stays on Kepler while HC_TERMINAL_ID is set", asy
         fetched += 1;
         const path = String(url);
         if (path.endsWith("/terminal/list")) {
-          return { ok: true, status: 200, text: async () => JSON.stringify([{ worktreePath: "/work/tree", label: "chain #55: status", repoId: "r", worktreeId: "w", taskId: "t" }]) };
+          return { ok: true, status: 200, text: async () => JSON.stringify([{ worktreePath: WORKTREE_PATH, label: "chain #55: status", repoId: "r", worktreeId: "w", taskId: "t" }]) };
         }
         if (path.endsWith("/terminal/start")) {
           return { ok: true, status: 200, text: async () => JSON.stringify({ terminalId: "term-1" }) };
@@ -187,7 +189,7 @@ test("the none path spawns the wrapper, names the log, and does not call hc or K
     env: slotEnv(),
     keplerReadable: async () => false,
     tmuxOnPath: () => false,
-    worktreePath: "/work/tree",
+    worktreePath: WORKTREE_PATH,
     sleepImpl: async () => {},
     write: (line) => lines.push(line),
     spawnImpl: (command, args, options) => {
@@ -201,7 +203,17 @@ test("the none path spawns the wrapper, names the log, and does not call hc or K
   });
   assert.equal(result.path, "none");
   assert.equal(calls.length, 1);
-  assert.match(calls[0].args[0], /launch\.sh$/);
+  const chainFiles = join(WORKTREE_PATH, ".scratch", "software-factory");
+  assert.ok(
+    calls[0].args[0].startsWith(chainFiles),
+    `the launch script lives under the worktree chain files: ${calls[0].args[0]}`
+  );
+  assert.match(calls[0].args[0], /skillbook-chain-[^/]+\/launch\.sh$/);
+  assert.ok(existsSync(calls[0].args[0]));
+  assert.ok(
+    result.log.startsWith(join(chainFiles, "stage-logs")),
+    `the stage log lives under the worktree chain files: ${result.log}`
+  );
   assert.match(lines.join("\n"), /this conversation started/);
   assert.match(lines.join("\n"), new RegExp(result.log.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")));
 });
@@ -275,7 +287,7 @@ test("a registered host is the only host the launch, status, grill and wake call
     resultLine: () => [],
     pauseLines: () => [],
   };
-  const deps = { env: slotEnv(), host, worktreePath: "/work/tree", sleepImpl: async () => {}, write: () => {} };
+  const deps = { env: slotEnv(), host, worktreePath: WORKTREE_PATH, sleepImpl: async () => {}, write: () => {} };
   await launchMain(["dev-flow", "55", "pointers"], deps);
   await openStatusPlace({ spec: "55", deps });
   await openGrillSession({ spec: "55", prompt: "re-enter", deps });
@@ -331,7 +343,7 @@ test("the CLI hands the old id flags to the host untouched", async () => {
   };
   await launchMain(
     ["dev-flow", "55", "pointers", "--repo-id", "r", "--worktree-id", "w", "--task-id", "t"],
-    { env: slotEnv(), host, worktreePath: "/work/tree", sleepImpl: async () => {}, write: () => {} }
+    { env: slotEnv(), host, worktreePath: WORKTREE_PATH, sleepImpl: async () => {}, write: () => {} }
   );
   assert.deepEqual(seenFlags, ["--repo-id", "r", "--worktree-id", "w", "--task-id", "t"]);
 });
@@ -348,7 +360,7 @@ test("SKILLBOOK_HOST errors hard before any launch path, fetch or spawn", async 
         launchMain(["dev-flow", "55", "pointers"], {
           env,
           keplerReadable: async () => false,
-          worktreePath: "/work/tree",
+          worktreePath: WORKTREE_PATH,
           sleepImpl: async () => {},
           write: () => {},
           fetchImpl: async () => {
@@ -402,9 +414,11 @@ test("a PATH fake hc answers the adapter without a live multiplexer", () => {
       tab: TAB,
       readText: `${stageSentinel("55", "dev-flow")}\n`,
     });
-    const result = spawnSync(process.execPath, ["skills/software-factory/scripts/launch-stage.mjs", "dev-flow", "55", "pointers"], {
+    const worktree = join(dir, "worktree");
+    mkdirSync(worktree);
+    const result = spawnSync(process.execPath, [fileURLToPath(new URL("./launch-stage.mjs", import.meta.url)), "dev-flow", "55", "pointers"], {
       encoding: "utf8",
-      cwd: new URL("../../../", import.meta.url).pathname,
+      cwd: worktree,
       env: {
         ...isolateEnv({ ...slotEnv(), PATH: `${bin}:${process.env.PATH}`, FAKE_HC_LOG: log }, dir),
         HC_TERMINAL_ID: "t-host",

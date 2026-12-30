@@ -3,18 +3,20 @@
  * adapter ids live only here; the helpers call the contract and name no host.
  */
 import { spawn } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { mkdirSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
+import { chainFilesDir } from "./chain-files.mjs";
 import {
   VERIFY_TIMEOUT_MS,
   agentEnvironment,
   buildSlotCommand,
   firstUsableSlot,
   missingProviderError,
+  shellQuote,
   specNumber,
 } from "./chain-wrapper.mjs";
-import { resolveEffort, resolveModel, resolveProviderSlots } from "./env-defaults.mjs";
+import { isShellSafeToken, resolveEffort, resolveModel, resolveProviderSlots } from "./env-defaults.mjs";
 import { readTerminalPlaceText } from "./kepler-ws-place-text.mjs";
 
 export const KEPLER_DATA_DIR = join(homedir(), ".kepler-server", "data");
@@ -124,9 +126,7 @@ function toIdFlags(source) {
  */
 function assertCompleteIdFlags(ids) {
   const present = Object.values(ids).filter((value) => value !== undefined);
-  if (present.length !== 0 && present.length !== 3) {
-    throw new Error(`id flags must be given together: ${ID_FLAG_HINT}`);
-  }
+  if (present.length !== 0 && present.length !== 3) throw new Error(`id flags must be given together: ${ID_FLAG_HINT}`);
 }
 
 function normalizeIdFlags(flags) {
@@ -203,9 +203,7 @@ export async function requestJson(fetchImpl, url, init) {
   } catch (cause) {
     throw new ConnectionError(cause?.message ?? String(cause), { cause });
   }
-  if (!response.ok) {
-    throw new Error(`${init?.method ?? "GET"} ${url} -> HTTP ${response.status}`);
-  }
+  if (!response.ok) throw new Error(`${init?.method ?? "GET"} ${url} -> HTTP ${response.status}`);
   let text;
   try {
     text = await response.text();
@@ -487,7 +485,7 @@ async function openKeplerPlace({
   });
   if (!reached.ok) {
     if (relaunch || kind === "status") throw reached.error;
-    const detached = launchDetached({ stage, pointers, spawnImpl: deps.spawnImpl, env });
+    const detached = launchDetached({ stage, pointers, worktreePath, spawnImpl: deps.spawnImpl, env });
     return { detached: true, path: "nohup", ...detached, reason: reached.error.message, label };
   }
   const started = await requestJson(fetchImpl, `${reached.apiBase}/terminal/start`, {
@@ -644,15 +642,19 @@ export const host = Object.freeze({
 
 /**
  * The fallback path: the detached `nohup` launch of the first filled slot's
- * command, stdout/stderr in /tmp/skillbook-<stage>-<agent>.log. Provider authentication is user-managed; the
- * child inherits the resolved pins and ordinary environment but not
+ * command, stdout/stderr in the worktree's chain files folder
+ * (`skillbook-<stage>-<agent>.log`). Provider authentication is user-managed;
+ * the child inherits the resolved pins and ordinary environment but not
  * credential-like environment variables.
  */
-export function launchDetached({ stage, pointers, spawnImpl = spawn, env = process.env }) {
+export function launchDetached({ stage, pointers, worktreePath, spawnImpl = spawn, env = process.env }) {
   const slot = firstUsableSlot(stage, env);
   const command = buildSlotCommand(slot, pointers);
-  const log = `/tmp/skillbook-${stage}-${slot.agent}.log`;
-  const child = spawnImpl("sh", ["-c", `nohup ${command} > ${log} 2>&1 &`], {
+  const dir = chainFilesDir(worktreePath);
+  mkdirSync(dir, { recursive: true });
+  const log = join(dir, `skillbook-${stage}-${slot.agent}.log`);
+  const logArg = isShellSafeToken(log) ? log : shellQuote(log);
+  const child = spawnImpl("sh", ["-c", `nohup ${command} > ${logArg} 2>&1 &`], {
     detached: true,
     stdio: "ignore",
     env: agentEnvironment(env),
