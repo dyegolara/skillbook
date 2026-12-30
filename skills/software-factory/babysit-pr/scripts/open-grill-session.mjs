@@ -141,7 +141,7 @@ export async function openGrillSession({ spec, prompt, flags, deps = {} }) {
   }
   // The pause is opened: record this launched attempt's ending. A hard error
   // above throws before here and writes no record.
-  writeStageEndingForEnv({ env, worktreePath, ending: "pause" });
+  writeStageEndingForEnv({ env, fallbackWorktreePath: worktreePath, ending: "pause" });
   return result;
 }
 

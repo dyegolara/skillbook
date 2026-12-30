@@ -263,14 +263,14 @@ function printedLines(text) {
 
 function failedMarker(text, spec) {
   const prefix = `FAILED: chain #${specNumber(spec)} `;
-  let line = null;
+  let found = false;
   for (const candidate of printedLines(text)) {
     if (!candidate.startsWith(prefix)) continue;
-    line ??= candidate;
+    found = true;
     const match = /^([\w-]+) gave up\b/.exec(candidate.slice(prefix.length));
-    if (match) return { line: candidate, stage: match[1] };
+    if (match) return { stage: match[1] };
   }
-  return line === null ? null : { line, stage: null };
+  return found ? { stage: null } : null;
 }
 
 /**

@@ -2,11 +2,12 @@
  * host-shared.mjs — utilities shared by the multiplexer host modules and the
  * session routes that are not specific to reading a place: command
  * collection, handoff parsing, the no-op name-free operation, person-pause
- * lines, the shared CLI boot, and the pause emitter.
+ * lines, and the pause emitter. It re-exports the shared CLI boot and failure
+ * report from cli.mjs.
  */
 import { spawn } from "node:child_process";
 import { realpathSync } from "node:fs";
-import { fileURLToPath } from "node:url";
+export { failureLines, runCli } from "./cli.mjs";
 
 /** The environment variable name that forces a multiplexer host. */
 export const HOST_ENV_VAR = "SKILLBOOK_HOST";
@@ -81,19 +82,6 @@ export function personPauseLines({ kind, label, finding, failure, handoffPath, r
 }
 
 /**
- * The shared hard-error report for the grill and wake routes: the route's tool
- * name and the error's message, plus the created place's id when the failure
- * happened after the place existed — so nothing is lost silently.
- */
-export function failureLines(toolName, error) {
-  const lines = [`${toolName}: ${error.message}`];
-  if (error.placeId) {
-    lines.push(`${toolName}: place ${error.placeId} was already created — terminate it or reuse it`);
-  }
-  return lines;
-}
-
-/**
  * Path equality with a symlink-tolerant fallback for the worktree match.
  */
 export function pathsMatch(a, b) {
@@ -103,24 +91,6 @@ export function pathsMatch(a, b) {
     return realpathSync(a) === realpathSync(b);
   } catch {
     return false;
-  }
-}
-
-/**
- * The shared CLI boot: when the module is the invoked script, run `main` and
- * report a hard error through `failureLines`, so the guard and catch shape
- * exist once. `moduleUrl` is the route's own `import.meta.url` — this
- * module's URL is never the invoked one.
- */
-export function runCli({ toolName, moduleUrl, main }) {
-  if (
-    process.argv[1] &&
-    realpathSync(fileURLToPath(moduleUrl)) === realpathSync(process.argv[1])
-  ) {
-    main().catch((error) => {
-      for (const line of failureLines(toolName, error)) console.error(line);
-      process.exitCode = 1;
-    });
   }
 }
 
