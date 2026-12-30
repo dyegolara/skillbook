@@ -4,7 +4,7 @@ import { spawnSync } from "node:child_process";
 import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { isolateEnv, ownTempRoot } from "../harness/isolated_env.mjs";
+import { isolateEnv, ownTempRoot, waitForProcessesUnder } from "../harness/isolated_env.mjs";
 import { startFakeKeplerApi } from "../harness/fake_kepler_api.mjs";
 import { host as hcHost } from "./host-hc.mjs";
 import { host as keplerHost } from "./host-kepler.mjs";
@@ -163,6 +163,7 @@ test("the status view reads tmux places through the tmux multiplexer host and th
   const deps = { env, worktreePath: wt.path, sleepImpl: async () => {} };
   t.after(async () => {
     await tmuxExec(["kill-server"], { env }).catch(() => {});
+    await waitForProcessesUnder(wt.root);
     wt.cleanup();
   });
   const dev = await tmuxHost.openPlace({

@@ -31,7 +31,7 @@ import {
   runLaunchFixture,
 } from "./harness/run_fixture.mjs";
 import { spawnGroup, startFakeKeplerApi } from "./harness/fake_kepler_api.mjs";
-import { isolateEnv, killProcessesUnder, ownTempRoot, processesUnder } from "./harness/isolated_env.mjs";
+import { isolateEnv, killProcessesUnder, ownTempRoot, processesUnder, waitForProcessesUnder } from "./harness/isolated_env.mjs";
 import { writeExitStub, writeStubGrok } from "./harness/stub-grok.mjs";
 import { sleep } from "./scripts/host-place.mjs";
 import { openStatusPlace } from "./scripts/open-status-place.mjs";
@@ -501,6 +501,44 @@ test("killing under a removed directory does not bring it back", () => {
   rmSync(root, { recursive: true });
   killProcessesUnder(root);
   assert.equal(existsSync(root), false);
+});
+
+test("waiting under a directory lets a pane-like bash finish its HUP write, then kills a process still there at the limit", { timeout: 30_000 }, async (t) => {
+  const root = mkdtempSync(join(tmpdir(), "skillbook-wait-"));
+  const other = mkdtempSync(join(tmpdir(), "skillbook-other-"));
+  t.after(() => {
+    killProcessesUnder(root);
+    killProcessesUnder(other);
+    rmSync(root, { recursive: true, force: true });
+    rmSync(other, { recursive: true, force: true });
+  });
+  const home = join(root, "home");
+  const writer = spawn(
+    "bash",
+    ["-c", `trap 'sleep 0.1; printf "grok wake\\n" > "$HOME/.bash_history"; exit 0' HUP; : > "$HOME/ready"; while :; do sleep 0.05; done`],
+    { env: isolateEnv({ ...process.env }, home), stdio: "ignore" }
+  );
+  const stubborn = spawn(
+    "sh",
+    ["-c", `trap "" HUP; : > "$HOME/stubborn"; while :; do sleep 0.05; done`],
+    { env: isolateEnv({ ...process.env }, join(root, "stubborn-home")), stdio: "ignore" }
+  );
+  const bystander = spawn("sleep", ["300"], {
+    env: isolateEnv({ ...process.env, NAMED: other }),
+    stdio: "ignore",
+  });
+  const writerExit = once(writer, "exit");
+  const stubbornExit = once(stubborn, "exit");
+  await until(() => existsSync(join(home, "ready")) && existsSync(join(root, "stubborn-home", "stubborn")));
+  assert.ok(existsSync(join(home, "ready")), "the pane-like bash is waiting");
+  assert.ok(existsSync(join(root, "stubborn-home", "stubborn")), "the stubborn process is running");
+  process.kill(writer.pid, "SIGHUP");
+  await waitForProcessesUnder(root, { timeoutMs: 1_000, pollMs: 10 });
+  assert.deepEqual(processesUnder(root), []);
+  assert.equal(readFileSync(join(home, ".bash_history"), "utf8"), "grok wake\n");
+  assert.deepEqual(await writerExit, [0, null]);
+  assert.deepEqual(await stubbornExit, [null, "SIGKILL"]);
+  assert.deepEqual(processesUnder(other), [String(bystander.pid)]);
 });
 
 test("killing under a directory ends each process that names it, in argv or environment, and not the caller", { timeout: 30_000 }, async (t) => {

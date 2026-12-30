@@ -71,6 +71,22 @@ export function killProcessesUnder(root) {
 }
 
 /**
+ * Wait until no process but this one names `root`, for at most `timeoutMs`; a
+ * process still alive at the limit is killed with `killProcessesUnder`, and the
+ * wait goes on until it is gone. Async, so a teardown awaits it before removing
+ * the directory. Processes that name another directory are left alone.
+ */
+export async function waitForProcessesUnder(root, { timeoutMs = 2_000, pollMs = 20 } = {}) {
+  const pause = () => new Promise((resolve) => setTimeout(resolve, pollMs));
+  const deadline = Date.now() + timeoutMs;
+  while (processesUnder(root).length > 0 && Date.now() < deadline) await pause();
+  if (processesUnder(root).length === 0) return;
+  killProcessesUnder(root);
+  const killDeadline = Date.now() + Math.max(timeoutMs, 1_000);
+  while (processesUnder(root).length > 0 && Date.now() < killDeadline) await pause();
+}
+
+/**
  * Give this process, and every child it starts, a temp directory of its own.
  * When the process exits, passing, failing, on SIGINT or SIGTERM, or because
  * nobody reads its output any more, every process still running under that
