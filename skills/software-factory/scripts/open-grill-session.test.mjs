@@ -6,7 +6,8 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { DEFAULTS, providerAgent } from "./env-defaults.mjs";
 import { extractHandoffPath, failureLines } from "./host-shared.mjs";
-import { STAGE_ENDING_ENV, hasStageEnding, readStageEnding, stageEndingPath } from "./stage-ending.mjs";
+import { hasStageEnding, readStageEnding, stageEndingPath } from "./stage-ending.mjs";
+import { stageEndingEnv } from "../harness/stage_ending_env.mjs";
 import {
   KEPLER_ADAPTERS,
   NO_KEPLER_ADAPTER,
@@ -556,10 +557,7 @@ test("the grill pause accepts an explicit --handoff override", async () => {
 function launchIdentityEnv(worktree, overrides = {}) {
   return {
     ...GRILL_ENV,
-    [STAGE_ENDING_ENV.spec]: "55",
-    [STAGE_ENDING_ENV.stage]: "code-review-loop",
-    [STAGE_ENDING_ENV.attempt]: "pause-attempt",
-    [STAGE_ENDING_ENV.worktree]: worktree,
+    ...stageEndingEnv({ worktree, spec: "55", stage: "code-review-loop", attempt: "pause-attempt" }),
     ...overrides,
   };
 }

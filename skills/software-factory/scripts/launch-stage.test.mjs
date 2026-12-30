@@ -7,6 +7,7 @@ import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { isolateEnv, ownTempRoot } from "../harness/isolated_env.mjs";
+import { stageEndingEnv } from "../harness/stage_ending_env.mjs";
 import {
   CHAIN_OUTCOMES,
   ENDED_WITHOUT_HANDOFF_MARKER_REASON,
@@ -2726,10 +2727,7 @@ test("a confirmed next stage launch writes the current attempt's stage ending re
   const worktree = mkdtempSync(join(tmpdir(), "launch-stage-ending-"));
   const env = {
     ...slotEnv("implement-spec"),
-    [STAGE_ENDING_ENV.spec]: "55",
-    [STAGE_ENDING_ENV.stage]: "dev-flow",
-    [STAGE_ENDING_ENV.attempt]: "attempt-1",
-    [STAGE_ENDING_ENV.worktree]: worktree,
+    ...stageEndingEnv({ worktree, spec: "55", stage: "dev-flow", attempt: "attempt-1" }),
   };
   const host = injectedHost({
     async readPlaceText() {
@@ -2773,10 +2771,7 @@ test("a later reviewer round reusing the reviewer place writes the record after 
   const sentinel = stageSentinel(spec, "code-review-loop");
   const env = {
     ...slotEnv("code-review-loop"),
-    [STAGE_ENDING_ENV.spec]: spec,
-    [STAGE_ENDING_ENV.stage]: "create-pr",
-    [STAGE_ENDING_ENV.attempt]: "review-round-two",
-    [STAGE_ENDING_ENV.worktree]: worktree,
+    ...stageEndingEnv({ worktree, spec, stage: "create-pr", attempt: "review-round-two" }),
   };
   let typed = "";
   const host = injectedHost({
@@ -2812,10 +2807,7 @@ test("a reused reviewer place error before confirmation leaves no stage ending r
   const label = stageLabel(spec, "code-review-loop");
   const env = {
     ...slotEnv("code-review-loop"),
-    [STAGE_ENDING_ENV.spec]: spec,
-    [STAGE_ENDING_ENV.stage]: "create-pr",
-    [STAGE_ENDING_ENV.attempt]: "review-round-two",
-    [STAGE_ENDING_ENV.worktree]: worktree,
+    ...stageEndingEnv({ worktree, spec, stage: "create-pr", attempt: "review-round-two" }),
   };
   const host = injectedHost({
     async sendText() {
@@ -2843,10 +2835,7 @@ test("a launch error leaves no stage ending record", async () => {
   const worktree = mkdtempSync(join(tmpdir(), "launch-stage-ending-error-"));
   const env = {
     ...slotEnv("implement-spec"),
-    [STAGE_ENDING_ENV.spec]: "55",
-    [STAGE_ENDING_ENV.stage]: "dev-flow",
-    [STAGE_ENDING_ENV.attempt]: "attempt-error",
-    [STAGE_ENDING_ENV.worktree]: worktree,
+    ...stageEndingEnv({ worktree, spec: "55", stage: "dev-flow", attempt: "attempt-error" }),
   };
   const host = injectedHost({
     async sendText() {
@@ -2874,10 +2863,7 @@ test("a nohup fallback launch writes the stage ending record", async () => {
   const worktree = mkdtempSync(join(tmpdir(), "launch-stage-ending-nohup-"));
   const env = {
     ...slotEnv("dev-flow"),
-    [STAGE_ENDING_ENV.spec]: "55",
-    [STAGE_ENDING_ENV.stage]: "dev-flow",
-    [STAGE_ENDING_ENV.attempt]: "nohup-attempt",
-    [STAGE_ENDING_ENV.worktree]: worktree,
+    ...stageEndingEnv({ worktree, spec: "55", stage: "dev-flow", attempt: "nohup-attempt" }),
   };
   const spawnCalls = [];
   try {
@@ -2941,10 +2927,7 @@ test("stage-done writes the launched attempt's stage ending record inside a laun
   const stageDone = fileURLToPath(new URL("./stage-done.mjs", import.meta.url));
   const env = isolateEnv({
     ...process.env,
-    [STAGE_ENDING_ENV.spec]: "55",
-    [STAGE_ENDING_ENV.stage]: "babysit-pr",
-    [STAGE_ENDING_ENV.attempt]: "done-attempt",
-    [STAGE_ENDING_ENV.worktree]: worktree,
+    ...stageEndingEnv({ worktree, spec: "55", stage: "babysit-pr", attempt: "done-attempt" }),
   });
   try {
     const result = spawnSync(process.execPath, [stageDone], { encoding: "utf8", env, cwd: worktree });
@@ -2986,10 +2969,7 @@ test("a stage-done record from an earlier attempt or run never satisfies a later
       encoding: "utf8",
       env: isolateEnv({
         ...process.env,
-        [STAGE_ENDING_ENV.spec]: "55",
-        [STAGE_ENDING_ENV.stage]: "babysit-pr",
-        [STAGE_ENDING_ENV.attempt]: attempt,
-        [STAGE_ENDING_ENV.worktree]: worktree,
+        ...stageEndingEnv({ worktree, spec: "55", stage: "babysit-pr", attempt }),
       }),
       cwd: worktree,
     });
@@ -3013,10 +2993,7 @@ test("the stage-ending write command writes the launched attempt's record from t
   const stageEnding = fileURLToPath(new URL("./stage-ending.mjs", import.meta.url));
   const env = isolateEnv({
     ...process.env,
-    [STAGE_ENDING_ENV.spec]: "55",
-    [STAGE_ENDING_ENV.stage]: "dev-flow",
-    [STAGE_ENDING_ENV.attempt]: "cli-attempt",
-    [STAGE_ENDING_ENV.worktree]: worktree,
+    ...stageEndingEnv({ worktree, spec: "55", stage: "dev-flow", attempt: "cli-attempt" }),
   });
   try {
     const result = spawnSync(process.execPath, [stageEnding, "write", "--ending", "next-stage"], {
@@ -3176,10 +3153,7 @@ test("writing a stage ending rejects a missing or unknown ending", () => {
   const identity = { worktreePath: worktree, spec: "55", stage: "dev-flow", attempt: "attempt-1" };
   const env = {
     ...slotEnv("dev-flow"),
-    [STAGE_ENDING_ENV.spec]: "55",
-    [STAGE_ENDING_ENV.stage]: "dev-flow",
-    [STAGE_ENDING_ENV.attempt]: "attempt-1",
-    [STAGE_ENDING_ENV.worktree]: worktree,
+    ...stageEndingEnv({ worktree, spec: "55", stage: "dev-flow", attempt: "attempt-1" }),
   };
   try {
     assert.throws(() => writeStageEnding(identity, { ending: "next" }), /ending/);
@@ -3215,10 +3189,7 @@ test("caller details cannot override the stage ending record's fixed fields", ()
   const identity = { worktreePath: worktree, spec: "55", stage: "dev-flow", attempt: "attempt-1" };
   const env = {
     ...slotEnv("dev-flow"),
-    [STAGE_ENDING_ENV.spec]: "55",
-    [STAGE_ENDING_ENV.stage]: "dev-flow",
-    [STAGE_ENDING_ENV.attempt]: "attempt-1",
-    [STAGE_ENDING_ENV.worktree]: worktree,
+    ...stageEndingEnv({ worktree, spec: "55", stage: "dev-flow", attempt: "attempt-1" }),
   };
   try {
     writeStageEnding(identity, {
@@ -3261,14 +3232,12 @@ test("caller details cannot override the stage ending record's fixed fields", ()
 test("writeStageEndingForEnv prefers the env identity's worktree and uses the fallback only without one", () => {
   const envWorktree = mkdtempSync(join(tmpdir(), "stage-ending-env-wt-"));
   const fallbackWorktree = mkdtempSync(join(tmpdir(), "stage-ending-fallback-wt-"));
-  const baseEnv = {
-    [STAGE_ENDING_ENV.spec]: "55",
-    [STAGE_ENDING_ENV.stage]: "dev-flow",
-    [STAGE_ENDING_ENV.attempt]: "attempt-1",
-  };
+  const baseEnv = stageEndingEnv({ worktree: envWorktree, spec: "55", stage: "dev-flow", attempt: "attempt-1" });
+  const fallbackEnv = { ...baseEnv };
+  delete fallbackEnv[STAGE_ENDING_ENV.worktree];
   try {
     const envPath = writeStageEndingForEnv({
-      env: { ...baseEnv, [STAGE_ENDING_ENV.worktree]: envWorktree },
+      env: baseEnv,
       fallbackWorktreePath: fallbackWorktree,
       ending: "pause",
     });
@@ -3279,7 +3248,7 @@ test("writeStageEndingForEnv prefers the env identity's worktree and uses the fa
     );
     assert.equal(existsSync(stageEndingPath(fallbackWorktree, "55")), false);
     const fallbackPath = writeStageEndingForEnv({
-      env: baseEnv,
+      env: fallbackEnv,
       fallbackWorktreePath: fallbackWorktree,
       ending: "done",
     });

@@ -32,6 +32,7 @@ import {
 } from "./harness/run_fixture.mjs";
 import { spawnGroup, startFakeKeplerApi } from "./harness/fake_kepler_api.mjs";
 import { STAGE_ENDING_ENV, hasStageEnding, readStageEnding } from "./scripts/stage-ending.mjs";
+import { stageEndingEnv } from "./harness/stage_ending_env.mjs";
 import { isolateEnv, killProcessesUnder, ownTempRoot, processesUnder, waitForProcessesUnder } from "./harness/isolated_env.mjs";
 import { stopTmuxServer } from "./harness/tmux-teardown.mjs";
 import { writeExitStub, writeStubGrok } from "./harness/stub-grok.mjs";
@@ -414,10 +415,7 @@ test("stub grok writes the launched attempt's stage ending record unless suppres
     const grok = join(writeStubGrok(root), "grok");
     const env = isolateEnv({
       ...process.env,
-      [STAGE_ENDING_ENV.spec]: "55",
-      [STAGE_ENDING_ENV.stage]: "dev-flow",
-      [STAGE_ENDING_ENV.attempt]: "stub-attempt",
-      [STAGE_ENDING_ENV.worktree]: worktree,
+      ...stageEndingEnv({ worktree, spec: "55", stage: "dev-flow", attempt: "stub-attempt" }),
     });
     const run = spawnSync(grok, ["-p", "the stage prompt"], { env, encoding: "utf8", ...CHILD_LIMIT });
     assert.equal(run.status, 0, run.stderr);
