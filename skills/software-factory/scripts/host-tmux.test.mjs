@@ -18,7 +18,7 @@ import {
   tmuxWindowInfo,
 } from "./host-tmux.mjs";
 import { stalledMarkerPath } from "./stalled-marker.mjs";
-import { isolateEnv, ownTempRoot } from "../harness/isolated_env.mjs";
+import { isolateEnv, ownTempRoot, waitForProcessesUnder } from "../harness/isolated_env.mjs";
 
 ownTempRoot();
 
@@ -56,6 +56,7 @@ function tmuxFixture(t, extraEnv = {}) {
   const deps = { env, worktreePath, sleepImpl: sleep, keplerReadable: async () => false };
   t.after(async () => {
     await tmuxExec(["kill-server"], { env }).catch(() => {});
+    await waitForProcessesUnder(root);
     rmSync(root, { recursive: true, force: true });
   });
   return { root, tmuxDir, worktreePath, env, deps };

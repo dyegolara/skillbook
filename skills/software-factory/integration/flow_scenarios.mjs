@@ -22,7 +22,7 @@ import { openStatusPlace } from "../scripts/open-status-place.mjs";
 import { openWakeSession, wakeLabel } from "../scripts/open-wake-session.mjs";
 import { providerAgent } from "../scripts/env-defaults.mjs";
 import { injectedScriptPath, runInjectedScript, startFakeKeplerApi } from "../harness/fake_kepler_api.mjs";
-import { isolateEnv, killProcessesUnder } from "../harness/isolated_env.mjs";
+import { isolateEnv, killProcessesUnder, waitForProcessesUnder } from "../harness/isolated_env.mjs";
 import { writeStubGrok } from "../harness/stub-grok.mjs";
 import { placeName, sentinelSeen, sleep, stripAnsi } from "../scripts/host-place.mjs";
 import { hcExec, hcGetTerminal, hcRead } from "../scripts/host-hc.mjs";
@@ -468,6 +468,7 @@ export async function startFlowHost(host, { env, hcTimeoutMs }) {
       /** End the throwaway tmux server and remove its socket and worktree. */
       async stop() {
         await tmuxExec(["kill-server"], { env: tmuxEnv }).catch(() => {});
+        await waitForProcessesUnder(tmuxRoot);
         rmSync(tmuxRoot, { recursive: true, force: true });
       },
     };
