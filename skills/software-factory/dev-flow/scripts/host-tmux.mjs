@@ -177,20 +177,33 @@ export async function tmuxWindowInfo(windowId, deps = {}) {
   return { ...row, foreground, foregroundKind: classifyForeground(foreground) };
 }
 
-async function placeFromRow(row, deps = {}) {
-  const foreground = await tmuxWindowForeground(row, deps);
+/**
+ * The tmux place record shared by the lookup, open and list paths; `extra`
+ * carries the fields a path adds (foreground, spec and stage, ...).
+ */
+export function tmuxPlace(
+  { windowId, paneId, sessionName, windowName, label, worktreePath },
+  extra = {}
+) {
   return {
     kind: "place",
-    placeId: row.windowId,
-    paneId: row.paneId,
-    sessionName: row.sessionName,
-    windowName: row.windowName,
-    label: row.label,
-    worktreePath: row.worktreePath,
+    placeId: windowId,
+    paneId,
+    sessionName,
+    windowName,
+    label,
+    worktreePath,
+    ...extra,
+  };
+}
+
+async function placeFromRow(row, deps = {}) {
+  const foreground = await tmuxWindowForeground(row, deps);
+  return tmuxPlace(row, {
     detachedSession: !insideSession(deps),
     foreground,
     foregroundKind: classifyForeground(foreground),
-  };
+  });
 }
 
 const HOST_NAME = "tmux";
@@ -289,18 +302,17 @@ async function openTmuxPlace({ kind, label, spec, stage, existing, worktreePath,
   const sessionName = insideSession(merged) ? await currentSessionName(merged) : tmuxSessionName(spec);
   const created = await createTmuxWindow({ sessionName, windowName, worktreePath: worktree, deps: merged });
   await configureTmuxWindow({ windowId: created.windowId, label, worktreePath: worktree, deps: merged });
-  return {
-    kind: "place",
-    placeId: created.windowId,
-    paneId: created.paneId,
-    sessionName,
-    windowName,
-    label,
-    worktreePath: worktree,
-    detachedSession: !insideSession(merged),
-    spec,
-    stage,
-  };
+  return tmuxPlace(
+    {
+      windowId: created.windowId,
+      paneId: created.paneId,
+      sessionName,
+      windowName,
+      label,
+      worktreePath: worktree,
+    },
+    { detachedSession: !insideSession(merged), spec, stage }
+  );
 }
 
 export async function sendTmuxText(place, text, deps = {}) {
@@ -336,15 +348,7 @@ async function listTmuxPlaces({ worktreePath, deps = {} }) {
   const rows = await listWindows(deps, { strict: true });
   return rows
     .filter((row) => row.label.startsWith("chain #") && pathsMatch(row.worktreePath, worktreePath))
-    .map((row) => ({
-      kind: "place",
-      placeId: row.windowId,
-      paneId: row.paneId,
-      sessionName: row.sessionName,
-      windowName: row.windowName,
-      label: row.label,
-      worktreePath: row.worktreePath,
-    }));
+    .map((row) => tmuxPlace(row));
 }
 
 /** The environment a command inside a tmux window uses to select tmux. */
