@@ -299,3 +299,12 @@ test("injected test seams keep precedence: deps.host first, then Kepler deps", a
   });
   assert.equal(kepler.name, "kepler");
 });
+
+test("hosts whose places have no name to free share the no-op freeFinishedPlaceName", async () => {
+  const label = "chain #1: dev-flow";
+  const none = hostByName("none");
+  const kepler = hostByName("kepler");
+  assert.equal(none.freeFinishedPlaceName({ label }), label);
+  assert.equal(kepler.freeFinishedPlaceName({ label }), label);
+  assert.equal(none.freeFinishedPlaceName, kepler.freeFinishedPlaceName);
+});

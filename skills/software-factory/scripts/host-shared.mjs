@@ -1,8 +1,8 @@
 /**
  * host-shared.mjs — utilities shared by the host modules and the session
  * routes that are not specific to reading a place: command collection,
- * handoff parsing, person-pause lines, the shared CLI boot, and the pause
- * emitter.
+ * handoff parsing, the no-op name-free operation, person-pause lines, the
+ * shared CLI boot, and the pause emitter.
  */
 import { spawn } from "node:child_process";
 import { realpathSync } from "node:fs";
@@ -28,6 +28,14 @@ export function runCommand(command, argv, { env = process.env, runner } = {}) {
     child.on("error", reject);
     child.on("close", (status) => resolve({ status: status ?? 1, stdout, stderr }));
   });
+}
+
+/**
+ * The contract's `freeFinishedPlaceName` for hosts whose places are never
+ * looked up by name: nothing to free, so the label comes back unchanged.
+ */
+export function keepFinishedPlaceName({ label }) {
+  return label;
 }
 
 /** The handoff doc path embedded in a prompt or resume command, or null. */

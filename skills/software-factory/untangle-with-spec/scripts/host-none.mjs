@@ -9,7 +9,7 @@ import { join, relative } from "node:path";
 import { agentEnvironment, specNumber } from "./chain-wrapper.mjs";
 import { chainFilesDir, chainFilesRelPath } from "./chain-files.mjs";
 import { hasFailedMarker, stripAnsi } from "./host-place.mjs";
-import { personPauseLines } from "./host-shared.mjs";
+import { keepFinishedPlaceName, personPauseLines } from "./host-shared.mjs";
 
 /**
  * Where none stage logs live: a stage-logs folder under the shared worktree's
@@ -159,7 +159,7 @@ export const host = Object.freeze({
   findPlaceByLabel: () => null,
   listPlaces: () => [],
   failedStages: (options) => failedStagesFromStageLogs(options),
-  freeFinishedPlaceName: ({ label }) => label,
+  freeFinishedPlaceName: keepFinishedPlaceName,
   openAgent: async ({ kind, label, resumeCommand }) => ({
     path: kind === "grill" ? "pause" : "fallback",
     label,
