@@ -7,7 +7,7 @@
  * an explicit `deps.env` (never the ambient environment, and isolated from the
  * operator's hosts by `isolateEnv`), the fake API's
  * `apiBase` and a recording `spawnImpl` — so the terminal command's pins are
- * observed in the fake's captured `/terminal/input` body and the temp script
+ * observed in the fake's captured `/terminal/input` body and the launch script
  * it names, and a silent `nohup` fallback (which would run a real CLI) cannot
  * hide. An injectable `fetchImpl` lets a scenario reject at the connection
  * level without touching the network, so the detached fallback path is driven

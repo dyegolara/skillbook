@@ -127,6 +127,7 @@ const AGENT_COMMANDS_FILE = "skills/software-factory/scripts/agent-commands.mjs"
 export const PACKAGED_HELPERS = [
   "launch-stage.mjs",
   "chain-wrapper.mjs",
+  "chain-files.mjs",
   "host-registry.mjs",
   "host-place.mjs",
   "host-kepler.mjs",

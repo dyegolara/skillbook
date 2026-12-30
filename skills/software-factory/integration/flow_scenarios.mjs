@@ -12,7 +12,7 @@
 import assert from "node:assert/strict";
 import { spawn as nodeSpawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import { buildResumeCommand, stageLabel, stageSentinel } from "../scripts/chain-wrapper.mjs";
@@ -608,9 +608,10 @@ export function deliveredResumeCommand(text) {
  * `FIXTURE.pointers`.
  *
  * The shell has a temp directory and home of its own, no host, no pins but the
- * command's, and a PATH whose only agent is the stub. The log must be in that
- * temp directory, and the stub's handoff path is relative, so it lands in the
- * directory the command changed to: no earlier launch can supply either.
+ * command's, and a PATH whose only agent is the stub. The log must be under
+ * the worktree's chain files folder, not in that temp directory, and the
+ * stub's handoff path is relative, so it lands in the directory the command
+ * changed to: no earlier launch can supply either.
  */
 export async function assertResumes(command, worktreePath) {
   const root = mkdtempSync(join(tmpdir(), "resume-"));
@@ -636,8 +637,16 @@ export async function assertResumes(command, worktreePath) {
     const output = `${ran.stdout}${ran.stderr}`;
     assert.equal(ran.status, 0, `the resume command failed: ${output}`);
 
+    const chainFiles = join(worktreePath, ".scratch", "software-factory");
     const log = /; log (\S+)\n/.exec(ran.stdout)?.[1];
-    assert.ok(log?.startsWith(temp), `the resumed run names its own log: ${output}`);
+    assert.ok(
+      log?.startsWith(join(chainFiles, "stage-logs")),
+      `the resumed run names its log under the worktree's chain files, not temp: ${output}`
+    );
+    assert.ok(
+      readdirSync(chainFiles).some((name) => name.startsWith("skillbook-chain-")),
+      `the resumed launch script lives under the worktree's chain files: ${output}`
+    );
     assert.ok(sentinelSeen(readFileSync(log, "utf8"), stageSentinel(INTEGRATION_SPEC, "dev-flow")), "resumed start line");
     const received = await handoffWritten(handoffPath);
     assert.ok(received.split("\n").includes(FIXTURE.pointers), `the resumed agent lacks the pointers: ${received}`);
@@ -797,6 +806,10 @@ export async function runFlow(host, flowName, handoffPath) {
         if (host === "none") {
           assert.equal(place.path, "none");
           assert.match(place.command, /^node '.*\/status-view\.mjs' 359$/);
+          assert.ok(
+            place.stageLogs.startsWith(join(observer.worktreePath, ".scratch", "software-factory")),
+            `the stage logs live under the worktree's chain files: ${place.stageLogs}`
+          );
           assert.ok(existsSync(place.stageLogs), `the stage logs folder exists: ${place.stageLogs}`);
           assert.ok(observer.lines.includes(`open-status-place: status view: ${place.command}`));
           assert.ok(observer.lines.includes(`open-status-place: stage logs: ${place.stageLogs}`));

@@ -73,9 +73,9 @@ export function killProcessesUnder(root) {
  * Give this process, and every child it starts, a temp directory of its own.
  * When the process exits, passing, failing, on SIGINT or SIGTERM, or because
  * nobody reads its output any more, every process still running under that
- * directory is killed and the directory is removed. Launch scripts, logs, stub
- * roots, handoffs, and the labs' roots all land there, so nothing needs its own
- * cleanup.
+ * directory is killed and the directory is removed. The suite's worktrees,
+ * roots, stub roots, test handoffs, and the labs' roots all live under it, so
+ * nothing needs its own cleanup.
  * Call it before the first temp file is made. The name is short because the
  * labs' Unix socket paths sit below it.
  */
