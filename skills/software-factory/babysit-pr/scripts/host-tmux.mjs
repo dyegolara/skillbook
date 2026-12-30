@@ -402,8 +402,7 @@ function tmuxReach(place) {
 
 function tmuxResultLine(tool, result) {
   if (!result || result.kind !== "place") return [];
-  const reach =
-    result.reach ?? (result.detachedSession && result.sessionName ? tmuxAttachCommand(result.sessionName) : null);
+  const reach = tmuxReach(result);
   const suffix = reach ? `; attach with ${reach}` : "";
   const windowName = result.windowName ?? placeName(result.label);
   const windowRef = `${windowName} (${result.terminalId})`;
