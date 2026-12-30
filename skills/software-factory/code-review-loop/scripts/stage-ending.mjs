@@ -54,7 +54,7 @@ export function attemptIdentityFromEnv(env = process.env) {
 
 /**
  * Write the stage ending record for one attempt. `ending` names the helper
- * route that ended the stage (`next-stage` here; pause and done later).
+ * route that ended the stage: `next-stage`, `pause`, or `done`.
  */
 export function writeStageEnding({
   worktreePath,

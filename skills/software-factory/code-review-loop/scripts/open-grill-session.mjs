@@ -22,6 +22,7 @@ import {
 } from "./chain-wrapper.mjs";
 import { chooseHost } from "./host-registry.mjs";
 import { emitPauseLines, extractHandoffPath, parseHandoffFlag, runCli } from "./host-shared.mjs";
+import { writeStageEndingForEnv } from "./stage-ending.mjs";
 
 const GRILL_HELPER_PATH = fileURLToPath(new URL("./open-grill-session.mjs", import.meta.url));
 
@@ -138,6 +139,9 @@ export async function openGrillSession({ spec, prompt, flags, deps = {} }) {
     for (const line of host.resultLine("open-grill-session", result)) write(line);
     for (const line of pauseLines) write(line);
   }
+  // The pause is opened: record this launched attempt's ending. A hard error
+  // above throws before here and writes no record.
+  writeStageEndingForEnv({ env, worktreePath, ending: "pause" });
   return result;
 }
 

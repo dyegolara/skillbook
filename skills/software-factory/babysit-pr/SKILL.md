@@ -139,6 +139,21 @@ Always react through the chain, on the project's dev-server:
 - The stage stays attached to the same PR until it is merged or closed; it
   never opens a second PR.
 
+## Done
+
+This is the last stage of the chain. When the PR has merged or closed, the
+stage's work is finished: declare it done by running the stage-done helper from
+the shared worktree:
+
+```bash
+node "<skill-dir>/scripts/stage-done.mjs"
+```
+
+The helper writes the stage ending record for this launched attempt. A
+decision-forcing pause ends through `open-grill-session.mjs`, and a route back
+to an earlier stage ends by launching that stage through `launch-stage.mjs`;
+both helpers write the stage ending record.
+
 ## Handoff
 
 Call the Skill tool for `handoff-step` before launching the next stage, and report the launch line the helper printed. The rules below apply to this stage and every stage it opens.
