@@ -69,6 +69,10 @@ node "<skill-dir>/scripts/preflight.mjs" [spec]
 
 The long form — one section per environment, the pack install commands, the minimum variables and the permissions table — is the environment guide in the skillbook repo at `skills/software-factory/docs/environments.md`.
 
+## Endings
+
+A launched stage ends only by launching the next stage through the pack helper, by opening the decision-forcing pause on the person, or, for the last stage only, by declaring done through the stage-done command (`skills/software-factory/scripts/stage-done.mjs`). A question in the final message is not an ending. The stage never ends its turn while a sub-agent is running.
+
 ## Process
 
 ### 1. Pin the fixed point
