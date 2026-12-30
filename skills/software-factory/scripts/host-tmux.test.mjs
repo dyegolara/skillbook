@@ -3,9 +3,12 @@ import assert from "node:assert/strict";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { DEFAULTS, providerAgent } from "./env-defaults.mjs";
 import { launchStage } from "./launch-stage.mjs";
-import { stageSentinel } from "./chain-wrapper.mjs";
+import { openGrillSession } from "./open-grill-session.mjs";
+import { openWakeSession } from "./open-wake-session.mjs";
+import { runPinEnvironment, shellQuote, stageSentinel } from "./chain-wrapper.mjs";
 import {
   host,
   tmuxExec,
@@ -335,4 +338,86 @@ setInterval(() => {}, 1000);
     "the re-entry prompt reached the live grill"
   );
   assert.match(log, /prompt:re-enter grill/);
+});
+
+test("the grill decision-forcing route on tmux opens the place and prints the pause in the launching conversation", async (t) => {
+  if (!requireTmux(t)) return;
+  const fx = tmuxFixture(t);
+  const bin = join(fx.root, "bin");
+  mkdirSync(bin);
+  writeExecutable(join(bin, "grok"), "#!/bin/sh\nsleep 5\n");
+  const env = {
+    ...fx.env,
+    PATH: `${bin}:${process.env.PATH}`,
+    SKILLBOOK_HOST: "tmux",
+    DEV_ENV_PROVIDER: "xai",
+    DEV_ENV_MODEL_GRILL: "xai/grok-4.7",
+    DEV_ENV_EFFORT_GRILL: DEFAULTS.stages.GRILL.effort,
+  };
+  const prompt =
+    "Re-enter the grill for spec #55: Read the handoff doc at /tmp/grill-handoff-55.md and the review report at /r/review.md.";
+  const lines = [];
+  const result = await openGrillSession({
+    spec: "55",
+    prompt,
+    deps: { ...fx.deps, env, worktreePath: fx.worktreePath, write: (line) => lines.push(line) },
+  });
+
+  assert.equal(result.path, "tmux");
+  const info = await tmuxWindowInfo(result.terminalId, fx.deps);
+  assert.ok(info, "the grill window is open");
+  assert.equal(info.label, "chain #55: grill-with-spec");
+  assert.match(lines[0], /^open-grill-session: opened chain #55: grill-with-spec in tmux window chain-55-grill-with-spec/);
+  assert.match(lines[0], /attach with tmux attach -t skillbook-chain-55/);
+  assert.deepEqual(lines.slice(1, 5), [
+    "open-grill-session: paused chain #55: grill-with-spec for the person",
+    "open-grill-session: finding:",
+    prompt,
+    "open-grill-session: handoff: /tmp/grill-handoff-55.md",
+  ]);
+  assert.equal(lines[5], "open-grill-session: resume with this exact command:");
+  const script = fileURLToPath(new URL("./open-grill-session.mjs", import.meta.url));
+  const assignments = Object.entries(runPinEnvironment(env))
+    .map(([name, value]) => `${name}=${shellQuote(value)}`)
+    .join(" ");
+  assert.equal(
+    lines[6],
+    `cd ${shellQuote(fx.worktreePath)} && export ${assignments} && node ${shellQuote(script)} 55 ${shellQuote(prompt)}`
+  );
+  assert.equal(lines.length, 7);
+});
+
+test("the wake on tmux opens the place and prints the pause in the launching conversation", async (t) => {
+  if (!requireTmux(t)) return;
+  const fx = tmuxFixture(t);
+  const bin = join(fx.root, "bin");
+  mkdirSync(bin);
+  writeExecutable(join(bin, "grok"), "#!/bin/sh\nsleep 5\n");
+  const env = { ...fx.env, PATH: `${bin}:${process.env.PATH}`, SKILLBOOK_HOST: "tmux" };
+  const resumeCommand =
+    "cd /work/tree && node /skill/open-wake-session.mjs dev-flow 55 'Read the handoff doc at /tmp/wake-handoff-55.md and the review report.'";
+  const lines = [];
+  const result = await openWakeSession({
+    stage: "dev-flow",
+    spec: "55",
+    resumeCommand,
+    agent: providerAgent("xai"),
+    route: "slotStep",
+    deps: { ...fx.deps, env, worktreePath: fx.worktreePath, write: (line) => lines.push(line) },
+  });
+
+  assert.equal(result.path, "tmux");
+  const info = await tmuxWindowInfo(result.terminalId, fx.deps);
+  assert.ok(info, "the wake window is open");
+  assert.equal(info.label, "chain #55: wake — dev-flow");
+  assert.match(lines[0], /^open-wake-session: woke chain #55: wake — dev-flow in tmux window chain-55-wake-dev-flow/);
+  assert.match(lines[0], /attach with tmux attach -t skillbook-chain-55/);
+  assert.deepEqual(lines.slice(1), [
+    "open-wake-session: paused chain #55: wake — dev-flow for the person",
+    "open-wake-session: failure:",
+    "The chain parked: the dev-flow stage gave up on spec #55 — the chain tried the filled Provider slots in order, and the last failure stopped it.",
+    "open-wake-session: handoff: /tmp/wake-handoff-55.md",
+    "open-wake-session: resume with this exact command:",
+    resumeCommand,
+  ]);
 });

@@ -46,6 +46,44 @@ export function placeName(label) {
   return (cleaned || "chain-place").slice(0, 32);
 }
 
+/** The handoff doc path embedded in a prompt or resume command, or null. */
+export function extractHandoffPath(text) {
+  const match = String(text ?? "").match(/Read the handoff doc at ([^\s,']+)/i);
+  return match?.[1] ?? null;
+}
+
+/** The explicit handoff path override (`--handoff` or `deps.handoffPath`). */
+export function parseHandoffFlag(argv = [], deps = {}) {
+  if (deps.handoffPath) return String(deps.handoffPath);
+  if (!Array.isArray(argv)) return undefined;
+  const index = argv.indexOf("--handoff");
+  if (index === -1) return undefined;
+  const value = argv[index + 1];
+  if (value === undefined || value.startsWith("--")) throw new Error("missing value for --handoff");
+  return value;
+}
+
+/**
+ * The person pause a host prints in the launching conversation when nobody may
+ * be attached to its place (ADR-0032): the finding or failure, the handoff
+ * path and the exact resume command.
+ */
+export function personPauseLines({ kind, label, finding, failure, handoffPath, resumeCommand, reason }) {
+  if (kind !== "grill" && kind !== "wake") return [];
+  const tool = kind === "grill" ? "open-grill-session" : "open-wake-session";
+  const lines = [];
+  if (reason) lines.push(`${tool}: ${reason}`);
+  lines.push(`${tool}: paused ${label} for the person`);
+  lines.push(`${tool}: ${kind === "grill" ? "finding" : "failure"}:`);
+  lines.push(kind === "grill" ? finding : failure);
+  lines.push(
+    `${tool}: handoff: ${handoffPath || `none named in the ${kind === "grill" ? "re-entry prompt" : "resume command"}`}`
+  );
+  lines.push(`${tool}: resume with this exact command:`);
+  lines.push(resumeCommand);
+  return lines;
+}
+
 /**
  * Classify a foreground process by its argv (ADR-0025): a bare shell has no
  * argument and no agent; a launch script is a shell running one; an agent is

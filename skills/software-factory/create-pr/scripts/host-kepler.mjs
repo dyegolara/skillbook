@@ -639,6 +639,7 @@ export const host = Object.freeze({
     }
   },
   resultLine: keplerResultLine,
+  pauseLines: () => [],
 });
 
 /**

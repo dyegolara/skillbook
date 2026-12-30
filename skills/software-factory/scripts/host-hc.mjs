@@ -356,4 +356,5 @@ export const host = Object.freeze({
   reachPlace: () => null,
   placeEnv: hcPlaceEnv,
   resultLine: (tool, result) => hcResultLine(tool, result),
+  pauseLines: () => [],
 });

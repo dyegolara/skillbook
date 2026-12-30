@@ -3,16 +3,17 @@ import assert from "node:assert/strict";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { DEFAULTS, providerAgent } from "./env-defaults.mjs";
-import { failureLines } from "./host-place.mjs";
+import { extractHandoffPath, failureLines } from "./host-place.mjs";
 import {
   KEPLER_ADAPTERS,
   NO_KEPLER_ADAPTER,
   grillPin,
   keplerAdapterId,
 } from "./host-kepler.mjs";
-import { missingProviderError } from "./chain-wrapper.mjs";
-import { buildPauseLines, main, withRunPinContext } from "./open-grill-session.mjs";
+import { missingProviderError, runPinEnvironment, shellQuote } from "./chain-wrapper.mjs";
+import { buildPauseLines, extractGrillHandoffPath, main, withRunPinContext } from "./open-grill-session.mjs";
 
 // The grill's default pin, read from the defaults module — no pin literals.
 const GRILL_DEFAULTS = DEFAULTS.stages.GRILL;
@@ -440,6 +441,86 @@ test("a missing Kepler data dir falls back to the pause with the read error's me
   } finally {
     rmSync(dataDir, { recursive: true, force: true });
   }
+});
+
+// --- person pause on hosts whose place nobody may be attached to ---
+
+test("the shared handoff extractor reads the handoff doc path from a prompt", () => {
+  assert.equal(
+    extractHandoffPath("Re-enter: Read the handoff doc at /tmp/handoff-55.md and the review report."),
+    "/tmp/handoff-55.md"
+  );
+  assert.equal(extractGrillHandoffPath("Re-enter: Read the handoff doc at /tmp/grill-55.md, then resume."), "/tmp/grill-55.md");
+  assert.equal(extractHandoffPath("Re-enter: read the review report only."), null);
+});
+
+test("on the none host the grill pause prints the finding, handoff path and exact resume command", async () => {
+  const prompt =
+    "Re-enter the grill for spec #55: read skills/software-factory/grill-with-spec/SKILL.md. Read the handoff doc at /tmp/handoff-55.md and the review report at /r/review.md.";
+  const env = { ...GRILL_ENV, SKILLBOOK_HOST: "none" };
+  const lines = [];
+  const result = await main(["55", prompt], {
+    env,
+    worktreePath: "/work/tree",
+    write: (line) => lines.push(line),
+  });
+
+  assert.equal(result.path, "pause");
+  assert.deepEqual(lines.slice(0, 5), [
+    "open-grill-session: no multiplexer is hosting this conversation",
+    "open-grill-session: paused chain #55: grill-with-spec for the person",
+    "open-grill-session: finding:",
+    prompt,
+    "open-grill-session: handoff: /tmp/handoff-55.md",
+  ]);
+  assert.equal(lines[5], "open-grill-session: resume with this exact command:");
+  const script = fileURLToPath(new URL("./open-grill-session.mjs", import.meta.url));
+  const assignments = Object.entries(runPinEnvironment(env))
+    .map(([name, value]) => `${name}=${shellQuote(value)}`)
+    .join(" ");
+  assert.equal(lines[6], `cd ${shellQuote("/work/tree")} && export ${assignments} && node ${shellQuote(script)} 55 ${shellQuote(prompt)}`);
+  assert.equal(lines.length, 7);
+});
+
+test("on the none host without a handoff doc the grill pause says so honestly", async () => {
+  const lines = [];
+  await main(["55", RE_ENTRY_PROMPT], {
+    env: { ...GRILL_ENV, SKILLBOOK_HOST: "none" },
+    worktreePath: "/work/tree",
+    write: (line) => lines.push(line),
+  });
+  assert.ok(lines.includes("open-grill-session: handoff: none named in the re-entry prompt"));
+});
+
+test("the grill pause accepts an explicit --handoff override", async () => {
+  const lines = [];
+  await main(["55", RE_ENTRY_PROMPT, "--handoff", "/tmp/explicit-handoff.md"], {
+    env: { ...GRILL_ENV, SKILLBOOK_HOST: "none" },
+    worktreePath: "/work/tree",
+    write: (line) => lines.push(line),
+  });
+  assert.ok(lines.includes("open-grill-session: handoff: /tmp/explicit-handoff.md"));
+});
+
+test("on hc the grill prints only its existing result line and no person pause", async () => {
+  const lines = [];
+  const hcRunner = async (argv) => {
+    if (argv[0] === "get" && argv[1] === "t-host") {
+      return { status: 0, stdout: JSON.stringify({ labels: { "herdr.space": "space-1" } }) };
+    }
+    if (argv[0] === "get") return { status: 3, stdout: "", stderr: "not_found" };
+    if (argv[0] === "ls") return { status: 0, stdout: JSON.stringify({ terminals: [] }) };
+    if (argv[0] === "run") return { status: 0, stdout: JSON.stringify({ address: "t-grill" }) };
+    return { status: 0, stdout: "{}" };
+  };
+  const result = await main(["55", RE_ENTRY_PROMPT], {
+    env: { ...GRILL_ENV, SKILLBOOK_HOST: "hc", HC_TERMINAL_ID: "t-host" },
+    hcRunner,
+    worktreePath: "/work/tree",
+    write: (line) => lines.push(line),
+  });
+  assert.equal(result.path, "hc");
+  assert.deepEqual(lines, ["open-grill-session: opened chain #55: grill-with-spec in hc terminal t-grill"]);
 });
 
 // --- non-connection failures are hard errors ---

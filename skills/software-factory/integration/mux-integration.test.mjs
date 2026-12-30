@@ -429,8 +429,10 @@ describe("mux integration", { concurrency: 1 }, () => {
           const text = stripAnsi(await observer.placeText(launched));
           assert.deepEqual(operator.hits(), []);
           assert.match(text, /FAILED: chain #359 dev-flow gave up/);
-          // The wake helper ran, found no host, and printed its fallback.
+          // The wake helper ran, found no host, and printed its person pause.
           assert.match(text, /open-wake-session: no multiplexer is hosting this conversation/);
+          assert.match(text, /open-wake-session: handoff: none named in the resume command/);
+          assert.match(text, /open-wake-session: resume with this exact command:/);
           assert.equal(readdirSync(dumps).length, 1, "the stub agent ran once, for the stage");
           // The command the wrapper itself built and printed starts the stage again.
           await assertResumes(deliveredResumeCommand(text), worktreePath);

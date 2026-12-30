@@ -828,14 +828,36 @@ export async function runFlow(host, flowName, handoffPath) {
             deps: observer.deps,
           })
         );
+        const wakeText = observer.lines.join("\n");
+        if (host === "tmux" || host === "none") {
+          const failure =
+            "The chain parked: the dev-flow stage gave up on spec #359 — the chain tried the filled Provider slots in order, and the last failure stopped it.";
+          assert.ok(observer.lines.includes(failure), "the wake pause carries the failure");
+          assert.ok(observer.lines.includes("open-wake-session: handoff: none named in the resume command"));
+          assert.ok(observer.lines.includes("open-wake-session: resume with this exact command:"));
+          assert.ok(observer.lines.includes(resumeCommand), "the wake pause carries the exact resume command");
+        } else {
+          assert.ok(!wakeText.includes("resume with this exact command:"), `${host} gains no new wake pause`);
+        }
         if (host === "none") {
-          // No place to label: the observer sees the resume command printed.
+          // No place to label: the observer sees the pause with the reason and resume command printed.
           assert.equal(wake.path, "fallback");
-          assert.ok(observer.lines.includes(resumeCommand));
+          assert.ok(observer.lines.includes("open-wake-session: no multiplexer is hosting this conversation"));
         } else {
           assert.equal(await observer.placeLabel(wake), wakeLabel(spec, "dev-flow"));
-          if (host === "kepler") assert.ok(wake.sessionId);
-          if (host === "tmux") assert.equal(wake.path, "tmux");
+          if (host === "kepler") {
+            assert.ok(wake.sessionId);
+            assert.deepEqual(observer.lines, [
+              `open-wake-session: woke ${wakeLabel(spec, "dev-flow")} as Kepler session ${wake.sessionId}`,
+            ]);
+          }
+          if (host === "hc") assert.deepEqual(observer.lines, []);
+          if (host === "tmux") {
+            assert.equal(wake.path, "tmux");
+            assert.match(wakeText, /open-wake-session: woke chain #\d+: wake — dev-flow in tmux window /);
+            assert.match(wakeText, /attach with tmux attach -t /);
+            assert.ok(observer.lines.includes(resumeCommand), "the tmux wake place still opens with the pause");
+          }
         }
         // Run what the wake delivered, not the string it was given.
         const notice = host === "none" ? observer.lines.join("\n") : readFileSync(handoffPath, "utf8");
@@ -857,7 +879,32 @@ export async function runFlow(host, flowName, handoffPath) {
         if (host === "tmux") assert.equal(grill.path, "tmux");
         if (host === "none") {
           assert.equal(grill.path, "pause");
-          assert.ok(observer.lines.some((line) => line.includes(FIXTURE.reEntryPrompt)));
+          assert.ok(observer.lines.includes("open-grill-session: no multiplexer is hosting this conversation"));
+        }
+        const grillText = observer.lines.join("\n");
+        if (host === "tmux" || host === "none") {
+          assert.ok(observer.lines.includes(FIXTURE.reEntryPrompt), "the grill pause carries the finding");
+          assert.ok(observer.lines.includes("open-grill-session: handoff: none named in the re-entry prompt"));
+          assert.ok(observer.lines.includes("open-grill-session: resume with this exact command:"));
+          const resume = observer.lines[observer.lines.indexOf("open-grill-session: resume with this exact command:") + 1];
+          assert.ok(resume.includes("open-grill-session.mjs"), resume);
+          assert.ok(resume.includes(` ${spec} `), resume);
+          assert.ok(resume.includes(FIXTURE.reEntryPrompt), resume);
+        } else {
+          assert.ok(!grillText.includes("resume with this exact command:"), `${host} gains no new grill pause`);
+        }
+        if (host === "kepler") {
+          assert.deepEqual(observer.lines, [
+            `open-grill-session: opened ${stageLabel(spec, "grill-with-spec")} as Kepler session ${grill.sessionId}`,
+          ]);
+        }
+        if (host === "hc") {
+          assert.equal(observer.lines.length, 1, "hc keeps its single result line");
+          assert.match(observer.lines[0], /^open-grill-session: opened chain #\d+: grill-with-spec in hc terminal /);
+        }
+        if (host === "tmux") {
+          assert.match(grillText, /open-grill-session: opened chain #\d+: grill-with-spec in tmux window /);
+          assert.match(grillText, /attach with tmux attach -t /);
         }
         break;
       }
