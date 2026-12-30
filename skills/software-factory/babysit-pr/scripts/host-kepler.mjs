@@ -293,7 +293,7 @@ async function openKeplerPlace({
       spawnImpl: deps.spawnImpl,
       env: effectiveEnv,
     });
-    return { detached: true, kind: "nohup", ...detached, reason: reached.error.message, label };
+    return { kind: "nohup", ...detached, reason: reached.error.message, label };
   }
   const started = await requestJson(fetchImpl, `${reached.apiBase}/terminal/start`, {
     method: "POST",
