@@ -4,7 +4,8 @@ import { spawnSync } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { isolateEnv, ownTempRoot, waitForProcessesUnder } from "../harness/isolated_env.mjs";
+import { isolateEnv, ownTempRoot } from "../harness/isolated_env.mjs";
+import { stopTmuxServer } from "../harness/tmux-teardown.mjs";
 import { startFakeKeplerApi } from "../harness/fake_kepler_api.mjs";
 import { host as noneHost, noneStageLogsDir } from "./host-none.mjs";
 import { host as keplerHost } from "./host-kepler.mjs";
@@ -343,9 +344,7 @@ test("opening the status place on tmux opens a window whose loop prints the stat
     write: () => {},
   };
   t.after(async () => {
-    await tmuxExec(["kill-server"], { env }).catch(() => {});
-    await waitForProcessesUnder(wt.root);
-    wt.cleanup();
+    await stopTmuxServer(wt.root, env);
   });
   const result = await openStatusPlace({ spec: "55", deps });
   assert.equal(result.kind, "place");

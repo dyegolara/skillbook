@@ -32,8 +32,10 @@ import {
 } from "./harness/run_fixture.mjs";
 import { spawnGroup, startFakeKeplerApi } from "./harness/fake_kepler_api.mjs";
 import { isolateEnv, killProcessesUnder, ownTempRoot, processesUnder, waitForProcessesUnder } from "./harness/isolated_env.mjs";
+import { stopTmuxServer } from "./harness/tmux-teardown.mjs";
 import { writeExitStub, writeStubGrok } from "./harness/stub-grok.mjs";
 import { sleep } from "./scripts/host-place.mjs";
+import { tmuxExec, tmuxOnPath } from "./scripts/host-tmux.mjs";
 import { openStatusPlace } from "./scripts/open-status-place.mjs";
 import { startThrowawayHc } from "./integration/hc_lab.mjs";
 import { startFlowHost } from "./integration/flow_scenarios.mjs";
@@ -567,6 +569,73 @@ printf '%s\\n' ${target.pid}
   const elapsed = Date.now() - started;
   assert.ok(elapsed >= 300, `waited out the timeout before killing (${elapsed}ms)`);
   assert.deepEqual(await targetExit, [null, "SIGKILL"]);
+});
+
+test("stopTmuxServer kills the throwaway server, waits for processes under the root, then removes the root", { timeout: 30_000 }, async (t) => {
+  if (!tmuxOnPath(process.env)) {
+    t.skip("tmux binary not on PATH — tmux teardown tests skipped");
+    return;
+  }
+  const base = mkdtempSync(join(tmpdir(), "skillbook-tmux-stop-"));
+  const root = join(base, "root");
+  const tmuxDir = join(root, "tmp");
+  const worktree = join(root, "worktree");
+  for (const dir of [tmuxDir, worktree]) mkdirSync(dir, { recursive: true });
+  const env = isolateEnv({ PATH: process.env.PATH }, join(root, "home"));
+  env.TMUX_TMPDIR = tmuxDir;
+  const ready = join(base, "ready");
+  const sawRoot = join(base, "hup-saw-root");
+  t.after(() => {
+    killProcessesUnder(root);
+    rmSync(base, { recursive: true, force: true });
+  });
+  const script = `trap 'sleep 0.2; if [ -d "${root}" ]; then echo yes; else echo no; fi > "${sawRoot}"; exit 0' HUP; : > "${ready}"; while :; do sleep 0.05; done`;
+  const started = await tmuxExec(
+    ["new-session", "-d", "-s", "keeper", "-n", "keeper", "-c", worktree, "--", "bash", "-c", script],
+    { env }
+  );
+  assert.equal(started.status, 0, started.stderr);
+  await until(() => existsSync(ready));
+  assert.ok(existsSync(ready), "the pane process is waiting");
+
+  await stopTmuxServer(root, env);
+
+  assert.equal(readFileSync(sawRoot, "utf8").trim(), "yes", "the pane's HUP handler ran before the root was removed");
+  assert.deepEqual(processesUnder(root), []);
+  assert.equal(existsSync(root), false);
+  assert.notEqual((await tmuxExec(["list-sessions"], { env })).status, 0, "the throwaway server is gone");
+});
+
+test("stopTmuxServer tolerates a server that is already gone and waits for a process under the root", { timeout: 30_000 }, async (t) => {
+  if (!tmuxOnPath(process.env)) {
+    t.skip("tmux binary not on PATH — tmux teardown tests skipped");
+    return;
+  }
+  const root = mkdtempSync(join(tmpdir(), "skillbook-tmux-gone-"));
+  const tmuxDir = join(root, "tmp");
+  const worktree = join(root, "worktree");
+  for (const dir of [tmuxDir, worktree]) mkdirSync(dir, { recursive: true });
+  writeFileSync(join(worktree, "file"), "x");
+  const env = isolateEnv({ PATH: process.env.PATH }, join(root, "home"));
+  env.TMUX_TMPDIR = tmuxDir;
+  const stubborn = spawn("sleep", ["300"], { env: isolateEnv({ ...process.env, NAMED: root }), stdio: "ignore" });
+  const exited = once(stubborn, "exit");
+  t.after(() => {
+    try {
+      process.kill(stubborn.pid, "SIGKILL");
+    } catch {}
+    rmSync(root, { recursive: true, force: true });
+  });
+  await once(stubborn, "spawn");
+
+  await stopTmuxServer(root, env);
+
+  assert.deepEqual(processesUnder(root), []);
+  assert.deepEqual(await exited, [null, "SIGKILL"]);
+  assert.equal(existsSync(root), false);
+  // Stopping again with the server and root already gone is harmless.
+  await stopTmuxServer(root, env);
+  assert.equal(existsSync(root), false);
 });
 
 test("killing under a directory ends each process that names it, in argv or environment, and not the caller", { timeout: 30_000 }, async (t) => {
