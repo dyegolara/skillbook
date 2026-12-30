@@ -7,7 +7,7 @@
  * there and how to operate the chain in this environment, every stage's
  * filled Provider slots and Agent binaries on PATH, the packs the chain calls
  * and their install commands, whether the chain files folder is writable,
- * whether the issue tracker CLI works, and the per-stage permissions table
+ * whether the issue tracker read command works, and the per-stage permissions table
  * plus the Claude Code settings block. It exits non-zero and lists every
  * missing item when anything is missing.
  *
@@ -165,11 +165,14 @@ function firstLine(text) {
   return String(text ?? "").trim().split(/\r?\n/)[0] ?? "";
 }
 
-/** Check the issue tracker CLI with a non-mutating version query. */
+const TRACKER_COMMAND = ["issue", "list", "--limit", "1", "--json", "number"];
+
+/** Check the issue tracker with the read-only issue-list command the stages use. */
 export function checkIssueTracker({ env = process.env, cwd = process.cwd() } = {}) {
+  const command = `gh ${TRACKER_COMMAND.join(" ")}`;
   let ran;
   try {
-    ran = spawnSync("gh", ["--version"], { cwd, env, encoding: "utf8", timeout: 5000 });
+    ran = spawnSync("gh", TRACKER_COMMAND, { cwd, env, encoding: "utf8", timeout: 15000 });
   } catch (error) {
     return { ok: false, reason: error.message };
   }
@@ -181,10 +184,23 @@ export function checkIssueTracker({ env = process.env, cwd = process.cwd() } = {
     const detail = firstLine(ran.stderr) || firstLine(ran.stdout);
     return {
       ok: false,
-      reason: `gh --version exited ${ran.status}${detail ? `: ${detail}` : ""}`,
+      reason: `${command} exited ${ran.status}${detail ? `: ${detail}` : ""}`,
     };
   }
-  return { ok: true, version: firstLine(ran.stdout) || "gh CLI present" };
+  let issues;
+  try {
+    issues = JSON.parse(ran.stdout);
+  } catch {
+    issues = null;
+  }
+  if (!Array.isArray(issues)) {
+    const detail = firstLine(ran.stdout);
+    return {
+      ok: false,
+      reason: `${command} returned unusable output${detail ? `: ${detail}` : " (empty)"}`,
+    };
+  }
+  return { ok: true, command, count: issues.length };
 }
 
 function evaluateStages(env) {
@@ -222,7 +238,7 @@ function stageSlotLines(row) {
 /**
  * Run all checks and return the lines and the full missing list. Pure except
  * for the chain-files write probe (which cleans up), host detection probes
- * and the non-mutating issue tracker version query.
+ * and the read-only issue tracker command.
  */
 export async function runPreflight({ spec, deps = {} } = {}) {
   const env = deps.env ?? process.env;
@@ -331,7 +347,7 @@ export async function runPreflight({ spec, deps = {} } = {}) {
     `writable: ${chainFolder.writable ? "yes" : `no (${chainFolder.error})`}`,
     "",
     "-- issue tracker (gh):",
-    `gh: ${tracker.ok ? `working — ${tracker.version}` : `MISSING — ${tracker.reason}`}`,
+    `gh: ${tracker.ok ? `working — ${tracker.command} returned ${tracker.count} issue(s)` : `MISSING — ${tracker.reason}`}`,
     "",
     "-- permissions (headless Agent permissions cannot be checked by preflight; generated from permissions.mjs):",
     ...renderPermissionsTable().split("\n"),

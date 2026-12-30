@@ -7,6 +7,7 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  realpathSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
@@ -58,17 +59,22 @@ function writeFakeAgent(bin, binary, logPath) {
   );
 }
 
-function writeFakeGh(bin, logPath, { fail = false } = {}) {
-  if (fail) {
+function writeFakeGh(bin, logPath, mode = "ok") {
+  const log = `printf '%s|%s\\n' "$PWD" "$*" >> '${logPath}'\n`;
+  if (mode === "fail") {
     writeExecutable(
       join(bin, "gh"),
-      `#!/bin/sh\nprintf '%s\\n' "$*" >> '${logPath}'\nprintf '%s\\n' 'not logged in' >&2\nexit 1\n`
+      `#!/bin/sh\n${log}printf '%s\\n' 'not logged in' >&2\nexit 1\n`
     );
+    return;
+  }
+  if (mode === "unusable") {
+    writeExecutable(join(bin, "gh"), `#!/bin/sh\n${log}printf '%s\\n' 'not json'\nexit 0\n`);
     return;
   }
   writeExecutable(
     join(bin, "gh"),
-    `#!/bin/sh\nprintf '%s\\n' "$*" >> '${logPath}'\nif [ "$1" = "--version" ]; then\n  printf '%s\\n' 'gh version 2.80.0 (fake)'\n  exit 0\nfi\nexit 2\n`
+    `#!/bin/sh\n${log}if [ "$*" != "issue list --limit 1 --json number" ]; then\n  printf '%s\\n' "unexpected arguments: $*" >&2\n  exit 2\nfi\nprintf '%s\\n' '[]'\nexit 0\n`
   );
 }
 
@@ -97,8 +103,7 @@ function makeFixture(t, { gh = "ok", omitBinary = null } = {}) {
   for (const row of Object.values(AGENT_COMMANDS)) {
     if (row.binary !== omitBinary) writeFakeAgent(bin, row.binary, agentLog);
   }
-  if (gh === "ok") writeFakeGh(bin, ghLog);
-  if (gh === "fail") writeFakeGh(bin, ghLog, { fail: true });
+  if (gh !== "missing") writeFakeGh(bin, ghLog, gh);
 
   const env = {
     ...isolateEnv({ PATH: bin }, home),
@@ -170,13 +175,17 @@ test("a prepared environment passes preflight and prints every section", () => {
     assert.ok(pack.installCommand.includes(SKILLS_INSTALL_FLAGS));
   }
   assert.match(out, /-- chain files:\nfolder: .*\.scratch\/software-factory\nwritable: yes/);
-  assert.match(out, /gh: working.*gh version 2\.80\.0/);
+  assert.match(out, /gh: working — gh issue list --limit 1 --json number returned 0 issue\(s\)/);
   assert.ok(out.includes(renderPermissionsTable()));
   assert.ok(out.includes(renderClaudeCodeSettings()));
   assert.match(out, /Claude Code only/);
   assert.equal(existsSync(join(fx.worktree, ".scratch")), false, "the writable probe cleans up");
   assertNoAgentExecuted(fx);
-  assert.equal(readFileSync(fx.ghLog, "utf8").trim(), "--version", "gh runs only its non-mutating version check");
+  assert.equal(
+    readFileSync(fx.ghLog, "utf8").trim(),
+    `${realpathSync(fx.worktree)}|issue list --limit 1 --json number`,
+    "gh runs the read-only issue list command from the worktree"
+  );
 });
 
 test("missing Provider order is reported first and launch still hard-errors naming the variable", async () => {
@@ -270,7 +279,7 @@ test("an unwritable or uncreatable chain files folder is reported missing", () =
   assertNoAgentExecuted(fx);
 });
 
-test("missing or failing gh is reported; working gh is reported working", () => {
+test("missing, unauthenticated or failing gh is reported; working gh is reported working", () => {
   const missingGh = makeFixture(test, { gh: "missing" });
   const noGh = runPreflightCli(missingGh);
   assert.equal(noGh.status, 1);
@@ -282,8 +291,29 @@ test("missing or failing gh is reported; working gh is reported working", () => 
   const badGh = runPreflightCli(failingGh);
   assert.equal(badGh.status, 1);
   assert.match(badGh.stdout, /gh: MISSING/);
-  assert.ok(parseMissing(badGh.stdout).some((entry) => entry.includes("gh") && entry.includes("not logged in")));
+  assert.ok(
+    parseMissing(badGh.stdout).some(
+      (entry) =>
+        entry.includes("gh") &&
+        entry.includes("gh issue list --limit 1 --json number exited 1") &&
+        entry.includes("not logged in")
+    )
+  );
   assertNoAgentExecuted(failingGh);
+
+  const unusableGh = makeFixture(test, { gh: "unusable" });
+  const badOutput = runPreflightCli(unusableGh);
+  assert.equal(badOutput.status, 1);
+  assert.match(badOutput.stdout, /gh: MISSING/);
+  assert.ok(
+    parseMissing(badOutput.stdout).some(
+      (entry) =>
+        entry.includes("gh") &&
+        entry.includes("returned unusable output") &&
+        entry.includes("not json")
+    )
+  );
+  assertNoAgentExecuted(unusableGh);
 });
 
 test("host forced and auto-detected reasons are printed; unknown and unusable forced hosts fail", () => {
