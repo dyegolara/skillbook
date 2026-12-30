@@ -3,8 +3,7 @@
  * adapter ids live only here; the helpers call the contract and name no host.
  */
 import { spawn } from "node:child_process";
-import { mkdirSync, readFileSync } from "node:fs";
-import { homedir } from "node:os";
+import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { chainFilesDir } from "./chain-files.mjs";
 import {
@@ -17,11 +16,18 @@ import {
   specNumber,
 } from "./chain-wrapper.mjs";
 import { isShellSafeToken, resolveEffort, resolveModel, resolveProviderSlots } from "./env-defaults.mjs";
+import {
+  KEPLER_API_BASE_ENV,
+  KEPLER_DATA_DIR,
+  isConnectionError,
+  keplerFilesReadable,
+  normalizeIdFlags,
+  reachApi,
+  readKeplerApiBase,
+  requestJson,
+} from "./kepler-ids.mjs";
 import { readTerminalPlaceText } from "./kepler-ws-place-text.mjs";
-
-export const KEPLER_DATA_DIR = join(homedir(), ".kepler-server", "data");
-
-const KEPLER_API_BASE_ENV = "SKILLBOOK_KEPLER_API_BASE";
+import { failedStagesFromPlaces } from "./host-place.mjs";
 
 /**
  * The one no-Kepler-adapter error code: the grill's route reads it to take
@@ -46,216 +52,13 @@ export const KEPLER_ADAPTERS = Object.freeze({
  */
 export function keplerAdapterId(agent, consequence) {
   const adapterId = KEPLER_ADAPTERS[agent];
-  if (adapterId === undefined) throw Object.assign(new Error(`${agent} has no Kepler adapter — ${consequence}`), { code: NO_KEPLER_ADAPTER });
+  if (adapterId === undefined) {
+    throw Object.assign(
+      new Error(`${agent} has no Kepler adapter — ${consequence}`),
+      { code: NO_KEPLER_ADAPTER }
+    );
+  }
   return adapterId;
-}
-
-export function readKeplerApiBase({ dataDir = KEPLER_DATA_DIR } = {}) {
-  const host = readFileSync(join(dataDir, "server.host"), "utf8").trim();
-  const port = readFileSync(join(dataDir, "server.port"), "utf8").trim();
-  if (host === "" || port === "") throw new Error(`Kepler server host/port missing in ${dataDir}`);
-  return `http://${host}:${port}`;
-}
-
-function keplerFilesReadable(dataDir = KEPLER_DATA_DIR) {
-  try {
-    const host = readFileSync(join(dataDir, "server.host"), "utf8").trim();
-    const port = readFileSync(join(dataDir, "server.port"), "utf8").trim();
-    return host !== "" && port !== "";
-  } catch {
-    return false;
-  }
-}
-
-const CHAIN_LABEL = /^chain #\d+: /;
-const ID_FLAG_HINT = "--repo-id/--worktree-id/--task-id";
-
-// The bootstrap flags, and the one place the three field names are spelled:
-// `toIdFlags` reads them from this table to construct the named triple.
-const ID_FIELD_BY_FLAG = {
-  "--repo-id": "repoId",
-  "--worktree-id": "worktreeId",
-  "--task-id": "taskId",
-};
-
-/**
- * The bootstrap flags as given: the three named fields travel together, so
- * each is `undefined` only when no flags were passed at all.
- *
- * @typedef {Object} IdFlags
- * @property {string|undefined} repoId
- * @property {string|undefined} worktreeId
- * @property {string|undefined} taskId
- */
-
-/**
- * The repo/worktree/task id triple identifying the task a stage acts on.
- * Every triple is built by `toIdFlags`; a resolved triple is fully populated
- * before any launch.
- *
- * @typedef {Object} TaskIds
- * @property {string} repoId
- * @property {string} worktreeId
- * @property {string} taskId
- */
-
-/**
- * Construct the named triple from a bootstrap flags object or an anchor
- * terminal entry: exactly the three fields, strangers discarded. A missing
- * field stays `undefined`.
- *
- * @param {IdFlags|TaskIds|Object} source
- * @returns {IdFlags}
- */
-function toIdFlags(source) {
-  return Object.fromEntries(Object.values(ID_FIELD_BY_FLAG).map((field) => [field, source?.[field]]));
-}
-
-/**
- * The 0-or-3 rule: all three bootstrap flags together, or none. A partial
- * set is a hard usage error. `parseIdFlags` and `resolveIds` share this one
- * guard, so the rule and its message live in one place.
- *
- * @param {IdFlags} ids
- */
-function assertCompleteIdFlags(ids) {
-  const present = Object.values(ids).filter((value) => value !== undefined);
-  if (present.length !== 0 && present.length !== 3) throw new Error(`id flags must be given together: ${ID_FLAG_HINT}`);
-}
-
-function normalizeIdFlags(flags) {
-  if (flags === undefined || flags === null) return toIdFlags({});
-  if (Array.isArray(flags)) return parseIdFlags(flags);
-  const ids = toIdFlags(flags);
-  assertCompleteIdFlags(ids);
-  return ids;
-}
-
-/**
- * Pick the terminal whose repo/worktree/task ids the new terminal reuses.
- * When a spec is supplied, prefer only its matching chain terminal and never
- * reuse a differently labeled chain; otherwise preserve the worktree fallback.
- * Returns the chosen entry or null.
- */
-export function pickAnchor(terminals, worktreePath, spec) {
-  const onWorktree = (terminals ?? []).filter((entry) => entry && entry.worktreePath === worktreePath);
-  if (spec !== undefined && spec !== null) {
-    const expected = `chain #${specNumber(spec)}: `;
-    const chain = onWorktree.find((entry) => String(entry.label ?? "").startsWith(expected));
-    if (chain) return chain;
-    if (onWorktree.some((entry) => CHAIN_LABEL.test(String(entry.label ?? "")))) return null;
-    return onWorktree[0] ?? null;
-  }
-  const chain = onWorktree.find((entry) => CHAIN_LABEL.test(String(entry.label ?? "")));
-  return chain ?? onWorktree[0] ?? null;
-}
-
-/**
- * Parse the fresh-run bootstrap ids from argv. All three flags together or
- * none: a partial set is a hard usage error. Returns an `IdFlags` value with
- * the three keys present — undefined when no flags were given.
- *
- * @returns {IdFlags}
- */
-export function parseIdFlags(argv = []) {
-  const flags = {};
-  for (let i = 0; i < argv.length; i += 1) {
-    const field = ID_FIELD_BY_FLAG[argv[i]];
-    if (!field) continue;
-    const value = argv[i + 1];
-    if (value === undefined || value.startsWith("--")) {
-      throw new Error(`missing value for ${argv[i]}`);
-    }
-    if (flags[field] !== undefined) {
-      throw new Error(`duplicate ${argv[i]}`);
-    }
-    flags[field] = value;
-    i += 1;
-  }
-  const ids = toIdFlags(flags);
-  assertCompleteIdFlags(ids);
-  return ids;
-}
-
-/** A failure to reach the terminal API at the connection level. */
-export class ConnectionError extends Error {
-  constructor(message, options) {
-    super(message, options);
-    this.name = "ConnectionError";
-    this.code = "TERMINAL_API_UNREACHABLE";
-  }
-}
-
-export function isConnectionError(error) {
-  return error?.code === "TERMINAL_API_UNREACHABLE";
-}
-
-export async function requestJson(fetchImpl, url, init) {
-  let response;
-  try {
-    response = await fetchImpl(url, init);
-  } catch (cause) {
-    throw new ConnectionError(cause?.message ?? String(cause), { cause });
-  }
-  if (!response.ok) throw new Error(`${init?.method ?? "GET"} ${url} -> HTTP ${response.status}`);
-  let text;
-  try {
-    text = await response.text();
-  } catch (cause) {
-    throw new ConnectionError(cause?.message ?? String(cause), { cause });
-  }
-  return text === "" ? null : JSON.parse(text);
-}
-
-/**
- * Resolve the repo/worktree/task ids: explicit flags win, otherwise derive
- * them from an anchor terminal on the worktree. Throws a clear error when
- * neither yields ids. Connection-level failures are tagged so callers can
- * classify them; every other failure is a hard error.
- *
- * @param {{ apiBase: string, fetchImpl?: typeof fetch, worktreePath: string, flags?: IdFlags, spec?: string|number }} options
- * @returns {Promise<TaskIds>}
- */
-export async function resolveIds({ apiBase, fetchImpl = fetch, worktreePath, flags = {}, spec }) {
-  const explicit = normalizeIdFlags(flags);
-  if (Object.values(explicit).some((value) => value !== undefined)) return explicit;
-
-  const terminals = await requestJson(fetchImpl, `${apiBase}/terminal/list`);
-  const anchor = pickAnchor(terminals, worktreePath, spec);
-  if (!anchor) throw new Error(`no terminal${spec === undefined ? "" : ` matching spec #${spec}`} on ${worktreePath} and no ${ID_FLAG_HINT} flags — cannot derive ids`);
-  // The anchor is an external `GET /terminal/list` entry: construct it like
-  // every other triple.
-  return toIdFlags(anchor);
-}
-
-/**
- * Reach the API: resolve the base location, then the ids, classifying only
- * connection-level failures. Returns `{ ok: true, apiBase, ids }` on the
- * resolved path, or `{ ok: false, error }` when the API is unreachable — the
- * caller maps that to its own fallback. A reachable API with a bad response
- * (HTTP error, malformed body, anchorless hard error) is a hard error and
- * propagates, so no caller degrades silently against a live server.
- *
- * @param {{ apiBase?: string, dataDir?: string, fetchImpl?: typeof fetch, worktreePath: string, flags?: IdFlags, spec?: string|number }} options
- * @returns {Promise<{ ok: true, apiBase: string, ids: TaskIds } | { ok: false, error: Error }>}
- */
-export async function reachApi({ apiBase, dataDir, fetchImpl = fetch, worktreePath, flags, spec }) {
-  let resolvedBase;
-  try {
-    resolvedBase = apiBase ?? readKeplerApiBase({ dataDir });
-  } catch (error) {
-    return { ok: false, error }; // the API location is unknown: connection-level
-  }
-
-  let ids;
-  try {
-    ids = await resolveIds({ apiBase: resolvedBase, fetchImpl, worktreePath, flags, spec });
-  } catch (error) {
-    if (!isConnectionError(error)) throw error; // reachable API, bad response: hard error
-    return { ok: false, error };
-  }
-
-  return { ok: true, apiBase: resolvedBase, ids };
 }
 
 /**
@@ -327,6 +130,7 @@ export async function runSessionHelper({
   fallbackExtra = {},
 }) {
   const { fetchImpl = fetch, worktreePath = process.cwd() } = deps;
+  const env = deps.env ?? process.env;
   const fallback = (error) => ({ path: fallbackPath, label, reason: error.message, ...fallbackExtra });
   const reached = await reachApi({
     apiBase: deps.apiBase,
@@ -334,6 +138,7 @@ export async function runSessionHelper({
     fetchImpl,
     worktreePath,
     flags: normalizeIdFlags(flags),
+    env,
   });
   if (!reached.ok) return fallback(reached.error);
   const { apiBase, ids } = reached;
@@ -451,11 +256,12 @@ async function openKeplerPlace({
   existing,
   relaunch = false,
   worktreePath = process.cwd(),
-  env = process.env,
+  env,
   deps = {},
 }) {
   const normalizedFlags = normalizeIdFlags(flags);
   const fetchImpl = deps.fetchImpl ?? fetch;
+  const effectiveEnv = env ?? deps.env ?? process.env;
   if (existing) {
     const apiBase = keplerApiBaseFor(deps);
     return {
@@ -474,10 +280,17 @@ async function openKeplerPlace({
     worktreePath,
     flags: normalizedFlags,
     spec,
+    env: effectiveEnv,
   });
   if (!reached.ok) {
     if (relaunch || kind === "status") throw reached.error;
-    const detached = launchDetached({ stage, pointers, worktreePath, spawnImpl: deps.spawnImpl, env });
+    const detached = launchDetached({
+      stage,
+      pointers,
+      worktreePath,
+      spawnImpl: deps.spawnImpl,
+      env: effectiveEnv,
+    });
     return { detached: true, path: "nohup", ...detached, reason: reached.error.message, label };
   }
   const started = await requestJson(fetchImpl, `${reached.apiBase}/terminal/start`, {
@@ -553,13 +366,19 @@ async function openKeplerAgent({
   resumeCommand,
   flags,
   worktreePath = process.cwd(),
-  env = process.env,
+  env,
   deps = {},
 }) {
-  const contextDeps = { ...deps, fetchImpl: deps.fetchImpl ?? fetch, worktreePath };
+  const effectiveEnv = env ?? deps.env ?? process.env;
+  const contextDeps = {
+    ...deps,
+    env: effectiveEnv,
+    fetchImpl: deps.fetchImpl ?? fetch,
+    worktreePath,
+  };
   if (kind === "grill") {
     try {
-      grillPin(env);
+      grillPin(effectiveEnv);
     } catch (error) {
       if (error.code !== NO_KEPLER_ADAPTER) throw error;
       return { path: "pause", label, reason: error.message };
@@ -570,7 +389,7 @@ async function openKeplerAgent({
       flags,
       deps: contextDeps,
       fallbackPath: "pause",
-      create: (context) => createGrillSession({ ...context, env }),
+      create: (context) => createGrillSession({ ...context, env: effectiveEnv }),
     });
   }
   const adapterId = keplerAdapterId(agent, "the wake cannot open a session for that Provider");
@@ -620,6 +439,7 @@ export const host = Object.freeze({
   close: closeKeplerPlace,
   findPlaceByLabel: findKeplerPlaceByLabel,
   listPlaces: listKeplerPlaces,
+  failedStages: (options) => failedStagesFromPlaces({ ...options, host }),
   freeFinishedPlaceName: ({ label }) => label,
   openAgent: openKeplerAgent,
   reachPlace: () => null,

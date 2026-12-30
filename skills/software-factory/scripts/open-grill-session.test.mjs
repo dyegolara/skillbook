@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { DEFAULTS, providerAgent } from "./env-defaults.mjs";
-import { extractHandoffPath, failureLines } from "./host-place.mjs";
+import { extractHandoffPath, failureLines } from "./host-shared.mjs";
 import {
   KEPLER_ADAPTERS,
   NO_KEPLER_ADAPTER,
@@ -363,6 +363,35 @@ test("a reachable API with no anchor and no flags is a hard error — no pause f
   assert.equal(calls.length, 1);
 });
 
+test("a fresh Kepler grill resolves ids from KEPLER_SESSION_ID with no anchor", async () => {
+  const { fetchImpl, calls } = mockAgentApi({
+    terminals: [],
+    sessionsList: [
+      {
+        id: "sess-fresh",
+        worktreePath: "/work/tree",
+        repoId: "r",
+        worktreeId: "w",
+        taskId: "t",
+      },
+    ],
+  });
+  const result = await main(["55", RE_ENTRY_PROMPT], {
+    env: { ...GRILL_ENV, KEPLER_SESSION_ID: "sess-fresh" },
+    apiBase: "http://api.test",
+    fetchImpl,
+    worktreePath: "/work/tree",
+    write: () => {},
+  });
+  assert.equal(result.path, "api");
+  assert.ok(calls.some((call) => call.method === "GET" && call.url.endsWith("/agent/sessions")));
+  const create = calls.find((call) => call.method === "POST" && call.url.endsWith("/agent/sessions"));
+  assert.deepEqual(
+    { repoId: create.body.repoId, worktreeId: create.body.worktreeId, taskId: create.body.taskId },
+    { repoId: "r", worktreeId: "w", taskId: "t" }
+  );
+});
+
 // --- connection-level fallback only ---
 
 test("a connection-level failure resolving ids falls back to the pause and preserves error.message", async () => {
@@ -644,7 +673,7 @@ function errorResponse(status) {
   return { ok: false, status, text: async () => "" };
 }
 
-function mockAgentApi({ terminals = [], sessionId = "sess-new", handlers = {} } = {}) {
+function mockAgentApi({ terminals = [], sessionsList = [], sessionId = "sess-new", handlers = {} } = {}) {
   const calls = [];
   const fetchImpl = async (url, init = {}) => {
     const method = init.method ?? "GET";
@@ -652,6 +681,9 @@ function mockAgentApi({ terminals = [], sessionId = "sess-new", handlers = {} } 
     calls.push(call);
     if (method === "GET" && url.endsWith("/terminal/list")) {
       return handlers.list ? handlers.list(call) : okResponse(terminals);
+    }
+    if (method === "GET" && url.endsWith("/agent/sessions")) {
+      return handlers.sessionsList ? handlers.sessionsList(call) : okResponse(sessionsList);
     }
     if (method === "POST" && url.endsWith("/agent/sessions")) {
       return handlers.sessions ? handlers.sessions(call) : okResponse({ sessionId });

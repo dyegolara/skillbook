@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { buildWakePrompt, main, parseOutcomeFlag, wakeLabel } from "./open-wake-session.mjs";
 import { KEPLER_ADAPTERS } from "./host-kepler.mjs";
-import { failureLines } from "./host-place.mjs";
+import { failureLines } from "./host-shared.mjs";
 import { DEFAULTS } from "./env-defaults.mjs";
 import { CHAIN_OUTCOMES, GIVE_UP_ROUTES } from "./chain-wrapper.mjs";
 
@@ -409,6 +409,38 @@ test("a reachable API with no anchor and no flags is a hard error — no fallbac
   assert.equal(calls.length, 1);
 });
 
+test("a fresh Kepler wake resolves ids from KEPLER_SESSION_ID with no anchor", async () => {
+  const { fetchImpl, calls } = mockAgentApi({
+    terminals: [],
+    sessionsList: [
+      {
+        id: "sess-fresh",
+        worktreePath: "/work/tree",
+        repoId: "r",
+        worktreeId: "w",
+        taskId: "t",
+      },
+    ],
+  });
+  const result = await main(
+    ["dev-flow", "55", RESUME_COMMAND, "--agent", "pi", "--outcome", SLOT_STEP],
+    {
+      env: { KEPLER_SESSION_ID: "sess-fresh" },
+      apiBase: "http://api.test",
+      fetchImpl,
+      worktreePath: "/work/tree",
+      write: () => {},
+    }
+  );
+  assert.equal(result.path, "api");
+  assert.ok(calls.some((call) => call.method === "GET" && call.url.endsWith("/agent/sessions")));
+  const create = calls.find((call) => call.method === "POST" && call.url.endsWith("/agent/sessions"));
+  assert.deepEqual(
+    { repoId: create.body.repoId, worktreeId: create.body.worktreeId, taskId: create.body.taskId },
+    { repoId: "r", worktreeId: "w", taskId: "t" }
+  );
+});
+
 // --- non-connection failures are hard errors ---
 
 test("an HTTP error creating the session is a hard error — no fallback", async () => {
@@ -677,7 +709,7 @@ function errorResponse(status) {
   return { ok: false, status, text: async () => "" };
 }
 
-function mockAgentApi({ terminals = [], sessionId = "sess-wake", handlers = {} } = {}) {
+function mockAgentApi({ terminals = [], sessionsList = [], sessionId = "sess-wake", handlers = {} } = {}) {
   const calls = [];
   const fetchImpl = async (url, init = {}) => {
     const method = init.method ?? "GET";
@@ -685,6 +717,9 @@ function mockAgentApi({ terminals = [], sessionId = "sess-wake", handlers = {} }
     calls.push(call);
     if (method === "GET" && url.endsWith("/terminal/list")) {
       return handlers.list ? handlers.list(call) : okResponse(terminals);
+    }
+    if (method === "GET" && url.endsWith("/agent/sessions")) {
+      return handlers.sessionsList ? handlers.sessionsList(call) : okResponse(sessionsList);
     }
     if (method === "POST" && url.endsWith("/agent/sessions")) {
       return handlers.sessions ? handlers.sessions(call) : okResponse({ sessionId });

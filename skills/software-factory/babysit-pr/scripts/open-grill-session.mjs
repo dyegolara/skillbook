@@ -15,7 +15,7 @@
 import { fileURLToPath } from "node:url";
 import { runPinEnvironment, shellQuote, stageLabel } from "./chain-wrapper.mjs";
 import { chooseHost } from "./host-registry.mjs";
-import { extractHandoffPath, parseHandoffFlag, runSessionCli } from "./host-place.mjs";
+import { emitPauseLines, extractHandoffPath, parseHandoffFlag, runSessionCli } from "./host-shared.mjs";
 
 /** Handoff path embedded in a decision-forcing re-entry prompt, if present. */
 export function extractGrillHandoffPath(prompt) {
@@ -129,17 +129,15 @@ export async function openGrillSession({ spec, prompt, flags, deps = {} }) {
       env,
     })) ?? [];
   if (result?.path === "pause") {
-    if (pauseLines.length > 0) {
-      for (const line of pauseLines) write(line);
-    } else {
-      for (const line of buildPauseLines({
+    emitPauseLines({
+      write,
+      pauseLines,
+      fallbackLines: buildPauseLines({
         label: result.label ?? label,
         prompt: reEntryPrompt,
         reason: result.reason,
-      })) {
-        write(line);
-      }
-    }
+      }),
+    });
   } else {
     for (const line of host.resultLine("open-grill-session", result) ?? []) write(line);
     for (const line of pauseLines) write(line);

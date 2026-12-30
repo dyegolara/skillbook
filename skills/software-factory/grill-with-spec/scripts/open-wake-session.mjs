@@ -16,7 +16,7 @@ import { GIVE_UP_ROUTES, stageLabel } from "./chain-wrapper.mjs";
 import { AGENTS } from "./agent-commands.mjs";
 import { stageKey } from "./env-defaults.mjs";
 import { chooseHost } from "./host-registry.mjs";
-import { extractHandoffPath, parseHandoffFlag, runSessionCli } from "./host-place.mjs";
+import { emitPauseLines, extractHandoffPath, parseHandoffFlag, runSessionCli } from "./host-shared.mjs";
 
 /** The session label: the chain spec plus the failed stage, not another stage's name. */
 export function wakeLabel(spec, stage) {
@@ -146,13 +146,14 @@ export async function openWakeSession({ stage, spec, resumeCommand, agent, route
       env,
     })) ?? [];
   if (fallback) {
-    if (pauseLines.length > 0) {
-      for (const line of pauseLines) write(line);
-    } else {
-      for (const line of buildWakeFallbackLines({ reason: fallback.reason, resumeCommand: fallback.resumeCommand })) {
-        write(line);
-      }
-    }
+    emitPauseLines({
+      write,
+      pauseLines,
+      fallbackLines: buildWakeFallbackLines({
+        reason: fallback.reason,
+        resumeCommand: fallback.resumeCommand,
+      }),
+    });
     return fallback;
   }
   for (const line of host.resultLine("open-wake-session", result) ?? []) write(line);

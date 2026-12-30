@@ -89,10 +89,12 @@
  *      applies the written body with `gh pr edit … --body-file`; draft runs
  *      that edit before `gh pr ready`; the ready path must not skip the edit.
  *  18. environment docs and host-name leaks (spec #444, ADR-0032): a
- *      multiplexer name (hc, Kepler, tmux) appears only in its host module,
- *      the registry, the guide/host notes under docs/**, tests, and historical
+ *      multiplexer name derived from the registry's host imports appears only
+ *      in its host module, the registry, its host-owned `<name>-*` support
+ *      modules, the guide/host notes under docs/**, tests, and historical
  *      records outside the pack — never in a stage skill, the pack README,
- *      GLOSSARY.md or a helper; every stage skill carries the same short
+ *      GLOSSARY.md or a helper; the registry's host modules are checked as
+ *      packaged helpers too; every stage skill carries the same short
  *      "## Where you run" section pointing to preflight.mjs; the environment
  *      guide exists with one section per environment, the three pack install
  *      commands, the minimum variables, detection order, tmux session/attach
@@ -144,8 +146,10 @@ export const PACKAGED_HELPERS = [
   "chain-files.mjs",
   "host-registry.mjs",
   "host-place.mjs",
+  "host-shared.mjs",
   "host-kepler.mjs",
-  // host-kepler.mjs imports the /ws place-text reader from beside itself.
+  // host-kepler.mjs imports the id/HTTP and /ws place-text readers beside itself.
+  "kepler-ids.mjs",
   "kepler-ws-place-text.mjs",
   "host-hc.mjs",
   "host-tmux.mjs",
@@ -788,7 +792,7 @@ function checkLaunchSnippets(problems, label, text, skill, launchStages) {
 }
 
 function checkPackagedHelpers(problems, packDir, skill, text) {
-  const helpers = [...PACKAGED_HELPERS];
+  const helpers = [...new Set([...PACKAGED_HELPERS, ...registryHostModuleFiles(packDir)])];
   if (GRILL_ROUTE_SKILLS.includes(skill)) helpers.push("open-grill-session.mjs");
   if (PR_STATUS_SKILLS.includes(skill)) helpers.push("pr-status.mjs");
   if (LIST_SHORTCUTS_SKILLS.includes(skill)) helpers.push(...LIST_SHORTCUTS_HELPERS);
@@ -951,7 +955,8 @@ function checkGrillMechanism(problems, packDir) {
   if (text.includes("GRILL_PIN")) {
     problems.push(`${GRILL_HELPER_FILE}: still carries the GRILL_PIN literal table`);
   }
-  if (/from\s+"\.\/host-(?:hc|kepler|none)\.mjs"/.test(text)) {
+  const hostImport = directHostImportPattern(packDir);
+  if (hostImport?.test(text)) {
     problems.push(`${GRILL_HELPER_FILE}: names a host module directly instead of the registry`);
   }
   const keplerPath = join(packDir, "scripts", "host-kepler.mjs");
@@ -1613,14 +1618,61 @@ function checkCreatePrFinishBody(problems, packDir) {
   }
 }
 
-const MULTIPLEXER_NAME = /\b(?:hc|kepler|tmux)\b/i;
-const MULTIPLEXER_HOST_FILES = new Set([
-  "host-hc.mjs",
-  "host-kepler.mjs",
-  "host-tmux.mjs",
-  "kepler-ws-place-text.mjs",
-  "host-registry.mjs",
-]);
+/** The host module files the registry imports (its host entries). */
+function registryHostModuleFiles(packDir) {
+  const path = join(packDir, "scripts", "host-registry.mjs");
+  if (!existsSync(path)) return [];
+  return registryHostModulesFromText(readFileSync(path, "utf8"));
+}
+
+function registryHostModulesFromText(text) {
+  const files = new Set();
+  for (const match of String(text).matchAll(/from\s+["']\.\/(host-[a-z0-9-]+\.mjs)["']/gi)) {
+    files.add(match[1]);
+  }
+  return [...files];
+}
+
+function escapeRegExp(value) {
+  return String(value).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+function directHostImportPattern(packDir) {
+  const files = registryHostModuleFiles(packDir);
+  if (files.length === 0) return null;
+  return new RegExp(`from\\s+["']\\.\\/(?:${files.map(escapeRegExp).join("|")})["']`);
+}
+
+/**
+ * The multiplexer host names and the files allowed to name them, derived from
+ * the registry's host imports rather than a hardcoded list. A host's own
+ * `<name>-*` support modules live beside it and are allowed too; the
+ * no-multiplexer fallback module contributes no name to scan.
+ */
+function multiplexerHostInfo(packDir) {
+  const files = registryHostModuleFiles(packDir);
+  const names = new Set();
+  const scriptsDir = join(packDir, "scripts");
+  for (const file of files) {
+    const fromFile = file.replace(/^host-/, "").replace(/\.mjs$/, "");
+    if (fromFile && fromFile !== "none") names.add(fromFile);
+    const modulePath = join(scriptsDir, file);
+    if (existsSync(modulePath)) {
+      const match = /\bname\s*:\s*["']([^"']+)["']/.exec(readFileSync(modulePath, "utf8"));
+      if (match && match[1] && match[1] !== "none") names.add(match[1]);
+    }
+  }
+  const allowedFiles = new Set([...files, "host-registry.mjs"]);
+  if (existsSync(scriptsDir)) {
+    for (const entry of readdirSync(scriptsDir)) {
+      if (!entry.endsWith(".mjs") || entry.endsWith(".test.mjs")) continue;
+      for (const name of names) {
+        if (entry.startsWith(`${name}-`)) allowedFiles.add(entry);
+      }
+    }
+  }
+  return { names: [...names], allowedFiles };
+}
 
 const WHERE_YOU_RUN_HEADING = "Where you run";
 const WHERE_YOU_RUN_REQUIRED = [
@@ -1678,7 +1730,7 @@ function walkFiles(dir, visit) {
   }
 }
 
-function multiplexerScanFiles(packDir, repoRoot) {
+function multiplexerScanFiles(packDir, repoRoot, allowedHostFiles) {
   const files = [];
   const add = (full) => {
     const rel = relative(repoRoot, full).replace(/\\/g, "/");
@@ -1696,7 +1748,7 @@ function multiplexerScanFiles(packDir, repoRoot) {
     }
     if (!name.endsWith(".mjs") || name.endsWith(".test.mjs")) return;
     if (!relFromPack.split("/").includes("scripts")) return;
-    if (MULTIPLEXER_HOST_FILES.has(name)) return;
+    if (allowedHostFiles.has(name)) return;
     add(full);
   });
   const glossary = join(repoRoot, GLOSSARY_FILE);
@@ -1705,15 +1757,20 @@ function multiplexerScanFiles(packDir, repoRoot) {
 }
 
 /**
- * Host names live only in the host modules, the registry, the guide/host
- * notes (docs/**), tests, and historical records outside the pack. A stage
- * skill, pack README, GLOSSARY or helper naming one is the coupling regression
- * ADR-0032 guards.
+ * Host names live only in the host modules, the registry, their own support
+ * modules, the guide/host notes (docs/**), tests, and historical records
+ * outside the pack. A stage skill, pack README, GLOSSARY or helper naming one
+ * is the coupling regression ADR-0032 guards. The names and allowed files are
+ * derived from the registry's host imports, so a new host is covered without
+ * editing a list here.
  */
 function checkMultiplexerNames(problems, packDir, repoRoot) {
-  for (const file of multiplexerScanFiles(packDir, repoRoot)) {
+  const { names, allowedFiles } = multiplexerHostInfo(packDir);
+  if (names.length === 0) return;
+  const namePattern = new RegExp(`\\b(?:${names.map(escapeRegExp).join("|")})\\b`, "i");
+  for (const file of multiplexerScanFiles(packDir, repoRoot, allowedFiles)) {
     const text = readFileSync(file.path, "utf8");
-    const match = MULTIPLEXER_NAME.exec(text);
+    const match = namePattern.exec(text);
     if (match !== null) {
       problems.push(
         `${file.label}: names a multiplexer host ("${match[0]}") outside its host module, the registry, the guide and the tests`
@@ -1860,9 +1917,11 @@ const MECHANISM_MODULES = ["launch-stage.mjs", "chain-wrapper.mjs", "host-kepler
 const SIZED_MODULES = [
   ...MECHANISM_MODULES,
   "host-registry.mjs",
+  "host-shared.mjs",
   "host-hc.mjs",
   "host-tmux.mjs",
   "host-none.mjs",
+  "kepler-ids.mjs",
   "open-status-place.mjs",
   "status-view.mjs",
   "pr-status.mjs",
@@ -1948,7 +2007,8 @@ function checkLaunchMechanism(problems, packDir, repoRoot, agentCommandsText) {
     problems.push(`${AGENT_COMMANDS_FILE}: still carries adapterId; adapter ids live in the host module`);
   }
   const launch = sources.find((source) => source.name === "launch-stage.mjs");
-  if (launch && /from\s+"\.\/host-(?:hc|kepler|none)\.mjs"/.test(launch.text)) {
+  const hostImport = directHostImportPattern(packDir);
+  if (launch && hostImport?.test(launch.text)) {
     problems.push(`${HELPER_FILE}: names a host module directly instead of the registry`);
   }
   if (launch && functionBody(launch.text, "keplerAdapterId") !== null) {

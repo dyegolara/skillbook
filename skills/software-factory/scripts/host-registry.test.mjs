@@ -75,6 +75,12 @@ test("host contract conformance: the registry lists hosts in detection order and
     assert.ok(reach === null || typeof reach === "string", `${host.name} reaches a place with a command or nothing`);
     const places = await host.listPlaces({ worktreePath: "/work/tree", deps: CONFORMANCE_LIST_DEPS[host.name] });
     assert.ok(Array.isArray(places), `${host.name} listPlaces returns an array`);
+    const failed = await host.failedStages({
+      spec: "1",
+      worktreePath: "/work/tree",
+      deps: CONFORMANCE_LIST_DEPS[host.name],
+    });
+    assert.ok(failed === null || Array.isArray(failed), `${host.name} failedStages returns a list or null`);
     const env = host.placeEnv({ spec: "1", worktreePath: "/work/tree", env: {}, deps: CONFORMANCE_LIST_DEPS[host.name] });
     assert.ok(env && typeof env === "object" && !Array.isArray(env), `${host.name} placeEnv returns an environment`);
     assert.equal(env.SKILLBOOK_HOST, host.name, `${host.name} placeEnv selects its host`);

@@ -23,12 +23,7 @@ import {
   writeLaunchScript,
 } from "./chain-wrapper.mjs";
 
-function attachHost(result, host) {
-  Object.defineProperty(result, "host", { value: host, enumerable: false });
-  return result;
-}
-
-export async function launchStage({ stage, spec, pointers, flags, deps = {} }) {
+async function launchStageWithHost({ stage, spec, pointers, flags, deps = {} }) {
   const env = deps.env ?? process.env;
   const worktreePath = deps.worktreePath ?? process.cwd();
   stageKey(stage); // unknown stage is a hard error, before any launch path
@@ -64,7 +59,7 @@ export async function launchStage({ stage, spec, pointers, flags, deps = {} }) {
       : await host.openPlace({ ...context, existing: null, relaunch: false });
   if (place?.detached) {
     const { detached: _detached, ...fallbackResult } = place;
-    return attachHost(fallbackResult, host);
+    return { result: fallbackResult, host };
   }
 
   const reused = Boolean(existing) || Boolean(place?.reused);
@@ -97,7 +92,11 @@ export async function launchStage({ stage, spec, pointers, flags, deps = {} }) {
   if (place.missingSpace !== undefined && !reused) result.missingSpace = place.missingSpace;
   if (confirmed.log !== undefined) result.log = confirmed.log;
   if (confirmed.logPath !== undefined) result.log = confirmed.logPath;
-  return attachHost(result, host);
+  return { result, host };
+}
+
+export async function launchStage(options) {
+  return (await launchStageWithHost(options)).result;
 }
 
 export async function main(argv = process.argv.slice(2), deps = {}) {
@@ -106,9 +105,9 @@ export async function main(argv = process.argv.slice(2), deps = {}) {
     throw new Error("usage: launch-stage.mjs <stage> <spec> '<pointers>'");
   }
   const flags = argv.slice(3);
-  const result = await launchStage({ stage, spec, pointers, flags, deps });
+  const { result, host } = await launchStageWithHost({ stage, spec, pointers, flags, deps });
   const write = deps.write ?? ((line) => process.stdout.write(`${line}\n`));
-  for (const line of result.host.resultLine("launch-stage", result) ?? []) write(line);
+  for (const line of host.resultLine("launch-stage", result) ?? []) write(line);
   return result;
 }
 

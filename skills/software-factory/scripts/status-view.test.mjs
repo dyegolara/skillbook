@@ -215,6 +215,64 @@ test("the status view on none prints the branch log and tickets with no chain pl
   }
 });
 
+test("the status view on none reports failed stages from its stage logs", async () => {
+  const wt = worktree();
+  const bin = ghBin(wt.root);
+  try {
+    const logs = join(wt.path, ".scratch", "software-factory", "stage-logs");
+    const failedDir = join(logs, "launch-failed");
+    mkdirSync(failedDir, { recursive: true });
+    writeFileSync(
+      join(failedDir, "stage.log"),
+      [
+        "CHAIN-STAGE-START: chain #55 dev-flow",
+        "FAILED: chain #55 dev-flow gave up on provider 'openrouter'",
+        "FAILED: resume with: node launch-stage.mjs dev-flow 55 pointers",
+      ].join("\n")
+    );
+    const otherDir = join(logs, "launch-other-spec");
+    mkdirSync(otherDir, { recursive: true });
+    writeFileSync(
+      join(otherDir, "stage.log"),
+      "CHAIN-STAGE-START: chain #56 code-review-loop\nFAILED: chain #56 code-review-loop gave up\n"
+    );
+    const quotedDir = join(logs, "launch-quoted");
+    mkdirSync(quotedDir, { recursive: true });
+    writeFileSync(
+      join(quotedDir, "stage.log"),
+      "CHAIN-STAGE-START: chain #55 create-pr\n$ printf '%s\\n' 'FAILED: chain #55 create-pr gave up'\n"
+    );
+    const lines = await statusViewLines({
+      spec: "55",
+      deps: { host: noneHost, worktreePath: wt.path, env: envWith(bin) },
+    });
+    const text = viewText(lines);
+    assert.match(text, /-- chain terminals:\n {2}\(none\)/);
+    assert.match(text, /-- failed stages:\n {2}chain #55: dev-flow$/);
+    assert.equal(text.includes("create-pr"), false);
+    assert.equal(text.includes("chain #56"), false);
+  } finally {
+    wt.cleanup();
+  }
+});
+
+test("an unreadable stage-logs path on none is reported as unreadable", async () => {
+  const wt = worktree();
+  const bin = ghBin(wt.root);
+  try {
+    const chainFiles = join(wt.path, ".scratch", "software-factory");
+    mkdirSync(chainFiles, { recursive: true });
+    writeFileSync(join(chainFiles, "stage-logs"), "not a directory");
+    const lines = await statusViewLines({
+      spec: "55",
+      deps: { host: noneHost, worktreePath: wt.path, env: envWith(bin) },
+    });
+    assert.match(viewText(lines), /-- failed stages:\n {2}\(unreadable\)$/);
+  } finally {
+    wt.cleanup();
+  }
+});
+
 test("unreadable places and an unreadable place list are reported, not skipped", async () => {
   const wt = worktree();
   const bin = ghBin(wt.root);

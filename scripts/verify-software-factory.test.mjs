@@ -394,6 +394,18 @@ const AGENT_COMMANDS_SOURCE = readFileSync(
   new URL("../skills/software-factory/scripts/agent-commands.mjs", import.meta.url),
   "utf8"
 );
+const REGISTRY_SOURCE = readFileSync(
+  new URL("../skills/software-factory/scripts/host-registry.mjs", import.meta.url),
+  "utf8"
+);
+
+function registryHostModulesFromText(text) {
+  const files = new Set();
+  for (const match of String(text).matchAll(/from\s+["']\.\/(host-[a-z0-9-]+\.mjs)["']/gi)) {
+    files.add(match[1]);
+  }
+  return [...files];
+}
 
 const SKILL_LAUNCHES = {
   "grill-with-spec": ["dev-flow"],
@@ -677,6 +689,7 @@ function makeRepo({
   defaultsText = DEFAULTS_SOURCE,
   omitAgentCommands = false,
   agentCommandsText = AGENT_COMMANDS_SOURCE,
+  registryText = REGISTRY_SOURCE,
   hostKeplerText = keplerHostHelper,
   omitGrillHelper = false,
   grillHelperText = grillHelper,
@@ -751,11 +764,12 @@ function makeRepo({
     const bytes = {
       "launch-stage.mjs": omitHelper ? null : helperText,
       "open-wake-session.mjs": omitWakeHelper ? null : wakeHelperText,
+      "host-registry.mjs": registryText,
       "host-kepler.mjs": hostKeplerText,
       "env-defaults.mjs": omitDefaults ? null : defaultsText,
       "agent-commands.mjs": omitAgentCommands ? null : agentCommandsText,
     };
-    for (const name of PACKAGED_HELPERS) {
+    for (const name of new Set([...PACKAGED_HELPERS, ...registryHostModulesFromText(registryText)])) {
       if (Object.hasOwn(bytes, name)) {
         if (bytes[name] === null) continue;
         write(repoRoot, `${dir}/${name}`, bytes[name]);
@@ -3063,6 +3077,33 @@ test("rejects a multiplexer name in a stage skill", () => {
         problem.includes("Kepler")
     ),
     problems.join("\n")
+  );
+});
+
+test("scans a host name added by one registry import without editing a verifier list", () => {
+  const registryText = `${REGISTRY_SOURCE}\nimport { host as extraHost } from "./host-extra.mjs";\n`;
+  const problems = verify(
+    makeRepo({
+      registryText,
+      helperText: `${helper}\nexport const hostName = "extra";\n`,
+    })
+  );
+  assert.ok(
+    problems.some(
+      (problem) =>
+        problem.includes("skills/software-factory/scripts/launch-stage.mjs: names a multiplexer host") &&
+        problem.includes("extra")
+    ),
+    problems.join("\n")
+  );
+});
+
+test("checks a registry-added host module is packaged in every stage skill", () => {
+  const registryText = `${REGISTRY_SOURCE}\nimport { host as extraHost } from "./host-extra.mjs";\n`;
+  const pack = makeRepo({ registryText });
+  rmSync(join(pack, "dev-flow/scripts/host-extra.mjs"), { force: true });
+  assert.ok(
+    verify(pack).includes("skills/software-factory/dev-flow/scripts/host-extra.mjs: missing packaged helper")
   );
 });
 

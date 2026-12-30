@@ -6,7 +6,7 @@ Access is conditional: a loopback caller with no token and no cross-site
 ([ADR 0029](../../../docs/adr/0029-lab-probes-use-a-throwaway-server.md)). The
 helpers send no token. They read the server's address from
 `~/.kepler-server/data/server.host` and `server.port` (`readKeplerApiBase()` in
-[`../scripts/launch-stage.mjs`](../scripts/launch-stage.mjs)). This surface
+[`../scripts/kepler-ids.mjs`](../scripts/kepler-ids.mjs)). This surface
 is internal to Kepler, not a published contract: everything below was verified
 by probe (2026-10-08/10, build 0.12.0, except where an entry names a later
 build or an ADR); re-verify with the probe recipe when Kepler's build moves.

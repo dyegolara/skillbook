@@ -138,6 +138,31 @@ test("inside a tmux session a place opens in that session and prints no attach c
   await host.close(place, insideDeps);
 });
 
+test("a host window opened by tmux sees the forced host variable and stays a bare shell", async (t) => {
+  if (!requireTmux(t)) return;
+  const fx = tmuxFixture(t, { SKILLBOOK_HOST: "tmux" });
+  const place = await host.openPlace({
+    kind: "launch",
+    label: "chain #55: dev-flow",
+    spec: "55",
+    stage: "dev-flow",
+    worktreePath: fx.worktreePath,
+    deps: fx.deps,
+  });
+  await eventually(
+    async () => (await tmuxWindowInfo(place.terminalId, fx.deps))?.foregroundKind === "bare-shell",
+    "the host window is a bare shell"
+  );
+  const marker = join(fx.root, "host-env");
+  await host.sendText(place, `printf '%s' "$SKILLBOOK_HOST" > '${marker}'\n`, fx.deps);
+  const seen = await eventually(
+    () => existsSync(marker) && readFileSync(marker, "utf8"),
+    "the window environment"
+  );
+  assert.equal(seen, "tmux");
+  await host.close(place, fx.deps);
+});
+
 test("a stage launch on tmux shows the start line and runs the stub agent with no TTY", async (t) => {
   if (!requireTmux(t)) return;
   const fx = tmuxFixture(t);

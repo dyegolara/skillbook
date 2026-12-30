@@ -3,9 +3,10 @@
  * selection point.
  *
  * A host is one module that fills the same contract: detect itself and say why
- * (detect, detectReason, installedReason, usable), open a place, send text,
- * read its text, close it, find a place by label on the worktree, list the
- * chain places on the worktree, free the name of a finished place, open an
+ * (detect, detectReason, installedReason, usable), validate arguments, open a
+ * place, send text, read its text, close it, find a place by label on the
+ * worktree, list the chain places on the worktree, report failed stages (from
+ * its places or its stage logs), free the name of a finished place, open an
  * interactive Agent with a prompt, say how a person reaches a place and how to
  * operate the chain there (reachPlace, reachGuidance, operateGuidance), supply
  * the environment for a command inside one of its places, supply its own
@@ -33,6 +34,7 @@ export const HOST_CONTRACT_OPERATIONS = Object.freeze([
   "close",
   "findPlaceByLabel",
   "listPlaces",
+  "failedStages",
   "freeFinishedPlaceName",
   "openAgent",
   "reachPlace",

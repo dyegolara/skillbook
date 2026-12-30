@@ -4,30 +4,29 @@ import { mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
-  classifyHcForeground,
   deliverHcGrillSession,
   freeBareShellHcPlace,
-  hcPlaceName,
   host,
   nameTakenError,
   openHcNotice,
   openHcPlace,
   prepareHcPlaceName,
 } from "./host-hc.mjs";
+import { classifyForeground, placeName } from "./host-place.mjs";
 import { stalledMarkerPath } from "./stalled-marker.mjs";
 import { ownTempRoot } from "../harness/isolated_env.mjs";
 
 ownTempRoot();
 
-test("classifyHcForeground distinguishes bare shell, agent, and launch script", () => {
-  assert.equal(classifyHcForeground({ argv: ["bash"] }), "bare-shell");
-  assert.equal(classifyHcForeground({ argv: ["bash", "/tmp/skillbook-chain-abc/launch.sh"] }), "launch");
-  assert.equal(classifyHcForeground({ argv: ["claude", "-p", "x"] }), "agent");
-  assert.equal(classifyHcForeground({ argv: ["pi", "--print"] }), "agent");
+test("classifyForeground distinguishes bare shell, agent, and launch script", () => {
+  assert.equal(classifyForeground({ argv: ["bash"] }), "bare-shell");
+  assert.equal(classifyForeground({ argv: ["bash", "/tmp/skillbook-chain-abc/launch.sh"] }), "launch");
+  assert.equal(classifyForeground({ argv: ["claude", "-p", "x"] }), "agent");
+  assert.equal(classifyForeground({ argv: ["pi", "--print"] }), "agent");
 });
 
 test("prepareHcPlaceName frees a bare shell holder then returns the name", async () => {
-  const name = hcPlaceName("chain #55: dev-flow");
+  const name = placeName("chain #55: dev-flow");
   let live = true;
   const calls = [];
   const runner = async (argv) => {
@@ -141,7 +140,7 @@ test("deliverHcGrillSession frees a bare-shell grill then opens a new one", asyn
       if (id === "t-host") {
         return { status: 0, stdout: JSON.stringify({ labels: { "herdr.space": "space-1" } }) };
       }
-      if (id === "t-grill" || id === hcPlaceName(label)) {
+      if (id === "t-grill" || id === placeName(label)) {
         return {
           status: 0,
           stdout: JSON.stringify({

@@ -39,24 +39,27 @@ import {
 } from "./chain-wrapper.mjs";
 import { launchStage, main } from "./launch-stage.mjs";
 import {
-  ConnectionError,
   KEPLER_ADAPTERS,
-  KEPLER_DATA_DIR,
   NO_KEPLER_ADAPTER,
   createLabeledSession,
   findLabeledTerminal,
   grillPin,
-  isConnectionError,
   keplerAdapterId,
   launchDetached,
+  runSessionHelper,
+} from "./host-kepler.mjs";
+import {
+  ConnectionError,
+  KEPLER_DATA_DIR,
+  isConnectionError,
   parseIdFlags,
   pickAnchor,
   reachApi,
   readKeplerApiBase,
   resolveIds,
-  runSessionHelper,
-} from "./host-kepler.mjs";
-import { failureLines, sentinelSeen, sentinelSeenAfter, stripAnsi } from "./host-place.mjs";
+} from "./kepler-ids.mjs";
+import { failureLines } from "./host-shared.mjs";
+import { sentinelSeen, sentinelSeenAfter, stripAnsi } from "./host-place.mjs";
 import {
   AGENTS,
   AGENT_COMMANDS,
@@ -1424,12 +1427,125 @@ test("resolveIds derives ids from a terminal on the worktree when no flags are g
   assert.deepEqual(ids, { repoId: "r", worktreeId: "w", taskId: "t" });
 });
 
-test("resolveIds throws when there are no flags and no anchor", async () => {
+test("resolveIds derives a fresh chain's ids from KEPLER_SESSION_ID when no anchor exists", async () => {
+  const sessions = [
+    {
+      id: "sess-fresh",
+      worktreePath: WORKTREE_PATH,
+      repoId: "r",
+      worktreeId: "w",
+      taskId: "t",
+    },
+  ];
+  const { fetchImpl, calls } = mockKeplerApi({ terminals: [], sessions });
+  const ids = await resolveIds({
+    apiBase: "http://api.test",
+    fetchImpl,
+    worktreePath: WORKTREE_PATH,
+    env: { KEPLER_SESSION_ID: "sess-fresh" },
+  });
+  assert.deepEqual(ids, { repoId: "r", worktreeId: "w", taskId: "t" });
+  assert.deepEqual(
+    calls.map((call) => new URL(call.url).pathname),
+    ["/terminal/list", "/agent/sessions"]
+  );
+});
+
+test("resolveIds prefers an anchor terminal over KEPLER_SESSION_ID", async () => {
+  const terminals = [
+    {
+      worktreePath: WORKTREE_PATH,
+      label: "chain #55: dev-flow",
+      repoId: "anchor",
+      worktreeId: "anchor",
+      taskId: "anchor",
+    },
+  ];
+  const sessions = [
+    {
+      id: "sess-fresh",
+      worktreePath: WORKTREE_PATH,
+      repoId: "session",
+      worktreeId: "session",
+      taskId: "session",
+    },
+  ];
+  const { fetchImpl, calls } = mockKeplerApi({ terminals, sessions });
+  const ids = await resolveIds({
+    apiBase: "http://api.test",
+    fetchImpl,
+    worktreePath: WORKTREE_PATH,
+    spec: "55",
+    env: { KEPLER_SESSION_ID: "sess-fresh" },
+  });
+  assert.deepEqual(ids, { repoId: "anchor", worktreeId: "anchor", taskId: "anchor" });
+  assert.equal(calls.some((call) => call.url.endsWith("/agent/sessions")), false);
+});
+
+test("resolveIds throws clearly when there are no flags, no anchor and no usable session", async () => {
   const { fetchImpl } = mockKeplerApi({ terminals: [] });
   await assert.rejects(
-    resolveIds({ apiBase: "http://api.test", fetchImpl, worktreePath: WORKTREE_PATH }),
-    /no terminal on/
+    resolveIds({ apiBase: "http://api.test", fetchImpl, worktreePath: WORKTREE_PATH, env: {} }),
+    /no terminal on .*cannot derive ids/
   );
+  const unmatched = mockKeplerApi({ terminals: [], sessions: [] });
+  await assert.rejects(
+    resolveIds({
+      apiBase: "http://api.test",
+      fetchImpl: unmatched.fetchImpl,
+      worktreePath: WORKTREE_PATH,
+      env: { KEPLER_SESSION_ID: "sess-fresh" },
+    }),
+    /no terminal on .*no Kepler session sess-fresh on .*cannot derive ids/
+  );
+  const incomplete = mockKeplerApi({
+    terminals: [],
+    sessions: [{ id: "sess-fresh", worktreePath: WORKTREE_PATH, repoId: "r", worktreeId: "", taskId: "t" }],
+  });
+  await assert.rejects(
+    resolveIds({
+      apiBase: "http://api.test",
+      fetchImpl: incomplete.fetchImpl,
+      worktreePath: WORKTREE_PATH,
+      env: { KEPLER_SESSION_ID: "sess-fresh" },
+    }),
+    /Kepler session sess-fresh on .*has no repoId\/worktreeId\/taskId/
+  );
+});
+
+test("a fresh Kepler launch with KEPLER_SESSION_ID and no anchor starts with the session ids", async () => {
+  const sessions = [
+    {
+      id: "sess-fresh",
+      worktreePath: WORKTREE_PATH,
+      repoId: "r",
+      worktreeId: "w",
+      taskId: "t",
+    },
+  ];
+  const { fetchImpl, WebSocketImpl, calls } = mockKeplerApi({
+    terminals: [],
+    sessions,
+    terminalId: "term-fresh",
+  });
+  const result = await main(["dev-flow", "55", "pointers"], {
+    env: { ...LAUNCH_ENV, KEPLER_SESSION_ID: "sess-fresh" },
+    apiBase: "http://api.test",
+    fetchImpl,
+    WebSocketImpl,
+    worktreePath: WORKTREE_PATH,
+    write: () => {},
+  });
+  assert.equal(result.path, "api");
+  assert.equal(result.terminalId, "term-fresh");
+  const start = calls.find((call) => call.url.endsWith("/terminal/start"));
+  assert.deepEqual(start.body, {
+    repoId: "r",
+    worktreeId: "w",
+    taskId: "t",
+    worktreePath: WORKTREE_PATH,
+    label: "chain #55: dev-flow",
+  });
 });
 
 test("resolveIds rejects an anchor chain from a different spec", async () => {
@@ -3074,7 +3190,7 @@ function errorResponse(status) {
   return { ok: false, status, text: async () => "" };
 }
 
-function mockKeplerApi({ terminals, terminalId = "term-new", terminalEnv = LAUNCH_ENV, handlers = {} }) {
+function mockKeplerApi({ terminals, sessions = [], terminalId = "term-new", terminalEnv = LAUNCH_ENV, handlers = {} }) {
   const calls = [];
   const inputBodies = [];
   const placeReads = [];
@@ -3086,6 +3202,9 @@ function mockKeplerApi({ terminals, terminalId = "term-new", terminalEnv = LAUNC
     calls.push(call);
     if (method === "GET" && url.endsWith("/terminal/list")) {
       return handlers.list ? handlers.list(call) : okResponse(terminals);
+    }
+    if (method === "GET" && url.endsWith("/agent/sessions")) {
+      return handlers.sessionsList ? handlers.sessionsList(call) : okResponse(sessions);
     }
     if (method === "POST" && url.endsWith("/terminal/start")) {
       starts += 1;

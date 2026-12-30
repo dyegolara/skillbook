@@ -71,10 +71,14 @@ _Avoid_: backend, driver; bare "host" (copilot-review-smart uses it for a
 different thing).
 
 **Host contract**:
-The operations every multiplexer host fills: detect, open a place, send
-text, read the place text, close, find by label, free a finished place's
-name, open an interactive Agent, and say how a person reaches a place
-(ADR-0032).
+The operations every multiplexer host fills, listed in
+`HOST_CONTRACT_OPERATIONS` (ADR-0032): `detect`, `detectReason`,
+`installedReason`, `usable`, `validateArgs`, `openPlace`, `sendText`,
+`readPlaceText`, `close`, `findPlaceByLabel`, `listPlaces`, `failedStages`,
+`freeFinishedPlaceName`, `openAgent`, `reachPlace`, `reachGuidance`,
+`operateGuidance`, `placeEnv`, `resultLine`, and `pauseLines`. A host may add
+extension operations; adding a host is one module that fills the listed
+operations plus one registry entry.
 
 **Environment**:
 Where an agent that runs the chain lives: which multiplexer host it has,

@@ -7,16 +7,17 @@
  * command. Every tmux interaction goes through the tmux command line, so the
  * host works with no TTY.
  */
-import { spawn, spawnSync } from "node:child_process";
+import { spawnSync } from "node:child_process";
 import { realpathSync } from "node:fs";
 import { shellQuote } from "./chain-wrapper.mjs";
 import {
   classifyForeground,
+  failedStagesFromPlaces,
   interactiveAgentProgram,
-  personPauseLines,
   placeName,
   sleep,
 } from "./host-place.mjs";
+import { personPauseLines, runCommand } from "./host-shared.mjs";
 import { writeStalledMarker } from "./stalled-marker.mjs";
 
 const WINDOW_FORMAT =
@@ -36,29 +37,14 @@ export function tmuxAttachCommand(sessionName) {
   return `tmux attach -t ${sessionName}`;
 }
 
-/** The window name for a chain label: the shared place-name rule. */
-export function tmuxPlaceName(label) {
-  return placeName(label);
-}
-
 export function nameTakenError(name) {
   return `name_taken: a live tmux window is already named "${name}"`;
 }
 
 export function tmuxExec(argv, deps = {}) {
-  if (deps.tmuxRunner) return Promise.resolve().then(() => deps.tmuxRunner(argv, deps));
-  return new Promise((resolve, reject) => {
-    const child = spawn("tmux", argv, { env: deps.env ?? process.env });
-    let stdout = "";
-    let stderr = "";
-    child.stdout?.on("data", (chunk) => {
-      stdout += chunk;
-    });
-    child.stderr?.on("data", (chunk) => {
-      stderr += chunk;
-    });
-    child.on("error", reject);
-    child.on("close", (status) => resolve({ status: status ?? 1, stdout, stderr }));
+  return runCommand("tmux", argv, {
+    env: deps.env ?? process.env,
+    runner: deps.tmuxRunner ? (args) => deps.tmuxRunner(args, deps) : undefined,
   });
 }
 
@@ -72,19 +58,9 @@ export function tmuxOnPath(env = process.env) {
 }
 
 function psExec(argv, deps = {}) {
-  if (deps.psRunner) return Promise.resolve().then(() => deps.psRunner(argv, deps));
-  return new Promise((resolve, reject) => {
-    const child = spawn("ps", argv, { env: deps.env ?? process.env });
-    let stdout = "";
-    let stderr = "";
-    child.stdout?.on("data", (chunk) => {
-      stdout += chunk;
-    });
-    child.stderr?.on("data", (chunk) => {
-      stderr += chunk;
-    });
-    child.on("error", reject);
-    child.on("close", (status) => resolve({ status: status ?? 1, stdout, stderr }));
+  return runCommand("ps", argv, {
+    env: deps.env ?? process.env,
+    runner: deps.psRunner ? (args) => deps.psRunner(args, deps) : undefined,
   });
 }
 
@@ -225,24 +201,28 @@ async function placeFromRow(row, deps = {}) {
   };
 }
 
+const HOST_ENV = "SKILLBOOK_HOST";
+const HOST_NAME = "tmux";
+
 async function createTmuxWindow({ sessionName, windowName, worktreePath, deps = {} }) {
   const format = "#{window_id}|#{pane_id}";
+  const hostEnv = ["-e", `${HOST_ENV}=${HOST_NAME}`];
   let got;
   if (insideSession(deps)) {
     got = await tmuxExec(
-      ["new-window", "-d", "-t", `=${sessionName}`, "-n", windowName, "-c", worktreePath, "-P", "-F", format, "--", "bash"],
+      ["new-window", "-d", "-t", `=${sessionName}`, "-n", windowName, "-c", worktreePath, ...hostEnv, "-P", "-F", format, "--", "bash"],
       deps
     );
   } else {
     const sessions = await listSessions(deps);
     if (sessions.includes(sessionName)) {
       got = await tmuxExec(
-        ["new-window", "-d", "-t", `=${sessionName}`, "-n", windowName, "-c", worktreePath, "-P", "-F", format, "--", "bash"],
+        ["new-window", "-d", "-t", `=${sessionName}`, "-n", windowName, "-c", worktreePath, ...hostEnv, "-P", "-F", format, "--", "bash"],
         deps
       );
     } else {
       got = await tmuxExec(
-        ["new-session", "-d", "-s", sessionName, "-n", windowName, "-c", worktreePath, "-P", "-F", format, "--", "bash"],
+        ["new-session", "-d", "-s", sessionName, "-n", windowName, "-c", worktreePath, ...hostEnv, "-P", "-F", format, "--", "bash"],
         deps
       );
     }
@@ -287,7 +267,7 @@ async function freeBareShellWindow(windowId, deps = {}) {
  * shell (ADR-0025); an agent or running launch script is a hard error.
  */
 export async function prepareTmuxPlaceName({ label, spec, stage, worktreePath, deps = {} }) {
-  const name = tmuxPlaceName(label);
+  const name = placeName(label);
   const sessionName = insideSession(deps) ? await currentSessionName(deps) : tmuxSessionName(spec);
   const rows = (await listWindows(deps)).filter(
     (row) => row.sessionName === sessionName && row.windowName === name
@@ -399,7 +379,7 @@ async function listTmuxPlaces({ worktreePath, deps = {} }) {
 
 /** The environment a command inside a tmux window uses to select tmux. */
 function tmuxPlaceEnv() {
-  return { SKILLBOOK_HOST: "tmux" };
+  return { [HOST_ENV]: HOST_NAME };
 }
 
 async function openTmuxNotice({ kind, spec, stage, label, prompt, agent, env, worktreePath, deps = {} }) {
@@ -454,7 +434,7 @@ function tmuxResultLine(tool, result) {
   const reach =
     result.reach ?? (result.detachedSession && result.sessionName ? tmuxAttachCommand(result.sessionName) : null);
   const suffix = reach ? `; attach with ${reach}` : "";
-  const windowName = result.windowName ?? tmuxPlaceName(result.label);
+  const windowName = result.windowName ?? placeName(result.label);
   const windowRef = `${windowName} (${result.terminalId})`;
   if (tool === "launch-stage") {
     return [
@@ -499,6 +479,7 @@ export const host = Object.freeze({
   close: closeTmuxPlace,
   findPlaceByLabel: findTmuxPlaceByLabel,
   listPlaces: listTmuxPlaces,
+  failedStages: (options) => failedStagesFromPlaces({ ...options, host }),
   freeFinishedPlaceName: ({ label, spec, stage, worktreePath, deps = {} }) =>
     prepareTmuxPlaceName({ label, spec, stage, worktreePath, deps: { ...deps, worktreePath } }),
   async openAgent({ kind, label, spec, stage, prompt, agent, env, worktreePath, deps = {} }) {

@@ -209,6 +209,35 @@ test("opening the status place on Kepler starts one labelled place, types the lo
   }
 });
 
+test("opening a fresh status place on Kepler resolves its ids from KEPLER_SESSION_ID", async () => {
+  const wt = worktree();
+  const ids = { repoId: "r", worktreeId: "w", taskId: "t" };
+  const api = await startFakeKeplerApi({
+    sessions: [{ id: "sess-fresh", worktreePath: wt.path, ...ids }],
+  });
+  try {
+    const deps = {
+      env: { ...wt.env, KEPLER_SESSION_ID: "sess-fresh" },
+      apiBase: api.apiBase,
+      worktreePath: wt.path,
+      write: () => {},
+    };
+    const result = await openStatusPlace({ spec: "55", deps });
+    assert.equal(result.path, "api");
+    assert.equal(result.label, "chain #55: status");
+    const started = api.calls.filter((call) => call.method === "POST" && call.path === "/terminal/start");
+    assert.equal(started.length, 1);
+    assert.deepEqual(started[0].body, { ...ids, worktreePath: wt.path, label: "chain #55: status" });
+    assert.deepEqual(
+      api.calls.filter((call) => call.path === "/agent/sessions").map((call) => call.method),
+      ["GET"]
+    );
+  } finally {
+    await api.close();
+    wt.cleanup();
+  }
+});
+
 test("opening the status place on Kepler with no anchor place fails hard instead of falling back", async () => {
   const wt = worktree();
   const api = await startFakeKeplerApi();

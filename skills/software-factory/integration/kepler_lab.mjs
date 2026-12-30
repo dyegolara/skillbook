@@ -21,7 +21,7 @@ import { createInterface } from "node:readline";
 import { isolateEnv, killProcessesUnder } from "../harness/isolated_env.mjs";
 import { writeExitStub, writeStubGrok } from "../harness/stub-grok.mjs";
 import { sleep } from "../scripts/host-place.mjs";
-import { requestJson } from "../scripts/host-kepler.mjs";
+import { requestJson } from "../scripts/kepler-ids.mjs";
 
 const READY_TIMEOUT_MS = 60_000;
 const GIT_TIMEOUT_MS = 60_000;
