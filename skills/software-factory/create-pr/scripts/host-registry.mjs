@@ -2,13 +2,15 @@
  * host-registry.mjs — the multiplexer hosts in detection order and the one
  * selection point.
  *
- * A host is one module that fills the same contract: detect itself, open a
- * place, send text, read its text, close it, find a place by label on the
- * worktree, list the chain places on the worktree, free the name of a finished
- * place, open an interactive Agent with a prompt, say how a person reaches a
- * place, supply the environment for a command inside one of its places,
- * supply its own result line, and supply any person-pause lines. Adding a host
- * is one module plus one entry in HOSTS.
+ * A host is one module that fills the same contract: detect itself and say why
+ * (detect, detectReason, installedReason, usable), open a place, send text,
+ * read its text, close it, find a place by label on the worktree, list the
+ * chain places on the worktree, free the name of a finished place, open an
+ * interactive Agent with a prompt, say how a person reaches a place and how to
+ * operate the chain there (reachPlace, reachGuidance, operateGuidance), supply
+ * the environment for a command inside one of its places, supply its own
+ * result line, and supply any person-pause lines. Adding a host is one module
+ * plus one entry in HOSTS.
  */
 import { host as hcHost } from "./host-hc.mjs";
 import { host as tmuxHost } from "./host-tmux.mjs";
@@ -21,6 +23,8 @@ export const HOSTS = Object.freeze([hcHost, tmuxHost, keplerHost, noneHost]);
 /** The operations every registered host implements. */
 export const HOST_CONTRACT_OPERATIONS = Object.freeze([
   "detect",
+  "detectReason",
+  "installedReason",
   "usable",
   "validateArgs",
   "openPlace",
@@ -32,6 +36,8 @@ export const HOST_CONTRACT_OPERATIONS = Object.freeze([
   "freeFinishedPlaceName",
   "openAgent",
   "reachPlace",
+  "reachGuidance",
+  "operateGuidance",
   "placeEnv",
   "resultLine",
   "pauseLines",
@@ -53,42 +59,50 @@ async function selectForcedHost(name, deps) {
   if (!(await host.usable(deps))) {
     throw new Error(`${HOST_ENV_VAR}=${host.name} is not usable in this process`);
   }
-  return host;
+  return { host, reason: `forced by ${HOST_ENV_VAR}=${host.name}` };
+}
+
+async function detectHostWithReason(deps = {}) {
+  for (const host of HOSTS) {
+    if (host === noneHost) continue;
+    const reason = await host.detectReason(deps);
+    if (reason) return { host, reason };
+  }
+  for (const host of HOSTS) {
+    if (host === noneHost) continue;
+    const reason = await host.installedReason(deps);
+    if (reason) return { host, reason };
+  }
+  return { host: noneHost, reason: await noneHost.detectReason(deps) };
 }
 
 /**
- * The host for this call. An explicit `deps.host` wins first; SKILLBOOK_HOST
- * forces a host and wins over detection and derived Kepler seams; explicit
- * Kepler deps are the suite's next seam; otherwise the registry detects the
- * host in its order.
+ * The selected host and the rule that selected it. An explicit `deps.host`
+ * wins first; SKILLBOOK_HOST forces a host and wins over detection and
+ * derived Kepler seams; explicit Kepler deps are the suite's next seam;
+ * otherwise the registry detects the host in its order.
  */
-export async function chooseHost(deps = {}) {
-  if (deps.host) return deps.host;
+export async function resolveHost(deps = {}) {
+  if (deps.host) {
+    return { host: deps.host, reason: `host injected by the caller (${deps.host.name ?? "unnamed"})` };
+  }
   const env = deps.env ?? process.env;
   const forced = env?.[HOST_ENV_VAR];
   if (forced !== undefined && forced !== null && String(forced).trim() !== "") {
     return selectForcedHost(String(forced).trim(), deps);
   }
   if (deps.apiBase !== undefined || deps.dataDir !== undefined || deps.fetchImpl !== undefined) {
-    return hostByName("kepler");
+    return { host: keplerHost, reason: "Kepler test seams were injected" };
   }
-  return detectHost(deps);
+  return detectHostWithReason(deps);
 }
 
-/**
- * The first host whose own detection accepts this process, then any host with
- * a weaker installed-only signal, then the none host. tmux is therefore chosen
- * inside a session before a readable Kepler directory, and by its binary on
- * PATH only after it.
- */
+/** The selected host for this call; see resolveHost for the selection order. */
+export async function chooseHost(deps = {}) {
+  return (await resolveHost(deps)).host;
+}
+
+/** The automatically detected host in registry order, skipping the force seam. */
 export async function detectHost(deps = {}) {
-  for (const host of HOSTS) {
-    if (host === noneHost) continue;
-    if (await host.detect(deps)) return host;
-  }
-  for (const host of HOSTS) {
-    if (host === noneHost || typeof host.installed !== "function") continue;
-    if (await host.installed(deps)) return host;
-  }
-  return noneHost;
+  return (await detectHostWithReason(deps)).host;
 }

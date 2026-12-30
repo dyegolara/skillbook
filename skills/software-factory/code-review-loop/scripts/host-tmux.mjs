@@ -99,6 +99,15 @@ function insideSession(deps = {}) {
   return typeof env?.TMUX === "string" && env.TMUX.trim() !== "";
 }
 
+async function tmuxDetectReason(deps = {}) {
+  if (!insideSession(deps)) return null;
+  return (await tmuxUsable(deps)) ? "the process runs inside a tmux session" : null;
+}
+
+async function tmuxInstalledReason(deps = {}) {
+  return (await tmuxUsable(deps)) ? "the tmux binary is on PATH" : null;
+}
+
 async function tmuxMust(argv, deps = {}, what = "tmux") {
   const got = await tmuxExec(argv, deps);
   if (got.status !== 0) {
@@ -477,9 +486,11 @@ function tmuxResultLine(tool, result) {
 /** The tmux host on the shared host contract. */
 export const host = Object.freeze({
   name: "tmux",
-  detect: async (deps = {}) => insideSession(deps) && (await tmuxUsable(deps)),
+  detect: async (deps = {}) => (await tmuxDetectReason(deps)) !== null,
+  detectReason: (deps = {}) => tmuxDetectReason(deps),
   // Weaker signal: checked by the registry after every host's own detect.
   installed: (deps = {}) => tmuxUsable(deps),
+  installedReason: (deps = {}) => tmuxInstalledReason(deps),
   usable: (deps = {}) => tmuxUsable(deps),
   validateArgs: () => {},
   openPlace: openTmuxPlace,
@@ -500,6 +511,17 @@ export const host = Object.freeze({
     return openTmuxNotice({ kind, spec, stage, label, prompt, agent, deps: merged });
   },
   reachPlace: tmuxReach,
+  reachGuidance: ({ spec, env } = {}) => {
+    if (insideSession({ env: env ?? process.env })) {
+      return "Places open as windows in the current tmux session; list them with `tmux list-windows -a`.";
+    }
+    const session = spec === undefined || spec === null || String(spec).trim() === ""
+      ? "skillbook-chain-<spec>"
+      : tmuxSessionName(spec);
+    return `Attach with \`${tmuxAttachCommand(session)}\`; each stage is a tmux window named after its chain label.`;
+  },
+  operateGuidance: () =>
+    "Run launch, status, grill and wake helpers from the shared worktree; each stage opens in a tmux window, and a decision-forcing pause or wake also prints in the launching conversation with the resume command.",
   placeEnv: tmuxPlaceEnv,
   resultLine: tmuxResultLine,
   pauseLines: (context) => personPauseLines(context),

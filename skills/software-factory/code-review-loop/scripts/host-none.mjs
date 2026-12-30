@@ -7,7 +7,7 @@ import { spawn } from "node:child_process";
 import { mkdirSync, mkdtempSync, openSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { agentEnvironment } from "./chain-wrapper.mjs";
-import { chainFilesDir } from "./chain-files.mjs";
+import { chainFilesDir, chainFilesRelPath } from "./chain-files.mjs";
 import { personPauseLines } from "./host-place.mjs";
 
 /**
@@ -94,6 +94,8 @@ async function closeNonePlace(place) {
 export const host = Object.freeze({
   name: "none",
   detect: () => true,
+  detectReason: () => "no multiplexer host matched (fallback)",
+  installedReason: () => null,
   usable: () => true,
   validateArgs: () => {},
   openPlace: openNonePlace,
@@ -110,6 +112,10 @@ export const host = Object.freeze({
     ...(kind === "wake" ? { resumeCommand } : {}),
   }),
   reachPlace: () => null,
+  reachGuidance: () =>
+    `No multiplexer hosts this conversation: stages run detached with logs under ${chainFilesRelPath("stage-logs")}; a decision-forcing pause or wake prints in the launching conversation with the resume command.`,
+  operateGuidance: () =>
+    "Run launch, status, grill and wake helpers from the shared worktree; stages run detached, and pauses and wakes print here with the exact resume command.",
   placeEnv: () => ({ SKILLBOOK_HOST: "none" }),
   resultLine: noneResultLine,
   pauseLines: (context) => personPauseLines(context),
