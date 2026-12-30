@@ -1651,12 +1651,12 @@ test("reachApi throws an HTTP error from a reachable API — never a classificat
   );
 });
 
-// --- the session routes' shared failure report ---
+// --- the grill and wake routes' shared failure report ---
 
-test("failureLines names the route's tool, the error and the created session's id", () => {
+test("failureLines names the route's tool, the error and the created place's id", () => {
   assert.deepEqual(failureLines("open-grill-session", { message: "HTTP 500", sessionId: "sess-1" }), [
     "open-grill-session: HTTP 500",
-    "open-grill-session: session sess-1 was already created — terminate it or reuse it",
+    "open-grill-session: place sess-1 was already created — terminate it or reuse it",
   ]);
   assert.deepEqual(failureLines("open-wake-session", { message: "fetch failed: ECONNREFUSED" }), [
     "open-wake-session: fetch failed: ECONNREFUSED",
