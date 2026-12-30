@@ -554,14 +554,7 @@ test("with a readable /proc, the process detectors start no pgrep", { timeout: 3
 });
 
 test("waiting under a directory detects a process through the pgrep fallback and kills it at the limit", { timeout: 30_000 }, async (t) => {
-  const root = mkdtempSync(join(tmpdir(), "skillbook-wait-pgrep-"));
-  const procDir = join(root, "no-proc");
-  const target = spawn("sleep", ["300"], { env: isolateEnv(process.env), stdio: "ignore" });
-  const targetExit = once(target, "exit");
-  t.after(() => {
-    if (target.exitCode === null && target.signalCode === null) target.kill("SIGKILL");
-    rmSync(root, { recursive: true, force: true });
-  });
+  const { root, procDir, target, targetExit } = spawnTargetUnderTemp(t, "skillbook-wait-pgrep-");
   const calls = fakePgrep(t, target.pid);
   const started = Date.now();
   await waitForProcessesUnder(root, { timeoutMs: 300, pollMs: 10, procDir });
@@ -572,14 +565,7 @@ test("waiting under a directory detects a process through the pgrep fallback and
 });
 
 test("killing under a directory detects a process through the pgrep fallback when /proc is unreadable", { timeout: 30_000 }, async (t) => {
-  const root = mkdtempSync(join(tmpdir(), "skillbook-kill-pgrep-"));
-  const procDir = join(root, "no-proc");
-  const target = spawn("sleep", ["300"], { env: isolateEnv(process.env), stdio: "ignore" });
-  const targetExit = once(target, "exit");
-  t.after(() => {
-    if (target.exitCode === null && target.signalCode === null) target.kill("SIGKILL");
-    rmSync(root, { recursive: true, force: true });
-  });
+  const { root, procDir, target, targetExit } = spawnTargetUnderTemp(t, "skillbook-kill-pgrep-");
   await once(target, "spawn");
   fakePgrep(t, target.pid);
   assert.deepEqual(processesUnder(root, procDir), [String(target.pid)]);
@@ -715,6 +701,22 @@ function fakePgrep(t, pid) {
   writeFileSync(join(bin, "pgrep"), `#!/bin/sh\nprintf '%s\\n' "$*" >> "${calls}"\n${report}`, { mode: 0o755 });
   process.env.PATH = `${bin}:${savedPath}`;
   return calls;
+}
+
+/**
+ * A long-lived target under its own temp root, with a proc dir that cannot be
+ * read. Kills a live target and removes the root after the test.
+ */
+function spawnTargetUnderTemp(t, prefix) {
+  const root = mkdtempSync(join(tmpdir(), prefix));
+  const procDir = join(root, "no-proc");
+  const target = spawn("sleep", ["300"], { env: isolateEnv(process.env), stdio: "ignore" });
+  const targetExit = once(target, "exit");
+  t.after(() => {
+    if (target.exitCode === null && target.signalCode === null) target.kill("SIGKILL");
+    rmSync(root, { recursive: true, force: true });
+  });
+  return { root, procDir, target, targetExit };
 }
 
 /**
