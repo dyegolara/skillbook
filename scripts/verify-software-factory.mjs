@@ -196,7 +196,7 @@ const UNTANGLE_ENTRY_STAGE = { stage: "untangle-with-spec", key: "GRILL" };
 // The launched stage skills the pack owns, in chain order. The interactive
 // entry stages (grill-with-spec, untangle-with-spec) are not launched through
 // the wrapper and carry no Endings section.
-const LAUNCHED_STAGE_SKILLS = ["dev-flow", "code-review-loop", "create-pr", "babysit-pr"];
+export const LAUNCHED_STAGE_SKILLS = ["dev-flow", "code-review-loop", "create-pr", "babysit-pr"];
 // The skills that close with the shared `## Handoff rules` block.
 const HANDOFF_RULES_SKILLS = LAUNCHED_STAGE_SKILLS;
 const LAST_STAGE_SKILL = "babysit-pr";
@@ -1925,48 +1925,44 @@ function checkMultiplexerNames(problems, packDir, repoRoot) {
   }
 }
 
-function levelTwoSectionWithHeading(text, heading) {
-  const lines = text.split("\n");
-  const start = lines.findIndex((line) => line.trim() === `## ${heading}`);
-  if (start === -1) return null;
-  const section = [lines[start]];
-  for (let i = start + 1; i < lines.length; i += 1) {
-    if (/^#{1,2}\s/.test(lines[i])) break;
-    section.push(lines[i]);
-  }
-  return section.join("\n").replace(/\s+$/, "");
-}
-
-function whereYouRunSection(text) {
-  return levelTwoSectionWithHeading(text, WHERE_YOU_RUN_HEADING);
-}
-
-function checkWhereYouRun(problems, packDir) {
+function checkIdenticalSections(problems, packDir, skills, heading, requiredPhrases) {
   const sections = new Map();
-  for (const skill of CHAIN_SKILLS) {
-    const label = `skills/software-factory/${skill.name}/SKILL.md`;
-    const file = join(packDir, skill.name, "SKILL.md");
-    if (!existsSync(file)) continue;
-    const section = whereYouRunSection(readFileSync(file, "utf8"));
+  for (const skill of skills) {
+    const label = `skills/software-factory/${skill}/SKILL.md`;
+    const file = join(packDir, skill, "SKILL.md");
+    if (!existsSync(file)) continue; // the chain-skill check reports the missing file
+    const section = levelTwoSection(readFileSync(file, "utf8"), heading, {
+      includeHeading: true,
+    });
     if (section === null) {
-      problems.push(`${label}: missing the "## ${WHERE_YOU_RUN_HEADING}" section`);
+      problems.push(`${label}: missing the "## ${heading}" section`);
       continue;
     }
     sections.set(label, section);
     const normalized = section.replace(/\s+/g, " ");
-    for (const phrase of WHERE_YOU_RUN_REQUIRED) {
+    for (const phrase of requiredPhrases) {
       if (!normalized.includes(phrase.replace(/\s+/g, " "))) {
-        problems.push(`${label}: "## ${WHERE_YOU_RUN_HEADING}" section omits "${phrase}"`);
+        problems.push(`${label}: "## ${heading}" section omits "${phrase}"`);
       }
     }
   }
-  if (sections.size !== CHAIN_SKILLS.length) return;
+  if (sections.size !== skills.length) return;
   const [[firstLabel, firstSection], ...rest] = [...sections.entries()];
   for (const [label, section] of rest) {
     if (firstSection !== section) {
-      problems.push(`${firstLabel}: "## ${WHERE_YOU_RUN_HEADING}" section differs from ${label}`);
+      problems.push(`${firstLabel}: "## ${heading}" section differs from ${label}`);
     }
   }
+}
+
+function checkWhereYouRun(problems, packDir) {
+  checkIdenticalSections(
+    problems,
+    packDir,
+    CHAIN_SKILLS.map((skill) => skill.name),
+    WHERE_YOU_RUN_HEADING,
+    WHERE_YOU_RUN_REQUIRED
+  );
 }
 
 function missingEndingRules(normalized, surface) {
@@ -1976,29 +1972,13 @@ function missingEndingRules(normalized, surface) {
 }
 
 function checkEndings(problems, packDir) {
-  const sections = new Map();
-  for (const skill of LAUNCHED_STAGE_SKILLS) {
-    const label = `skills/software-factory/${skill}/SKILL.md`;
-    const file = join(packDir, skill, "SKILL.md");
-    if (!existsSync(file)) continue; // the chain-skill check reports the missing file
-    const section = levelTwoSectionWithHeading(readFileSync(file, "utf8"), ENDINGS_HEADING);
-    if (section === null) {
-      problems.push(`${label}: missing the "## ${ENDINGS_HEADING}" section`);
-      continue;
-    }
-    sections.set(label, section);
-    const normalized = section.replace(/\s+/g, " ");
-    for (const phrase of missingEndingRules(normalized, "section")) {
-      problems.push(`${label}: "## ${ENDINGS_HEADING}" section omits "${phrase}"`);
-    }
-  }
-  if (sections.size !== LAUNCHED_STAGE_SKILLS.length) return;
-  const [[firstLabel, firstSection], ...rest] = [...sections.entries()];
-  for (const [label, section] of rest) {
-    if (firstSection !== section) {
-      problems.push(`${firstLabel}: "## ${ENDINGS_HEADING}" section differs from ${label}`);
-    }
-  }
+  checkIdenticalSections(
+    problems,
+    packDir,
+    LAUNCHED_STAGE_SKILLS,
+    ENDINGS_HEADING,
+    ENDINGS_RULES.map((rule) => rule.section)
+  );
 }
 
 function checkImplementSpecEndings(problems, packDir) {
@@ -2032,16 +2012,14 @@ function checkStageDoneCall(problems, packDir) {
   }
 }
 
-function levelTwoSection(text, heading) {
+function levelTwoSection(text, heading, { includeHeading = false } = {}) {
   const lines = text.split("\n");
   const start = lines.findIndex((line) => line.trim() === `## ${heading}`);
   if (start === -1) return null;
-  const body = [];
-  for (let i = start + 1; i < lines.length; i += 1) {
-    if (/^#{1,2}\s/.test(lines[i])) break;
-    body.push(lines[i]);
-  }
-  return body.join("\n");
+  let end = start + 1;
+  while (end < lines.length && !/^#{1,2}\s/.test(lines[end])) end += 1;
+  const section = lines.slice(includeHeading ? start : start + 1, end).join("\n");
+  return includeHeading ? section.replace(/\s+$/, "") : section;
 }
 
 function checkEnvironmentGuide(problems, repoRoot) {

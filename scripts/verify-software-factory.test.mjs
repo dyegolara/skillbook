@@ -6,6 +6,7 @@ import { fileURLToPath } from "node:url";
 import { after, test } from "node:test";
 import assert from "node:assert/strict";
 import {
+  LAUNCHED_STAGE_SKILLS,
   PACKAGED_HELPERS,
   runningConversationCheckUnits,
   verifyAgentSteps,
@@ -165,8 +166,6 @@ const DRIFTED_HANDOFF_RULES = HANDOFF_RULES.replace(
   "Every stage shares one git worktree.",
   "Every stage shares one worktree."
 );
-
-const LAUNCHED_STAGE_SKILLS = ["dev-flow", "code-review-loop", "create-pr", "babysit-pr"];
 
 const ENDINGS_SECTION = [
   "## Endings",
