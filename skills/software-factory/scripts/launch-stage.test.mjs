@@ -2888,6 +2888,78 @@ test("a helper run outside a launched stage writes no stage ending record", asyn
   }
 });
 
+test("stage-done writes the launched attempt's stage ending record inside a launched stage", () => {
+  const worktree = mkdtempSync(join(tmpdir(), "stage-done-inside-"));
+  const stageDone = fileURLToPath(new URL("./stage-done.mjs", import.meta.url));
+  const env = isolateEnv({
+    ...process.env,
+    [STAGE_ENDING_ENV.spec]: "55",
+    [STAGE_ENDING_ENV.stage]: "babysit-pr",
+    [STAGE_ENDING_ENV.attempt]: "done-attempt",
+    [STAGE_ENDING_ENV.worktree]: worktree,
+  });
+  try {
+    const result = spawnSync(process.execPath, [stageDone], { encoding: "utf8", env, cwd: worktree });
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(
+      hasStageEnding({ worktreePath: worktree, spec: "55", stage: "babysit-pr", attempt: "done-attempt" }),
+      true
+    );
+    const record = JSON.parse(readFileSync(stageEndingPath(worktree, "55"), "utf8"));
+    assert.equal(record.ending, "done");
+    assert.equal(record.spec, "55");
+    assert.equal(record.stage, "babysit-pr");
+    assert.equal(record.attempt, "done-attempt");
+  } finally {
+    rmSync(worktree, { recursive: true, force: true });
+  }
+});
+
+test("stage-done writes no record outside a launched stage", () => {
+  const worktree = mkdtempSync(join(tmpdir(), "stage-done-outside-"));
+  const stageDone = fileURLToPath(new URL("./stage-done.mjs", import.meta.url));
+  const env = isolateEnv({ ...process.env });
+  for (const name of Object.values(STAGE_ENDING_ENV)) delete env[name];
+  try {
+    const result = spawnSync(process.execPath, [stageDone], { encoding: "utf8", env, cwd: worktree });
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(existsSync(stageEndingPath(worktree, "55")), false);
+    assert.deepEqual(readdirSync(worktree), []);
+  } finally {
+    rmSync(worktree, { recursive: true, force: true });
+  }
+});
+
+test("a stage-done record from an earlier attempt or run never satisfies a later attempt", () => {
+  const worktree = mkdtempSync(join(tmpdir(), "stage-done-stale-"));
+  const stageDone = fileURLToPath(new URL("./stage-done.mjs", import.meta.url));
+  const writeRecord = (attempt) =>
+    spawnSync(process.execPath, [stageDone], {
+      encoding: "utf8",
+      env: isolateEnv({
+        ...process.env,
+        [STAGE_ENDING_ENV.spec]: "55",
+        [STAGE_ENDING_ENV.stage]: "babysit-pr",
+        [STAGE_ENDING_ENV.attempt]: attempt,
+        [STAGE_ENDING_ENV.worktree]: worktree,
+      }),
+      cwd: worktree,
+    });
+  try {
+    assert.equal(writeRecord("earlier-attempt").status, 0);
+    assert.equal(
+      hasStageEnding({ worktreePath: worktree, spec: "55", stage: "babysit-pr", attempt: "earlier-attempt" }),
+      true
+    );
+    assert.equal(
+      hasStageEnding({ worktreePath: worktree, spec: "55", stage: "babysit-pr", attempt: "later-attempt" }),
+      false
+    );
+  } finally {
+    rmSync(worktree, { recursive: true, force: true });
+  }
+});
+
 test("the launch helper trusts the result kind instead of synthesizing one", async () => {
   const host = {
     name: "injected",
@@ -3252,6 +3324,7 @@ function stubEnvironment({
   wakeStatus = 0,
   nodeDir = "",
   recordEnding = "always",
+  endingScript = null,
   logArgs = false,
   logIdentity = false,
 } = {}) {
@@ -3259,11 +3332,13 @@ function stubEnvironment({
   const log = join(dir, "events.log");
   const count = join(dir, "pi.count");
   const ending =
-    recordEnding === "never"
-      ? ""
-      : recordEnding === "second"
-        ? `[ "$n" -eq 2 ] && {\n${recordStageEndingShell()}\n}\n`
-        : `${recordStageEndingShell()}\n`;
+    endingScript !== null
+      ? endingScript
+      : recordEnding === "never"
+        ? ""
+        : recordEnding === "second"
+          ? `[ "$n" -eq 2 ] && {\n${recordStageEndingShell()}\n}\n`
+          : `${recordStageEndingShell()}\n`;
   const argsLine =
     (logIdentity
       ? `echo "identity $SKILLBOOK_CHAIN_SPEC $SKILLBOOK_CHAIN_STAGE $SKILLBOOK_CHAIN_ATTEMPT $SKILLBOOK_CHAIN_WORKTREE" >> ${shellQuote(log)}\n`
@@ -3295,11 +3370,15 @@ exec ${shellQuote(process.execPath)} "$@"
   };
 }
 
-function runWrapper(stage, spec, pointers, env, { workBegunSeconds = 0, worktree = WORKTREE_PATH } = {}) {
-  return spawnSync("bash", ["-c", buildRetryWrapper(stage, spec, pointers, worktree, WRAPPER_ENV, { workBegunSeconds })], {
-    encoding: "utf8",
-    env,
-  });
+function runWrapper(stage, spec, pointers, env, { workBegunSeconds = 0, worktree = WORKTREE_PATH, wrapperEnv } = {}) {
+  return spawnSync(
+    "bash",
+    ["-c", buildRetryWrapper(stage, spec, pointers, worktree, wrapperEnv ?? WRAPPER_ENV, { workBegunSeconds })],
+    {
+      encoding: "utf8",
+      env,
+    }
+  );
 }
 
 test("the launch script lives under the worktree's chain files folder, not the OS temp directory", () => {
@@ -3717,6 +3796,101 @@ test("a stage ending record from an earlier attempt or run never satisfies a lat
       readFileSync(join(worktree, ".scratch", "software-factory", "stalled-55.json"), "utf8")
     );
     assert.equal(marker.reason, ENDED_WITHOUT_HANDOFF_MARKER_REASON);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("a stage that pauses on the person succeeds after one launch with no FAILED marker or wake", () => {
+  const openGrill = fileURLToPath(new URL("./open-grill-session.mjs", import.meta.url));
+  const { dir, log, env } = stubEnvironment({
+    logArgs: true,
+    endingScript:
+      `cd "$SKILLBOOK_CHAIN_WORKTREE" && SKILLBOOK_HOST=none ` +
+      `node ${shellQuote(openGrill)} 55 ${shellQuote("Re-enter the grill for spec #55 on a decision-forcing finding.")} >/dev/null 2>&1\n`,
+  });
+  const worktree = join(dir, "worktree");
+  mkdirSync(worktree, { recursive: true });
+  try {
+    const result = runWrapper("code-review-loop", "55", "pointers", env, {
+      workBegunSeconds: 60,
+      worktree,
+      wrapperEnv: openRouterSlotEnv("code-review-loop"),
+    });
+    assert.equal(result.status, 0, result.stderr);
+    const piLines = readFileSync(log, "utf8").split("\n").filter((line) => line.startsWith("pi "));
+    assert.equal(piLines.length, 1, "the stage launched once");
+    assert.ok(!piLines[0].includes("Notice:"), piLines[0]);
+    assert.ok(!result.stdout.includes("RETRY:"), result.stdout);
+    assert.ok(!result.stdout.includes("FAILED:"), result.stdout);
+    assert.ok(!readFileSync(log, "utf8").split("\n").some((line) => line.startsWith("wake ")));
+    assert.equal(existsSync(join(worktree, ".scratch", "software-factory", "stalled-55.json")), false);
+    const record = JSON.parse(readFileSync(stageEndingPath(worktree, "55"), "utf8"));
+    assert.equal(record.ending, "pause");
+    assert.equal(record.stage, "code-review-loop");
+    assert.ok(record.attempt);
+    assert.equal(
+      hasStageEnding({ worktreePath: worktree, spec: "55", stage: "code-review-loop", attempt: record.attempt }),
+      true
+    );
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("a last stage that declares done succeeds after one launch with no FAILED marker or wake", () => {
+  const stageDone = fileURLToPath(new URL("./stage-done.mjs", import.meta.url));
+  const { dir, log, env } = stubEnvironment({
+    logArgs: true,
+    endingScript: `node ${shellQuote(stageDone)}\n`,
+  });
+  const worktree = join(dir, "worktree");
+  mkdirSync(worktree, { recursive: true });
+  try {
+    const result = runWrapper("babysit-pr", "55", "pointers", env, {
+      workBegunSeconds: 60,
+      worktree,
+      wrapperEnv: openRouterSlotEnv("babysit-pr"),
+    });
+    assert.equal(result.status, 0, result.stderr);
+    const piLines = readFileSync(log, "utf8").split("\n").filter((line) => line.startsWith("pi "));
+    assert.equal(piLines.length, 1, "the stage launched once");
+    assert.ok(!piLines[0].includes("Notice:"), piLines[0]);
+    assert.ok(!result.stdout.includes("RETRY:"), result.stdout);
+    assert.ok(!result.stdout.includes("FAILED:"), result.stdout);
+    assert.ok(!readFileSync(log, "utf8").split("\n").some((line) => line.startsWith("wake ")));
+    assert.equal(existsSync(join(worktree, ".scratch", "software-factory", "stalled-55.json")), false);
+    const record = JSON.parse(readFileSync(stageEndingPath(worktree, "55"), "utf8"));
+    assert.equal(record.ending, "done");
+    assert.equal(record.stage, "babysit-pr");
+    assert.ok(record.attempt);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("a stage-done record from an earlier attempt or run does not satisfy a later attempt", () => {
+  const { dir, log, env } = stubEnvironment({ recordEnding: "never", logArgs: true });
+  const worktree = join(dir, "worktree");
+  mkdirSync(worktree, { recursive: true });
+  writeStageEnding({
+    worktreePath: worktree,
+    spec: "55",
+    stage: "babysit-pr",
+    attempt: "earlier-attempt",
+    ending: "done",
+  });
+  try {
+    const result = runWrapper("babysit-pr", "55", "pointers", env, {
+      workBegunSeconds: 60,
+      worktree,
+      wrapperEnv: openRouterSlotEnv("babysit-pr"),
+    });
+    assert.equal(result.status, 0, result.stderr);
+    const piLines = readFileSync(log, "utf8").split("\n").filter((line) => line.startsWith("pi "));
+    assert.equal(piLines.length, 2, "the stale done record did not count as this attempt's ending");
+    assert.ok(piLines[1].includes(ENDED_WITHOUT_HANDOFF_NOTICE), piLines[1]);
+    assert.ok(result.stdout.includes(`FAILED: launch error: ${ENDED_WITHOUT_HANDOFF_REASON}`), result.stdout);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
