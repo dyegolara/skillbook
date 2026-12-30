@@ -5,6 +5,11 @@
  * a heading, then what it was given (its arguments, or the ACP prompt's text),
  * so a test can see that a prompt reached the agent.
  *
+ * With STUB_AGENT_NO_STAGE_ENDING=1 it exits 0 without writing the stage
+ * ending record even when the wrapper's identity variables are present.
+ * STUB_AGENT_INVOCATION_LOG, when set, appends one JSON line per prompt with
+ * the stage, attempt and prompt so a test can observe every launch.
+ *
  * The stub has no file extension, so Node 18 loads it as CommonJS: it uses
  * `require`.
  *
@@ -25,10 +30,24 @@ export function writeStubGrok(dir) {
   writeFileSync(
     grok,
     `#!/usr/bin/env node
-const { mkdirSync, writeFileSync } = require("node:fs");
+const { appendFileSync, mkdirSync, writeFileSync } = require("node:fs");
 const { join } = require("node:path");
 const path = process.env.STUB_AGENT_HANDOFF_PATH;
+const invocationLog = process.env.STUB_AGENT_INVOCATION_LOG;
+const recordInvocation = (prompt) => {
+  if (!invocationLog) return;
+  appendFileSync(
+    invocationLog,
+    JSON.stringify({
+      stage: process.env.SKILLBOOK_CHAIN_STAGE ?? null,
+      attempt: process.env.SKILLBOOK_CHAIN_ATTEMPT ?? null,
+      prompt,
+    }) + "\\n",
+    "utf8"
+  );
+};
 const recordStageEnding = () => {
+  if (process.env.STUB_AGENT_NO_STAGE_ENDING === "1") return;
   const spec = process.env.SKILLBOOK_CHAIN_SPEC;
   const stage = process.env.SKILLBOOK_CHAIN_STAGE;
   const attempt = process.env.SKILLBOOK_CHAIN_ATTEMPT;
@@ -43,6 +62,7 @@ const recordStageEnding = () => {
   );
 };
 const handoff = (prompt) => {
+  recordInvocation(prompt);
   recordStageEnding();
   if (path) writeFileSync(path, "# stub agent handoff\\n" + prompt + "\\n", "utf8");
 };
