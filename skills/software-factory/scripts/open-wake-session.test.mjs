@@ -26,6 +26,7 @@ function giveUpCode(route) {
 const SUCCESS = CHAIN_OUTCOMES.success;
 const RETRIES_EXHAUSTED = giveUpCode("retriesExhausted");
 const SLOT_STEP = giveUpCode("slotStep");
+const ENDED_WITHOUT_HANDOFF = giveUpCode("endedWithoutHandoff");
 const WAKE_IDS = ["--repo-id", "r", "--worktree-id", "w", "--task-id", "t"];
 
 test("the wake label names the spec and the failed stage", () => {
@@ -72,11 +73,32 @@ test("the wake prompt tells the stayed story when the slot's retries exhausted",
   );
 });
 
+test("the wake prompt tells the ended-without-handoff story when two exit 0 attempts left no record", () => {
+  const prompt = buildWakePrompt({
+    stage: "code-review-loop",
+    spec: "55",
+    resumeCommand: RESUME_COMMAND,
+    route: "endedWithoutHandoff",
+  });
+  assert.equal(
+    prompt,
+    [
+      "WAKE NOTICE — this session is a notice for the maintainer; do not run any command or tool.",
+      "The chain parked: the code-review-loop stage gave up on spec #55 — it ended without a handoff twice on the Provider it launched with.",
+      "The maintainer resumes it with this exact command:",
+      "",
+      RESUME_COMMAND,
+    ].join("\n")
+  );
+});
+
 test("the outcome flag narrows a give-up code to its route, numeric or string", () => {
   assert.equal(parseOutcomeFlag(["--outcome", SLOT_STEP]), "slotStep");
   assert.equal(parseOutcomeFlag(["--outcome", CHAIN_OUTCOMES.slotStep]), "slotStep");
   assert.equal(parseOutcomeFlag(["--outcome", RETRIES_EXHAUSTED]), "retriesExhausted");
   assert.equal(parseOutcomeFlag(["--outcome", CHAIN_OUTCOMES.retriesExhausted]), "retriesExhausted");
+  assert.equal(parseOutcomeFlag(["--outcome", ENDED_WITHOUT_HANDOFF]), "endedWithoutHandoff");
+  assert.equal(parseOutcomeFlag(["--outcome", CHAIN_OUTCOMES.endedWithoutHandoff]), "endedWithoutHandoff");
 });
 
 test("the outcome flag rejects any outcome that is not a give-up, naming the value", () => {

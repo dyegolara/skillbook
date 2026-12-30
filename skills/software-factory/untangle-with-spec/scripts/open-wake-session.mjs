@@ -31,7 +31,7 @@ export function wakeLabel(spec, stage) {
 function giveUpOutcome(outcome) {
   if (Object.hasOwn(GIVE_UP_ROUTES, outcome)) return GIVE_UP_ROUTES[outcome];
   throw new Error(
-    `unknown outcome "${outcome}" — the wake fires only after a give-up (a slot step or exhausted retries)`
+    `unknown outcome "${outcome}" — the wake fires only after a give-up (a slot step, exhausted retries, or an ending without a handoff)`
   );
 }
 
@@ -42,11 +42,13 @@ function giveUpOutcome(outcome) {
  * retries stopped it. The walked route (`chain_slot_step`) is the existing
  * story — a pre-work failure or a crossed model id stopped the last filled
  * slot after the chain tried the filled Provider slots in order (stories
- * 24–25).
+ * 24–25). The ended-without-handoff route (`chain_ended_without_handoff`)
+ * names the two exit 0 attempts that left no stage ending record (ADR-0033).
  */
 const PARKED_ROUTE_SENTENCES = Object.freeze({
   retriesExhausted: "its work had begun on the Provider it launched with, and its retries stopped it.",
   slotStep: "the chain tried the filled Provider slots in order, and the last failure stopped it.",
+  endedWithoutHandoff: "it ended without a handoff twice on the Provider it launched with.",
 });
 
 /** The parked sentence for the narrowed give-up route. */

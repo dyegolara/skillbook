@@ -167,6 +167,7 @@ export const PACKAGED_HELPERS = [
   "agent-commands.mjs",
   "usage-limit.mjs",
   "stalled-marker.mjs",
+  "stage-ending.mjs",
   "preflight.mjs",
   "permissions.mjs",
 ];

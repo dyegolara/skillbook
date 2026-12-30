@@ -12,6 +12,7 @@ import { stageKey } from "./env-defaults.mjs";
 import { chooseHost } from "./host-registry.mjs";
 import { confirmStarted } from "./host-place.mjs";
 import { runCli } from "./host-shared.mjs";
+import { writeStageEndingForEnv } from "./stage-ending.mjs";
 import {
   buildResumeCommand,
   buildTerminalInput,
@@ -56,7 +57,20 @@ async function launchStageWithHost({ stage, spec, pointers, flags, deps = {} }) 
     existing !== null && existing !== undefined
       ? await host.openPlace({ ...context, existing })
       : await host.openPlace({ ...context, existing: null, relaunch: false });
-  if (place?.kind === "nohup") return { result: place, host };
+  // The stage ending belongs to the running attempt; outside a launched stage
+  // there is no attempt identity and writeStageEndingForEnv writes nothing.
+  const recordEnding = () =>
+    writeStageEndingForEnv({
+      env,
+      worktreePath,
+      ending: "next-stage",
+      nextStage: stage,
+      nextSpec: spec,
+    });
+  if (place?.kind === "nohup") {
+    recordEnding();
+    return { result: place, host };
+  }
 
   const reused = Boolean(existing) || Boolean(place?.reused);
   const openPlace = () =>
@@ -86,6 +100,7 @@ async function launchStageWithHost({ stage, spec, pointers, flags, deps = {} }) 
   };
   const reach = host.reachPlace(confirmed) ?? host.reachPlace(place) ?? null;
   if (reach) result.reach = reach;
+  recordEnding();
   return { result, host };
 }
 

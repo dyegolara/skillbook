@@ -158,18 +158,45 @@ export const CHAIN_OUTCOMES = Object.freeze({
   success: 1,
   retriesExhausted: 2,
   slotStep: 3,
+  endedWithoutHandoff: 4,
 });
 
 /**
  * The wake's give-up routes keyed by their numeric `CHAIN_OUTCOMES` code:
  * `retriesExhausted` is the stayed route (the stage's work had begun),
- * `slotStep` the walked route. Success is not a give-up route. The wake's CLI
- * receives the codes as strings, so its parser looks both forms up here.
+ * `slotStep` the walked route, `endedWithoutHandoff` the route that exits 0
+ * without leaving the stage ending record twice (ADR-0033). Success is not a
+ * give-up route. The wake's CLI receives the codes as strings, so its parser
+ * looks both forms up here.
  */
 export const GIVE_UP_ROUTES = Object.freeze({
   [CHAIN_OUTCOMES.retriesExhausted]: "retriesExhausted",
   [CHAIN_OUTCOMES.slotStep]: "slotStep",
+  [CHAIN_OUTCOMES.endedWithoutHandoff]: "endedWithoutHandoff",
 });
+
+/** The reason the FAILED marker gives after two attempts without a stage ending. */
+export const ENDED_WITHOUT_HANDOFF_REASON = "ended without a handoff";
+
+/** The stalled marker's reason value for that give-up. */
+export const ENDED_WITHOUT_HANDOFF_MARKER_REASON = "ended-without-handoff";
+
+/**
+ * The fixed notice appended to the second attempt's prompt when the first
+ * exited 0 without a stage ending record (ADR-0033).
+ */
+export const ENDED_WITHOUT_HANDOFF_NOTICE =
+  "Notice: The stage ended without handing off. Nobody answers questions in this place. " +
+  "Inspect what was left half-done — uncommitted work, ticket worktrees, open tickets — finish the work, " +
+  "and end through a helper. If a decision of the person is really needed, use the pause.";
+
+/** The one greppable line printed before the wraparound attempt. */
+export function endedWithoutHandoffRetryLine(spec, stage, provider) {
+  return (
+    `RETRY: ${chainCore(spec, stage)} ended without a handoff on provider '${provider}' — ` +
+    "running the stage once more"
+  );
+}
 
 /**
  * The post-injection check's parameters: the wrapper prints the sentinel as
@@ -297,11 +324,15 @@ export function buildResumeCommand({ stage, spec, pointers, worktreePath, env = 
 }
 
 /**
- * The retry wrapper injected into the stage terminal (ADR-0019, ADR-0020): the
- * sentinel's line and its hold (`START_LINE_HOLD_SECONDS`) before the first
- * attempt, then the filled slots in order.
- * An attempt that exits 0 ends the run as a success; only the output of a
- * failed attempt is read for a usage limit.
+ * The retry wrapper injected into the stage terminal (ADR-0019, ADR-0020,
+ * ADR-0033): the sentinel's line and its hold (`START_LINE_HOLD_SECONDS`)
+ * before the first attempt, then the filled slots in order.
+ * An attempt that exits 0 ends the run as a success only with the current
+ * attempt's stage ending record; the output is never read for that decision.
+ * Without the record the wrapper prints one greppable line and runs the stage
+ * once more on the same slot with the fixed notice appended to the prompt; a
+ * second exit 0 without the record gives up with the "ended without a handoff"
+ * reason. Only the output of a failed attempt is read for a usage limit.
  * Each slot runs up to `RETRY_ATTEMPTS` times with the doubling backoff. A
  * program that exits non-zero inside its first `workBegunSeconds` of life
  * failed before the stage began its work: the wrapper steps to the next
@@ -329,10 +360,12 @@ export function buildRetryWrapper(
   if (slots.length === 0) throw missingProviderError(stage);
   const sentinel = stageSentinel(spec, stage); // the first action, before any attempt
   const resumeCommand = buildResumeCommand({ stage, spec, pointers, worktreePath, env });
+  const noticePointers = `${pointers}\n\n${ENDED_WITHOUT_HANDOFF_NOTICE}`;
   const assignments = pinEnvironmentAssignments(env);
   const cases = slots
     .map((slot, index) => {
       const command = slot.problem ? "" : buildSlotCommand(slot, pointers);
+      const noticeCommand = slot.problem ? "" : buildSlotCommand(slot, noticePointers);
       const environment = slot.problem
         ? ""
         : shellEnvironmentAssignments(stageProgramEnvironment(slot.agent), { omitEmpty: true });
@@ -341,7 +374,8 @@ export function buildRetryWrapper(
         `chain_agent=${shellQuote(slot.agent)}; ` +
         `chain_env=${shellQuote(environment ? `${environment} ` : "")}; ` +
         `chain_command=${shellQuote(command)}; ` +
-        `chain_problem=${shellQuote(slot.problem ?? "")};;`
+        `chain_problem=${shellQuote(slot.problem ?? "")}; ` +
+        `chain_command_notice=${shellQuote(noticeCommand)};;`
       );
     })
     .join(" ");
@@ -350,8 +384,26 @@ export function buildRetryWrapper(
   const nodeBin = '"$NODE_BIN"'; // quoted: a Node path may have a space
   const usageLimitCli = shellQuote(fileURLToPath(new URL("./usage-limit.mjs", import.meta.url)));
   const stalledCli = shellQuote(fileURLToPath(new URL("./stalled-marker.mjs", import.meta.url)));
+  const endingCli = shellQuote(fileURLToPath(new URL("./stage-ending.mjs", import.meta.url)));
+  const quotedSpec = shellQuote(specNumber(spec));
+  const quotedStage = shellQuote(stage);
+  const quotedWorktree = shellQuote(worktreePath);
+  const recordCheck =
+    `${nodeBin} ${endingCli} check --worktree ${quotedWorktree} --spec ${quotedSpec} ` +
+    `--stage ${quotedStage} --attempt "$1" >/dev/null 2>&1`;
+  const attemptExport = (value) =>
+    `export SKILLBOOK_CHAIN_SPEC=${quotedSpec} SKILLBOOK_CHAIN_STAGE=${quotedStage} ` +
+    `SKILLBOOK_CHAIN_ATTEMPT="${value}" SKILLBOOK_CHAIN_WORKTREE=${quotedWorktree}; `;
+  const unsetIdentity =
+    "unset SKILLBOOK_CHAIN_SPEC SKILLBOOK_CHAIN_STAGE SKILLBOOK_CHAIN_ATTEMPT SKILLBOOK_CHAIN_WORKTREE; ";
+  const retryLine =
+    `printf '%s\\n' "RETRY: chain #${spec} ${stage} ended without a handoff on provider '$chain_provider' — ` +
+    'running the stage once more"; ';
+  const markerReason =
+    `chain_marker_reason=retries-exhausted; [ "$chain_outcome" -eq "$chain_ended_without_handoff" ] ` +
+    `&& chain_marker_reason=${shellQuote(ENDED_WITHOUT_HANDOFF_MARKER_REASON)}; `;
   const marker = [
-    `${nodeBin} ${stalledCli} write --worktree ${shellQuote(worktreePath)} --spec ${spec} --stage ${shellQuote(stage)} --reason retries-exhausted --resume ${shellQuote(resumeCommand)}; `,
+    `${nodeBin} ${stalledCli} write --worktree ${shellQuote(worktreePath)} --spec ${spec} --stage ${shellQuote(stage)} --reason "$chain_marker_reason" --resume ${shellQuote(resumeCommand)}; `,
     `printf '%s\\n' \"FAILED: ${chainCore(spec, stage)} gave up on provider '$chain_provider'\"; `,
     `printf '%s\\n' \"FAILED: launch error: $chain_reason\"; `,
     `printf '%s\\n' ${shellQuote(`FAILED: resume with: ${resumeCommand}`)}; `,
@@ -366,7 +418,31 @@ export function buildRetryWrapper(
     `${assignments ? `export ${assignments}; ` : ""}` +
     `chain_slot=1; chain_total=${slots.length}; chain_outcome=0; chain_status=1; chain_reason=''; ` +
     // The wrapper's outcome codes, named once so the comparisons read.
-    `chain_success=${CHAIN_OUTCOMES.success}; chain_retries_exhausted=${CHAIN_OUTCOMES.retriesExhausted}; chain_slot_step=${CHAIN_OUTCOMES.slotStep}; ` +
+    `chain_success=${CHAIN_OUTCOMES.success}; chain_retries_exhausted=${CHAIN_OUTCOMES.retriesExhausted}; chain_slot_step=${CHAIN_OUTCOMES.slotStep}; chain_ended_without_handoff=${CHAIN_OUTCOMES.endedWithoutHandoff}; ` +
+    `chain_wrap=0; chain_attempt_id=''; ` +
+    // Exit 0 reads only the current attempt's record, never the output (#421).
+    `chain_recorded() { ${recordCheck}; }; ` +
+    "chain_after_zero() { " +
+    'rm -f "$chain_mix"; ' +
+    'if chain_recorded "$chain_attempt_id"; then chain_outcome=$chain_success; return 0; fi; ' +
+    'if [ "$chain_wrap" -eq 0 ]; then ' +
+    "chain_wrap=1; " +
+    retryLine +
+    "chain_started=$(date +%s); " +
+    'chain_mix=$(mktemp "${TMPDIR:-/tmp}/skillbook-chain.XXXXXX"); ' +
+    'chain_attempt_id="${chain_mix##*/}-$chain_slot-$chain_attempt-wrap"; ' +
+    attemptExport("$chain_attempt_id") +
+    'set -o pipefail; eval "$chain_env$chain_command_notice" 2>&1 | tee "$chain_mix"; chain_status=${PIPESTATUS[0]}; ' +
+    unsetIdentity +
+    'if [ "$chain_status" -eq 0 ]; then ' +
+    'rm -f "$chain_mix"; ' +
+    'if chain_recorded "$chain_attempt_id"; then chain_outcome=$chain_success; return 0; fi; ' +
+    `chain_reason="${ENDED_WITHOUT_HANDOFF_REASON}"; chain_outcome=$chain_ended_without_handoff; return 1; ` +
+    "fi; " +
+    "chain_outcome=0; return 2; " +
+    "fi; " +
+    `chain_reason="${ENDED_WITHOUT_HANDOFF_REASON}"; chain_outcome=$chain_ended_without_handoff; return 1; ` +
+    "}; " +
     'while [ "$chain_slot" -le "$chain_total" ]; do ' +
     `case "$chain_slot" in ${cases} esac; ` +
     "chain_outcome=0; " +
@@ -377,9 +453,11 @@ export function buildRetryWrapper(
     `chain_attempt=1; while [ "$chain_attempt" -le ${RETRY_ATTEMPTS} ]; do ` +
     "chain_started=$(date +%s); " +
     'chain_mix=$(mktemp "${TMPDIR:-/tmp}/skillbook-chain.XXXXXX"); ' +
+    'chain_attempt_id="${chain_mix##*/}-$chain_slot-$chain_attempt"; ' +
+    attemptExport("$chain_attempt_id") +
     'set -o pipefail; eval "$chain_env$chain_command" 2>&1 | tee "$chain_mix"; chain_status=${PIPESTATUS[0]}; ' +
-    // Exit 0 is success whatever the output says: a second run could commit twice.
-    `[ "$chain_status" -eq 0 ] && { rm -f "$chain_mix"; chain_outcome=$chain_success; break; }; ` +
+    unsetIdentity +
+    'if [ "$chain_status" -eq 0 ]; then chain_after_zero; chain_zero_rc=$?; if [ "$chain_zero_rc" -eq 2 ]; then :; else break; fi; fi; ' +
     `chain_limit=$(${nodeBin} ${usageLimitCli} classify --agent "$chain_agent" <"$chain_mix"); rm -f "$chain_mix"; ` +
     'if echo "$chain_limit" | grep -q \'"limit":true\'; then ' +
     'if [ "$chain_slot" -lt "$chain_total" ]; then chain_reason="usage limit on $chain_provider"; chain_outcome=$chain_slot_step; break; fi; ' +
@@ -390,8 +468,12 @@ export function buildRetryWrapper(
     `chain_until=$(${nodeBin} -e 'process.stdout.write(new Date(Date.now()+Number(process.argv[1])*1000).toISOString())' "$chain_sleep"); ` +
     `printf '%s\\n' "WAITING: chain #${spec} ${stage} on $chain_provider usage limit until $chain_until"; ` +
     '${CHAIN_SLEEP:-sleep} "$chain_sleep"; chain_waited=$((chain_waited + chain_sleep)); ' +
-    'chain_mix=$(mktemp "${TMPDIR:-/tmp}/skillbook-chain.XXXXXX"); set -o pipefail; eval "$chain_env$chain_command" 2>&1 | tee "$chain_mix"; chain_status=${PIPESTATUS[0]}; ' +
-    `[ "$chain_status" -eq 0 ] && { rm -f "$chain_mix"; chain_outcome=$chain_success; break 2; }; ` +
+    'chain_mix=$(mktemp "${TMPDIR:-/tmp}/skillbook-chain.XXXXXX"); ' +
+    'chain_attempt_id="${chain_mix##*/}-$chain_slot-$chain_attempt-wait"; ' +
+    attemptExport("$chain_attempt_id") +
+    'set -o pipefail; eval "$chain_env$chain_command" 2>&1 | tee "$chain_mix"; chain_status=${PIPESTATUS[0]}; ' +
+    unsetIdentity +
+    'if [ "$chain_status" -eq 0 ]; then chain_after_zero; chain_zero_rc=$?; if [ "$chain_zero_rc" -eq 2 ]; then :; else break 2; fi; fi; ' +
     `chain_limit=$(${nodeBin} ${usageLimitCli} classify --agent "$chain_agent" <"$chain_mix"); rm -f "$chain_mix"; ` +
     'echo "$chain_limit" | grep -q \'"limit":true\' || { chain_reason="exited $chain_status after usage-limit wait"; break; }; ' +
     "done; " +
@@ -406,12 +488,13 @@ export function buildRetryWrapper(
     "chain_attempt=$((chain_attempt+1)); done; " +
     `[ "$chain_outcome" -eq 0 ] && { chain_reason="exited $chain_status after ${RETRY_ATTEMPTS} attempts"; chain_outcome=$chain_retries_exhausted; }; ` +
     "fi; " +
-    'if [ "$chain_outcome" -ne "$chain_success" ] && [ "$chain_outcome" -ne "$chain_retries_exhausted" ] && [ "$chain_slot" -lt "$chain_total" ]; then ' +
+    'if [ "$chain_outcome" -ne "$chain_success" ] && [ "$chain_outcome" -ne "$chain_retries_exhausted" ] && [ "$chain_outcome" -ne "$chain_ended_without_handoff" ] && [ "$chain_slot" -lt "$chain_total" ]; then ' +
     providerFailure +
     "chain_slot=$((chain_slot+1)); continue; fi; " +
     "break; " +
     "done; " +
     'if [ "$chain_outcome" -ne "$chain_success" ]; then ' +
+    markerReason +
     marker +
     " fi"
   );
