@@ -127,6 +127,9 @@ export const ENDED_WITHOUT_HANDOFF_REASON = "ended without a handoff";
 /** The stalled marker's reason value for that give-up. */
 export const ENDED_WITHOUT_HANDOFF_MARKER_REASON = "ended-without-handoff";
 
+/** The stalled marker's reason value for the stayed give-up after the retries. */
+export const RETRIES_EXHAUSTED_MARKER_REASON = "retries-exhausted";
+
 /**
  * The fixed notice appended to the second attempt's prompt when the first
  * exited 0 without a stage ending record (ADR-0033).
@@ -275,7 +278,7 @@ export function buildRetryWrapper(
   const retryLine =
     `printf ${shellQuote(`${endedWithoutHandoffRetryLine(spec, stage, "%s")}\\n`)} "$chain_provider"; `;
   const markerReason =
-    `chain_marker_reason=retries-exhausted; [ "$chain_outcome" -eq "$chain_ended_without_handoff" ] ` +
+    `chain_marker_reason=${shellQuote(RETRIES_EXHAUSTED_MARKER_REASON)}; [ "$chain_outcome" -eq "$chain_ended_without_handoff" ] ` +
     `&& chain_marker_reason=${shellQuote(ENDED_WITHOUT_HANDOFF_MARKER_REASON)}; `;
   const marker = [
     `${nodeBin} ${stalledCli} write --worktree ${shellQuote(worktreePath)} --spec ${spec} --stage ${shellQuote(stage)} --reason "$chain_marker_reason" --resume ${shellQuote(resumeCommand)}; `,
@@ -316,7 +319,6 @@ export function buildRetryWrapper(
     'if [ "$chain_wrap" -eq 0 ]; then ' +
     "chain_wrap=1; " +
     retryLine +
-    "chain_started=$(date +%s); " +
     'chain_launch "-wrap" "$chain_command_notice"; chain_zero_rc=$?; ' +
     'if [ "$chain_zero_rc" -eq 2 ]; then chain_outcome=0; return 2; fi; ' +
     'return "$chain_zero_rc"; ' +
@@ -335,7 +337,7 @@ export function buildRetryWrapper(
     "else " +
     "chain_begun=0; chain_waited=0; " +
     `chain_attempt=1; while [ "$chain_attempt" -le ${RETRY_ATTEMPTS} ]; do ` +
-    "chain_started=$(date +%s); " +
+    "chain_wrap=0; chain_started=$(date +%s); " +
     'chain_launch "" "$chain_command"; chain_zero_rc=$?; [ "$chain_zero_rc" -eq 2 ] || break; ' +
     `chain_limit=$(${nodeBin} ${usageLimitCli} classify --agent "$chain_agent" <"$chain_mix"); rm -f "$chain_mix"; ` +
     'if echo "$chain_limit" | grep -q \'"limit":true\'; then ' +
