@@ -43,8 +43,8 @@ The coordinator conversation for this stage persists across rounds on the same
 spec and integration branch. The first round starts it through the pack helper
 as today. Later rounds are delivered into that same conversation through the
 multiplexer host's adapters; the helper injects a fresh launch script instead
-of opening a new place. When no multiplexer is hosting the conversation,
-`host-none.mjs` still starts a new conversation each launch. This
+of opening a new place. When no multiplexer is hosting the conversation, the
+no-multiplexer host still starts a new conversation each launch. This
 conversation is the coordinator only — the Standards and Spec axis sub-agents
 start fresh every round. The coordinator keeps a ledger across rounds, dedupes
 axis findings against it, checks that earlier findings are fixed, and does not

@@ -473,7 +473,7 @@ function reviewReuseProse(name) {
     "open, fixed, and dropped",
     "reviewer conversation is gone",
     "review-*.md",
-    "host-none.mjs",
+    "no-multiplexer host",
     "last reviewed HEAD",
     "labelled `follow-up`",
     "Round 1",
@@ -3091,6 +3091,72 @@ test("rejects a multiplexer name in a stage skill", () => {
     ),
     problems.join("\n")
   );
+});
+
+test("rejects the no-multiplexer host module filename in a stage skill", () => {
+  const problems = verify(
+    makeRepo({
+      skillOverrides: {
+        "dev-flow": {
+          body: [
+            defaultSkillBody("dev-flow"),
+            "The `host-none.mjs` module still starts a new conversation each launch.",
+          ].join("\n"),
+        },
+      },
+    })
+  );
+  assert.ok(
+    problems.some(
+      (problem) =>
+        problem.includes(
+          'skills/software-factory/dev-flow/SKILL.md: names the no-multiplexer host module ("host-none.mjs")'
+        )
+    ),
+    problems.join("\n")
+  );
+});
+
+test("rejects the no-multiplexer host module filename in a helper outside its module and registry", () => {
+  const problems = verify(
+    makeRepo({ helperText: `${helper}\nexport const noneModule = "host-none.mjs";\n` })
+  );
+  assert.ok(
+    problems.some(
+      (problem) =>
+        problem.includes(
+          'skills/software-factory/scripts/launch-stage.mjs: names the no-multiplexer host module ("host-none.mjs")'
+        )
+    ),
+    problems.join("\n")
+  );
+});
+
+test("allows the no-multiplexer host module filename in its module, the registry, the guide and the tests", () => {
+  const pack = makeRepo({
+    guideText: `${environmentGuideText()}\nThe \`host-none.mjs\` module is the no-multiplexer host.\n`,
+    hostModules: {
+      "host-none.mjs": "// host-none.mjs — the no-multiplexer host\nexport const host = {};\n",
+    },
+  });
+  writeFileSync(join(pack, "scripts", "host-none.test.mjs"), '// host-none.mjs\n');
+  assert.deepEqual(verify(pack), []);
+});
+
+test("allows the bare word none in a stage skill without treating it as a multiplexer host name", () => {
+  const problems = verify(
+    makeRepo({
+      skillOverrides: {
+        "dev-flow": {
+          body: [
+            defaultSkillBody("dev-flow"),
+            "One terminal per stage, none per sub-agent.",
+          ].join("\n"),
+        },
+      },
+    })
+  );
+  assert.deepEqual(problems, []);
 });
 
 test("scans a multiplexer host name added by one registry import without editing a verifier list", () => {
