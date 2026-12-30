@@ -33,33 +33,36 @@ export const HC_OUTSIDE_VARS = Object.freeze([
   "DBUS_SESSION_BUS_ADDRESS",
 ]);
 
-/** Pids, other than this one, whose argv or environment names `root` (Linux /proc; empty elsewhere). */
+/**
+ * Pids, other than this one, whose argv or environment names `root`: the Linux
+ * /proc scan plus the `pgrep -f` fallback for a system with no readable /proc.
+ */
 export function processesUnder(root) {
-  let entries;
+  let entries = [];
   try {
     entries = readdirSync("/proc").filter((name) => /^\d+$/.test(name) && Number(name) !== process.pid);
-  } catch {
-    return [];
-  }
-  return entries.filter((pid) => {
+  } catch {}
+  const fromProc = entries.filter((pid) => {
     try {
       return ["cmdline", "environ"].some((file) => readFileSync(`/proc/${pid}/${file}`, "latin1").includes(root));
     } catch {
       return false;
     }
   });
+  const listed = spawnSync("pgrep", ["-f", root], { env: isolateEnv(process.env), encoding: "utf8" }).stdout ?? "";
+  const pids = new Set([...fromProc, ...listed.split("\n")]);
+  return [...pids].filter((pid) => pid && Number(pid) !== process.pid);
 }
 
 /**
  * Kill every process but this one that names the throwaway directory `root`,
- * until none is left. Synchronous, so an exit handler can run it. `pgrep` covers
- * a system with no /proc; `pkill` would also kill a parent that names `root`,
- * and this process is `pkill`'s parent.
+ * until none is left. Synchronous, so an exit handler can run it. Detection is
+ * `processesUnder`, including its `pgrep` fallback; `pkill` would also kill a
+ * parent that names `root`, and this process is `pkill`'s parent.
  */
 export function killProcessesUnder(root) {
   for (let round = 0; round < 10; round += 1) {
-    const listed = spawnSync("pgrep", ["-f", root], { env: isolateEnv(process.env), encoding: "utf8" }).stdout ?? "";
-    const left = [...processesUnder(root), ...listed.split("\n")].filter((pid) => pid && Number(pid) !== process.pid);
+    const left = processesUnder(root);
     if (left.length === 0) break;
     for (const pid of left) {
       try {
@@ -71,7 +74,8 @@ export function killProcessesUnder(root) {
 }
 
 /**
- * Wait until no process but this one names `root`, for at most `timeoutMs`. A
+ * Wait until no process but this one names `root`, for at most `timeoutMs`.
+ * Detection is `processesUnder`, the same path as `killProcessesUnder`. A
  * process still alive at the limit is killed with `killProcessesUnder`; the
  * wait then polls for at most `Math.max(timeoutMs, 1_000)` ms. A process that
  * survives that bound is left to the caller: this does not promise it is gone
