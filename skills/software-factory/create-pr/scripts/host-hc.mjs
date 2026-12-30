@@ -6,7 +6,13 @@
  * `HC_TERMINAL_ID` and does not copy `herdr.tab`.
  */
 import { realpathSync } from "node:fs";
-import { classifyForeground, failedStagesFromPlaces, interactiveAgentProgram, placeName } from "./host-place.mjs";
+import {
+  classifyForeground,
+  failedStagesFromPlaces,
+  interactiveAgentProgram,
+  placeName,
+  preparePlaceName,
+} from "./host-place.mjs";
 import { runCommand } from "./host-shared.mjs";
 import { writeStalledMarker } from "./stalled-marker.mjs";
 
@@ -143,27 +149,21 @@ export async function freeBareShellHcPlace({ name, deps = {} }) {
  * @param {{ label: string, spec?: string|number, stage?: string, deps?: object }} options
  */
 export async function prepareHcPlaceName({ label, spec, stage, deps = {} }) {
-  const name = placeName(label);
-  const got = await hcGetTerminal(name, deps);
-  if (got.status !== 0 || !got.terminal) return name;
-  if (got.terminal.state !== "live") return name;
-  const kind = classifyForeground(got.terminal.foreground);
-  if (kind === "bare-shell") {
-    await freeBareShellHcPlace({ name, deps });
-    return name;
-  }
-  const worktreePath = deps.worktreePath ?? process.cwd();
-  if (spec !== undefined && stage) {
-    writeStalledMarker({
-      worktreePath,
-      spec,
-      stage,
-      reason: nameTakenError(name),
-      resumeCommand: deps.stallResumeCommand,
-      handoffPath: deps.stallHandoffPath,
-    });
-  }
-  throw new Error(nameTakenError(name));
+  return preparePlaceName({
+    label,
+    spec,
+    stage,
+    worktreePath: deps.worktreePath,
+    deps,
+    nameTakenError,
+    lookupPlace: async (name, deps) => {
+      const got = await hcGetTerminal(name, deps);
+      if (got.status !== 0 || !got.terminal) return null;
+      if (got.terminal.state !== "live") return null;
+      return { foreground: got.terminal.foreground };
+    },
+    freeBareShell: (_holder, name, deps) => freeBareShellHcPlace({ name, deps }),
+  });
 }
 
 /** Open a place. `program` is the argv after `--`. */

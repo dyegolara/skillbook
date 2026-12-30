@@ -15,10 +15,10 @@ import {
   failedStagesFromPlaces,
   interactiveAgentProgram,
   placeName,
+  preparePlaceName,
   sleep,
 } from "./host-place.mjs";
 import { personPauseLines, runCommand } from "./host-shared.mjs";
-import { writeStalledMarker } from "./stalled-marker.mjs";
 
 const WINDOW_FORMAT =
   "#{window_id}|#{session_name}|#{window_name}|#{@skillbook_label}|#{@skillbook_worktree}|#{pane_id}|#{pane_pid}|#{pane_current_command}|#{pane_tty}";
@@ -255,31 +255,25 @@ async function freeBareShellWindow(windowId, deps = {}) {
  * shell (ADR-0025); an agent or running launch script is a hard error.
  */
 export async function prepareTmuxPlaceName({ label, spec, stage, worktreePath, deps = {} }) {
-  const name = placeName(label);
-  const sessionName = insideSession(deps) ? await currentSessionName(deps) : tmuxSessionName(spec);
-  const rows = (await listWindows(deps)).filter(
-    (row) => row.sessionName === sessionName && row.windowName === name
-  );
-  if (rows.length === 0) return name;
-  const row = rows.find((entry) => entry.label === label) ?? rows[0];
-  const foreground = await tmuxWindowForeground(row, deps);
-  const kind = classifyForeground(foreground);
-  if (kind === "bare-shell") {
-    await freeBareShellWindow(row.windowId, deps);
-    return name;
-  }
-  const reason = nameTakenError(name);
-  if (spec !== undefined && spec !== null && stage) {
-    writeStalledMarker({
-      worktreePath: worktreePath ?? deps.worktreePath ?? process.cwd(),
-      spec,
-      stage,
-      reason,
-      resumeCommand: deps.stallResumeCommand,
-      handoffPath: deps.stallHandoffPath,
-    });
-  }
-  throw new Error(reason);
+  return preparePlaceName({
+    label,
+    spec,
+    stage,
+    worktreePath: worktreePath ?? deps.worktreePath,
+    deps,
+    nameTakenError,
+    lookupPlace: async (name, deps) => {
+      const sessionName = insideSession(deps) ? await currentSessionName(deps) : tmuxSessionName(spec);
+      const rows = (await listWindows(deps)).filter(
+        (row) => row.sessionName === sessionName && row.windowName === name
+      );
+      if (rows.length === 0) return null;
+      const row = rows.find((entry) => entry.label === label) ?? rows[0];
+      const foreground = await tmuxWindowForeground(row, deps);
+      return { foreground, windowId: row.windowId };
+    },
+    freeBareShell: (holder, _name, deps) => freeBareShellWindow(holder.windowId, deps),
+  });
 }
 
 async function openTmuxPlace({ kind, label, spec, stage, existing, worktreePath, deps = {} }) {

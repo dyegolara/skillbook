@@ -1,7 +1,7 @@
 /**
  * host-place.mjs — the host contract's shared place-text utilities: foreground
- * classification, sentinel polling, ANSI handling, place names and place-text
- * failure matching.
+ * classification, sentinel polling, ANSI handling, place names, place-name
+ * preparation and place-text failure matching.
  *
  * Every multiplexer host fills the same contract (see host-registry.mjs); the
  * started-check below is shared by the stage launch so each host polls its own
@@ -10,6 +10,7 @@
 import { basename } from "node:path";
 import { AGENT_COMMANDS, buildAgentCommandInteractive } from "./agent-commands.mjs";
 import { PROVIDER_AGENTS, resolveProviderSlots } from "./env-defaults.mjs";
+import { writeStalledMarker } from "./stalled-marker.mjs";
 import {
   VERIFY_MAX_RELAUNCHES,
   VERIFY_POLL_INTERVAL_MS,
@@ -65,6 +66,42 @@ export function classifyForeground(foreground) {
   }
   if (INTERPRETERS.has(base) && AGENT_BINARIES.has(scriptTarget(argv))) return "agent";
   return "blocked";
+}
+
+/**
+ * Before opening a place named after a chain label, free a finished bare shell
+ * (ADR-0025); an agent or running launch script writes the stalled marker and
+ * is a hard error. The host supplies its lookup and bare-shell free operations.
+ */
+export async function preparePlaceName({
+  label,
+  spec,
+  stage,
+  worktreePath,
+  deps = {},
+  nameTakenError,
+  lookupPlace,
+  freeBareShell,
+}) {
+  const name = placeName(label);
+  const holder = await lookupPlace(name, deps);
+  if (!holder) return name;
+  if (classifyForeground(holder.foreground) === "bare-shell") {
+    await freeBareShell(holder, name, deps);
+    return name;
+  }
+  const reason = nameTakenError(name);
+  if (spec !== undefined && spec !== null && stage) {
+    writeStalledMarker({
+      worktreePath: worktreePath ?? deps.worktreePath ?? process.cwd(),
+      spec,
+      stage,
+      reason,
+      resumeCommand: deps.stallResumeCommand,
+      handoffPath: deps.stallHandoffPath,
+    });
+  }
+  throw new Error(reason);
 }
 
 /**
