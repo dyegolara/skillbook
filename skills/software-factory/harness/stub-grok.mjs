@@ -21,6 +21,10 @@
  */
 import { chmodSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { STAGE_ENDING_ENV } from "../scripts/stage-ending.mjs";
+
+const STAGE_ENDING_CLI = fileURLToPath(new URL("../scripts/stage-ending.mjs", import.meta.url));
 
 /** Write an executable named `grok` that writes the handoff file and exits 0. */
 export function writeStubGrok(dir) {
@@ -30,8 +34,10 @@ export function writeStubGrok(dir) {
   writeFileSync(
     grok,
     `#!/usr/bin/env node
-const { appendFileSync, mkdirSync, writeFileSync } = require("node:fs");
-const { join } = require("node:path");
+const { appendFileSync, writeFileSync } = require("node:fs");
+const { execFileSync } = require("node:child_process");
+const STAGE_ENDING_ENV = ${JSON.stringify(STAGE_ENDING_ENV)};
+const STAGE_ENDING_CLI = ${JSON.stringify(STAGE_ENDING_CLI)};
 const path = process.env.STUB_AGENT_HANDOFF_PATH;
 const invocationLog = process.env.STUB_AGENT_INVOCATION_LOG;
 const recordInvocation = (prompt) => {
@@ -39,8 +45,8 @@ const recordInvocation = (prompt) => {
   appendFileSync(
     invocationLog,
     JSON.stringify({
-      stage: process.env.SKILLBOOK_CHAIN_STAGE ?? null,
-      attempt: process.env.SKILLBOOK_CHAIN_ATTEMPT ?? null,
+      stage: process.env[STAGE_ENDING_ENV.stage] ?? null,
+      attempt: process.env[STAGE_ENDING_ENV.attempt] ?? null,
       prompt,
     }) + "\\n",
     "utf8"
@@ -48,18 +54,8 @@ const recordInvocation = (prompt) => {
 };
 const recordStageEnding = () => {
   if (process.env.STUB_AGENT_NO_STAGE_ENDING === "1") return;
-  const spec = process.env.SKILLBOOK_CHAIN_SPEC;
-  const stage = process.env.SKILLBOOK_CHAIN_STAGE;
-  const attempt = process.env.SKILLBOOK_CHAIN_ATTEMPT;
-  const worktree = process.env.SKILLBOOK_CHAIN_WORKTREE;
-  if (!spec || !stage || !attempt || !worktree) return;
-  const dir = join(worktree, ".scratch", "software-factory");
-  mkdirSync(dir, { recursive: true });
-  writeFileSync(
-    join(dir, "stage-ending-" + spec + ".json"),
-    JSON.stringify({ spec, stage, attempt, ending: "next-stage", at: new Date().toISOString() }, null, 2) + "\\n",
-    "utf8"
-  );
+  if (Object.values(STAGE_ENDING_ENV).some((name) => !process.env[name])) return;
+  execFileSync(process.execPath, [STAGE_ENDING_CLI, "write", "--ending", "next-stage"], { stdio: "ignore" });
 };
 const handoff = (prompt) => {
   recordInvocation(prompt);

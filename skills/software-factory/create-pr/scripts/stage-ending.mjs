@@ -8,11 +8,12 @@
  *
  * Usage:
  *   node stage-ending.mjs check --worktree <path> --spec <n> --stage <stage> --attempt <id>
+ *   node stage-ending.mjs write --ending <ending>
  */
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { pathToFileURL } from "node:url";
-import { specNumber } from "./chain-wrapper.mjs";
+import { specNumber } from "./spec-number.mjs";
 import { chainFilesRelPath } from "./chain-files.mjs";
 
 /**
@@ -112,18 +113,22 @@ export function writeStageEndingForEnv({ env = process.env, worktreePath, ending
   return writeStageEnding({ ...identity, worktreePath: target }, { ending, ...details });
 }
 
+/** The stage ending record on disk for one spec, or null when unreadable. */
+export function readStageEnding(worktreePath, spec) {
+  try {
+    const body = JSON.parse(readFileSync(stageEndingPath(worktreePath, spec), "utf8"));
+    return body !== null && typeof body === "object" && !Array.isArray(body) ? body : null;
+  } catch {
+    return null;
+  }
+}
+
 /** Whether the record on disk belongs to this exact attempt identity and carries a valid ending. */
 export function hasStageEnding(identity) {
   const { worktreePath, spec, stage, attempt } = identity ?? {};
-  let body;
-  try {
-    body = JSON.parse(readFileSync(stageEndingPath(worktreePath, spec), "utf8"));
-  } catch {
-    return false;
-  }
+  const body = readStageEnding(worktreePath, spec);
   return (
     body !== null &&
-    typeof body === "object" &&
     String(body.spec) === String(spec) &&
     body.stage === stage &&
     body.attempt === attempt &&
@@ -141,8 +146,19 @@ function parseFlag(argv, name) {
 
 export function main(argv = process.argv.slice(2)) {
   const command = argv[0];
+  if (command === "write") {
+    const ending = parseFlag(argv, "--ending");
+    if (!ending) throw new Error("write requires --ending");
+    if (!STAGE_ENDINGS.includes(ending)) {
+      throw new Error(`write requires --ending to be one of: ${STAGE_ENDINGS.join(", ")}`);
+    }
+    writeStageEndingForEnv({ ending });
+    return;
+  }
   if (command !== "check") {
-    throw new Error("usage: stage-ending.mjs check --worktree <path> --spec <n> --stage <stage> --attempt <id>");
+    throw new Error(
+      "usage: stage-ending.mjs check --worktree <path> --spec <n> --stage <stage> --attempt <id> | write --ending <ending>"
+    );
   }
   const identity = {
     worktreePath: parseFlag(argv, "--worktree"),
