@@ -16,6 +16,7 @@ import { stalledMarkerPath, writeStalledMarker } from "./stalled-marker.mjs";
 import {
   ENDED_WITHOUT_HANDOFF_MARKER_REASON,
   ENDED_WITHOUT_HANDOFF_REASON,
+  RETRIES_EXHAUSTED_MARKER_REASON,
 } from "./chain-wrapper.mjs";
 import { statusViewLines, main } from "./status-view.mjs";
 
@@ -621,7 +622,7 @@ test("the stalled reason attaches only to its own stage and other marker reasons
       worktreePath: fixture.path,
       spec: "55",
       stage: "dev-flow",
-      reason: "retries-exhausted",
+      reason: RETRIES_EXHAUSTED_MARKER_REASON,
     });
     const otherReason = await hcStatusView(fixture, { places });
     assert.match(
