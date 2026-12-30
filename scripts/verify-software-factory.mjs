@@ -143,6 +143,8 @@ export const PACKAGED_HELPERS = [
   "agent-commands.mjs",
   "usage-limit.mjs",
   "stalled-marker.mjs",
+  "preflight.mjs",
+  "permissions.mjs",
 ];
 const ADR_FILE = "docs/adr/0006-chain-skills-cross-model-handoffs.md";
 const PACK_README_FILE = "skills/software-factory/README.md";
@@ -1624,6 +1626,8 @@ const SIZED_MODULES = [
   "open-status-place.mjs",
   "status-view.mjs",
   "pr-status.mjs",
+  "preflight.mjs",
+  "permissions.mjs",
 ];
 const LOGIC_LINE_LIMIT = 500;
 
