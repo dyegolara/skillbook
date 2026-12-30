@@ -3611,7 +3611,8 @@ function writeStub(dir, name, body) {
  * A PATH whose `pi`, `sleep` and `node` are stubs: every invocation lands in
  * one event log, sleeps return immediately, and `pi` fails its first
  * `failTimes` calls, printing `failOutput`, and prints `successOutput` on the
- * calls after them. `CHAIN_NODE` is the `node` stub,
+ * calls after them. `piBody`, when given, replaces that default `pi` tail with
+ * a custom shell body that sees `$n` and `$*`. `CHAIN_NODE` is the `node` stub,
  * under `nodeDir` inside the stub directory; it logs the wake instead of
  * creating a Kepler session and hands everything else to the real Node.
  */
@@ -3625,6 +3626,7 @@ function stubEnvironment({
   endingScript = null,
   logArgs = false,
   logIdentity = false,
+  piBody = null,
 } = {}) {
   const dir = mkdtempSync(join(tmpdir(), "launch-stage-stub-"));
   const log = join(dir, "events.log");
@@ -3644,10 +3646,14 @@ function stubEnvironment({
     (logArgs
       ? `args=$(printf '%s' "$*" | tr '\\n' ' ')\necho "pi attempt $n $args" >> ${shellQuote(log)}\n`
       : `echo "pi attempt $n" >> ${shellQuote(log)}\n`);
+  const piTail =
+    piBody !== null
+      ? piBody
+      : `[ "$n" -le ${failTimes} ] && { ${failOutput && `echo ${shellQuote(failOutput)}; `}exit 1; }\n${ending}${successOutput && `echo ${shellQuote(successOutput)}\n`}exit 0`;
   writeStub(
     dir,
     "pi",
-    `#!/bin/sh\nn=0\n[ -f ${shellQuote(count)} ] && n=$(cat ${shellQuote(count)})\nn=$((n + 1))\necho "$n" > ${shellQuote(count)}\n${argsLine}[ "$n" -le ${failTimes} ] && { ${failOutput && `echo ${shellQuote(failOutput)}; `}exit 1; }\n${ending}${successOutput && `echo ${shellQuote(successOutput)}\n`}exit 0\n`
+    `#!/bin/sh\nn=0\n[ -f ${shellQuote(count)} ] && n=$(cat ${shellQuote(count)})\nn=$((n + 1))\necho "$n" > ${shellQuote(count)}\n${argsLine}${piTail}\n`
   );
   writeStub(dir, "sleep", `#!/bin/sh\necho "sleep $1" >> ${shellQuote(log)}\nexit 0\n`);
   mkdirSync(join(dir, nodeDir), { recursive: true });
@@ -4271,58 +4277,25 @@ exit 1
   }
 });
 
-/**
- * A PATH whose `pi` is a stub, `sleep` returns at once and `node` runs the real
- * helpers and logs the wake. The stub sees `$n`, the launch count, and `$*`,
- * the command line where the slot's model id appears.
- */
-function wraparoundStubEnvironment(piBody) {
-  const dir = mkdtempSync(join(tmpdir(), "launch-stage-wrap-crossing-"));
-  const log = join(dir, "events.log");
-  const count = join(dir, "pi.count");
-  writeStub(
-    dir,
-    "pi",
-    `#!/bin/sh
-n=0
-[ -f ${shellQuote(count)} ] && n=$(cat ${shellQuote(count)})
-n=$((n + 1))
-echo "$n" > ${shellQuote(count)}
-args=$(printf '%s' "$*" | tr '\\n' ' ')
-echo "pi $n $args" >> ${shellQuote(log)}
-${piBody}
-`
-  );
-  writeStub(dir, "sleep", `#!/bin/sh\necho "sleep $1" >> ${shellQuote(log)}\nexit 0\n`);
-  writeStub(
-    dir,
-    "node",
-    `#!/bin/sh
-case "$1" in
-  *open-wake-session*) echo "wake $*" >> ${shellQuote(log)}; exit 0 ;;
-  *usage-limit*|*stalled-marker*|*stage-ending.mjs*) exec ${shellQuote(process.execPath)} "$@" ;;
-esac
-exit 1
-`
-  );
-  return { dir, log, env: isolateEnv({ ...process.env, PATH: `${dir}:${process.env.PATH}`, CHAIN_NODE: "node" }) };
+/** The `pi` invocation lines from an event log. */
+function readPiLines(logText) {
+  return logText.split("\n").filter((line) => line.startsWith("pi "));
 }
 
 test("a wraparound attempt that exits non-zero after work began stays on its Provider", () => {
-  const { dir, log, env } = wraparoundStubEnvironment(
-    `if [ "$n" -eq 1 ]; then
+  const { dir, log, env } = stubEnvironment({
+    logArgs: true,
+    piBody: `if [ "$n" -eq 1 ]; then
   end=$(( $(date +%s) + 2 ))
   while [ "$(date +%s)" -lt "$end" ]; do :; done
   exit 0
 fi
-exit 1`
-  );
+exit 1`,
+  });
   try {
     const result = runSlotWrapper("dev-flow", "55", "pointers", env, TWO_SLOTS, { workBegunSeconds: 2 });
     assert.equal(result.status, 0, result.stderr);
-    const piLines = readFileSync(log, "utf8")
-      .split("\n")
-      .filter((line) => line.startsWith("pi "));
+    const piLines = readPiLines(readFileSync(log, "utf8"));
     assert.equal(piLines.length, RETRY_ATTEMPTS + 1, "the wraparound plus the five retry attempts");
     assert.ok(piLines[1].includes(ENDED_WITHOUT_HANDOFF_NOTICE), piLines[1]);
     assert.ok(piLines.every((line) => line.includes("openrouter/one")), "no step to the next slot");
@@ -4334,8 +4307,9 @@ exit 1`
 });
 
 test("after a slot step the next slot still gets its wraparound on exit 0 without a record", () => {
-  const { dir, log, env } = wraparoundStubEnvironment(
-    `case "$*" in
+  const { dir, log, env } = stubEnvironment({
+    logArgs: true,
+    piBody: `case "$*" in
   *openrouter/one*)
     if [ "$n" -eq 1 ]; then exit 0; fi
     exit 1 ;;
@@ -4344,13 +4318,13 @@ test("after a slot step the next slot still gets its wraparound on exit 0 withou
     ${recordStageEndingShell()}
     exit 0 ;;
 esac
-exit 1`
-  );
+exit 1`,
+  });
   try {
     const result = runSlotWrapper("dev-flow", "55", "pointers", env, TWO_SLOTS, { workBegunSeconds: 60 });
     assert.equal(result.status, 0, result.stderr);
     const logText = readFileSync(log, "utf8");
-    const piLines = logText.split("\n").filter((line) => line.startsWith("pi "));
+    const piLines = readPiLines(logText);
     assert.equal(piLines.length, 4, "each of the two slots ran its attempt and its wraparound");
     assert.ok(piLines[1].includes(ENDED_WITHOUT_HANDOFF_NOTICE), piLines[1]);
     assert.ok(piLines[3].includes(ENDED_WITHOUT_HANDOFF_NOTICE), piLines[3]);
@@ -4364,20 +4338,21 @@ exit 1`
 });
 
 test("after a non-zero retry a later attempt still gets its own wraparound", () => {
-  const { dir, log, env } = wraparoundStubEnvironment(
-    `if [ "$n" -eq 1 ]; then exit 0; fi
+  const { dir, log, env } = stubEnvironment({
+    logArgs: true,
+    piBody: `if [ "$n" -eq 1 ]; then exit 0; fi
 if [ "$n" -eq 2 ]; then exit 1; fi
 if [ "$n" -eq 3 ]; then exit 0; fi
 ${recordStageEndingShell()}
-exit 0`
-  );
+exit 0`,
+  });
   const worktree = join(dir, "worktree");
   mkdirSync(worktree, { recursive: true });
   try {
     const result = runWrapper("dev-flow", "55", "pointers", env, { workBegunSeconds: 0, worktree });
     assert.equal(result.status, 0, result.stderr);
     const logText = readFileSync(log, "utf8");
-    const piLines = logText.split("\n").filter((line) => line.startsWith("pi "));
+    const piLines = readPiLines(logText);
     assert.equal(piLines.length, 4, "the failed attempt, the retry, and the retry's wraparound");
     assert.ok(piLines[1].includes(ENDED_WITHOUT_HANDOFF_NOTICE), piLines[1]);
     assert.ok(!piLines[2].includes("Notice:"), piLines[2]);
