@@ -27,6 +27,7 @@ import { writeStubGrok } from "../harness/stub-grok.mjs";
 import { sentinelSeen, sleep, stripAnsi } from "../scripts/host-place.mjs";
 import { classifyHcForeground, hcExec, hcGetTerminal, hcRead } from "../scripts/host-hc.mjs";
 import { readKeplerApiBase, requestJson } from "../scripts/host-kepler.mjs";
+import { host as tmuxHost, tmuxExec, tmuxPlaceName, tmuxWindowInfo } from "../scripts/host-tmux.mjs";
 import { readTerminalPlaceText } from "../scripts/kepler-ws-place-text.mjs";
 import { INTEGRATION_SPEC, MUX_LAB_VARS, STUB_TICKET_LINE, buildStubChainEnv, firstMinuteSlotEnv } from "./mux_hosts.mjs";
 import { startThrowawayHc } from "./hc_lab.mjs";
@@ -189,8 +190,9 @@ export function fakeHcRunner({ env }) {
   };
 }
 
-/** `fake`, `lab` (the real host from its lab env, ADR-0029), or `none`. */
+/** `fake`, `lab` (the real host from its lab env, ADR-0029), `real` (tmux), or `none`. */
 export function flowHostKind(host, env = process.env) {
+  if (host === "tmux") return "real";
   const labVar = MUX_LAB_VARS[host];
   if (!labVar) return "none";
   return env[labVar] ? "lab" : "fake";
@@ -218,9 +220,11 @@ export async function startFlowHost(host, { env, hcTimeoutMs }) {
     let flags = FIXTURE.ids;
     let deps;
     let fake = null;
+    // Helpers inside a fake/lab place must not auto-detect tmux on PATH.
+    const placeEnv = { ...env, SKILLBOOK_HOST: "none" };
     if (kind === "lab") {
-      // A throwaway server; the places it opens inherit `env` (the stub agent on PATH).
-      lab = await startThrowawayKepler(process.env.KEPLER_SERVER_ROOT, { env });
+      // A throwaway server; the places it opens inherit `placeEnv` (the stub agent on PATH).
+      lab = await startThrowawayKepler(process.env.KEPLER_SERVER_ROOT, { env: placeEnv });
       try {
         apiBase = readKeplerApiBase({ dataDir: lab.dataDir });
         const task = await createKeplerRepoTask(apiBase, `skillbook flow #${INTEGRATION_SPEC}`, join(lab.root, "repo"));
@@ -234,7 +238,7 @@ export async function startFlowHost(host, { env, hcTimeoutMs }) {
     } else {
       // The fake runs what a place would: the injected script and the prompted agent.
       fake = await startFakeKeplerApi({
-        terminalEnv: env,
+        terminalEnv: placeEnv,
         execute: true,
         anchor: { ...FIXTURE.ids, label: stageLabel(INTEGRATION_SPEC, "dev-flow") },
       });
@@ -297,14 +301,17 @@ export async function startFlowHost(host, { env, hcTimeoutMs }) {
   if (host === "hc") {
     let deps;
     let lab = null;
+    const placeEnv = { ...env, SKILLBOOK_HOST: "none" };
     if (kind === "lab") {
-      // A throwaway core; the places it opens inherit `env` (the stub agent on PATH).
-      lab = startThrowawayHc(process.env.HC_LAB_BIN, { env, timeoutMs: hcTimeoutMs });
-      deps = { ...base, ...lab.deps };
+      // A throwaway core; the places it opens inherit `placeEnv` (the stub agent on PATH).
+      lab = startThrowawayHc(process.env.HC_LAB_BIN, { env: placeEnv, timeoutMs: hcTimeoutMs });
+      // The observer itself detects hc from the live terminal, not the place-env force.
+      const { SKILLBOOK_HOST: _none, ...observerEnv } = lab.deps.env;
+      deps = { ...base, ...lab.deps, env: observerEnv };
     } else {
-      deps = { ...base, env: { ...env, HC_TERMINAL_ID: "t-host" }, hcRunner: fakeHcRunner({ env }) };
+      deps = { ...base, env: { ...env, HC_TERMINAL_ID: "t-host" }, hcRunner: fakeHcRunner({ env: placeEnv }) };
     }
-    deps = { ...deps, keplerReadable: async () => false, spawnImpl: noSpawn };
+    deps = { ...deps, keplerReadable: async () => false, tmuxOnPath: () => false, spawnImpl: noSpawn };
     return {
       kind,
       deps,
@@ -349,6 +356,80 @@ export async function startFlowHost(host, { env, hcTimeoutMs }) {
     };
   }
 
+  if (host === "tmux") {
+    const tmuxRoot = mkdtempSync(join(tmpdir(), "tmux-"));
+    const tmuxDir = join(tmuxRoot, "tmp");
+    const worktreePath = join(tmuxRoot, "worktree");
+    for (const dir of [tmuxDir, worktreePath]) mkdirSync(dir);
+    const tmuxEnv = { ...env, TMUX_TMPDIR: tmuxDir };
+    delete tmuxEnv.TMUX;
+    delete tmuxEnv.TMUX_PANE;
+    const deps = {
+      ...base,
+      env: tmuxEnv,
+      worktreePath,
+      keplerReadable: async () => false,
+      spawnImpl: noSpawn,
+    };
+    // A keeper session keeps the throwaway server alive when a flow closes its
+    // last chain window, so window ids never repeat inside one flow.
+    const keeper = await tmuxExec(
+      ["new-session", "-d", "-s", "keeper", "-n", "keeper", "-c", worktreePath, "--", "bash"],
+      { env: tmuxEnv }
+    );
+    if (keeper.status !== 0) {
+      rmSync(tmuxRoot, { recursive: true, force: true });
+      throw new Error(`tmux could not start the throwaway server: ${keeper.stderr.trim()}`);
+    }
+    return {
+      kind,
+      deps,
+      flags: FIXTURE.ids,
+      worktreePath,
+      lines,
+      startLine: (result, sentinel) =>
+        eventually(async () => {
+          const text = stripAnsi(await tmuxHost.readPlaceText(result, deps));
+          return sentinelSeen(text, sentinel) && text;
+        }, `start line "${sentinel}" in tmux window ${result.terminalId}`),
+      placeText: async (result) => stripAnsi(await tmuxHost.readPlaceText(result, deps)),
+      placeLabel: async (result) =>
+        (await tmuxWindowInfo(result.terminalId ?? result.placeId, deps))?.label,
+      // The first place never gets its input, so the chain closes it and opens another.
+      stallFirstLaunch() {
+        let stalledId = null;
+        let relaunched = false;
+        const proxy = {
+          ...tmuxHost,
+          async sendText(place, text, sendDeps) {
+            const id = place.terminalId ?? place.placeId;
+            if (stalledId === null) {
+              stalledId = id;
+              assert.ok(await tmuxWindowInfo(id, deps), "the stalled place is open before the chain closes it");
+              return;
+            }
+            if (id !== stalledId) relaunched = true;
+            return tmuxHost.sendText(place, text, sendDeps);
+          },
+        };
+        return {
+          deps: { ...deps, host: proxy, sleepImpl: (ms) => sleep(relaunched ? ms : 0) },
+          async assertClosed(result) {
+            assert.ok(relaunched, "the chain relaunched after the stall");
+            assert.notEqual(result.terminalId, stalledId);
+            assert.equal(await tmuxWindowInfo(stalledId, deps), null, "the chain closed the stalled place");
+            assert.ok(await tmuxWindowInfo(result.terminalId, deps), "the relaunched place stays open");
+          },
+        };
+      },
+      /** End the throwaway tmux server and remove its socket and worktree. */
+      async stop() {
+        await tmuxExec(["kill-server"], { env: tmuxEnv }).catch(() => {});
+        rmSync(tmuxRoot, { recursive: true, force: true });
+      },
+    };
+  }
+
   // No host: the stage runs detached with its output in a log file.
   const exits = new Map();
   const children = [];
@@ -362,7 +443,13 @@ export async function startFlowHost(host, { env, hcTimeoutMs }) {
     return child;
   };
   // The log keeps the start line, so the flows skip the wrapper's hold here.
-  const deps = { ...base, env: { ...env, CHAIN_SLEEP: ":" }, keplerReadable: async () => false, spawnImpl };
+  const deps = {
+    ...base,
+    env: { ...env, CHAIN_SLEEP: ":", SKILLBOOK_HOST: "none" },
+    keplerReadable: async () => false,
+    tmuxOnPath: () => false,
+    spawnImpl,
+  };
   return {
     kind,
     deps,
@@ -554,6 +641,17 @@ async function assertHcStatusPlace(observer, place, label) {
   }, `a live bare shell in hc status place ${place.placeId}`);
 }
 
+/** The tmux status place: a window named after the status label, live on a bare shell. */
+async function assertTmuxStatusPlace(observer, place, label) {
+  assert.equal(place.path, "tmux");
+  const info = await eventually(async () => {
+    const current = await tmuxWindowInfo(place.terminalId, observer.deps);
+    return current?.foregroundKind === "bare-shell" && current;
+  }, `a live bare shell in tmux status place ${place.terminalId}`);
+  assert.equal(info.label, label);
+  assert.equal(info.windowName, tmuxPlaceName(label));
+}
+
 /**
  * Run one named flow on a host (`kepler` | `hc` | `none`): on the real host
  * when its lab env is set (`KEPLER_SERVER_ROOT`, `HC_LAB_BIN`), on the fake
@@ -617,6 +715,7 @@ export async function runFlow(host, flowName, handoffPath) {
         assert.equal(place.label, label);
         if (host === "hc") await assertHcStatusPlace(observer, place, label);
         if (host === "kepler") await assertKeplerStatusPlace(observer, label);
+        if (host === "tmux") await assertTmuxStatusPlace(observer, place, label);
         if (host === "none") {
           assert.equal(place.path, "none");
           assert.ok(observer.lines.includes("open-status-place: no multiplexer is hosting this conversation"));
@@ -648,6 +747,7 @@ export async function runFlow(host, flowName, handoffPath) {
         } else {
           assert.equal(await observer.placeLabel(wake), wakeLabel(spec, "dev-flow"));
           if (host === "kepler") assert.ok(wake.sessionId);
+          if (host === "tmux") assert.equal(wake.path, "tmux");
         }
         // Run what the wake delivered, not the string it was given.
         const notice = host === "none" ? observer.lines.join("\n") : readFileSync(handoffPath, "utf8");
@@ -666,6 +766,7 @@ export async function runFlow(host, flowName, handoffPath) {
         );
         if (observer.placeLabel) assert.equal(await observer.placeLabel(grill), stageLabel(spec, "grill-with-spec"));
         if (host === "kepler") assert.ok(grill.sessionId);
+        if (host === "tmux") assert.equal(grill.path, "tmux");
         if (host === "none") {
           assert.equal(grill.path, "pause");
           assert.ok(observer.lines.some((line) => line.includes(FIXTURE.reEntryPrompt)));

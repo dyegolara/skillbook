@@ -186,6 +186,7 @@ test("the none path spawns the wrapper, names the log, and does not call hc or K
   const result = await launchMain(["dev-flow", "55", "pointers"], {
     env: slotEnv(),
     keplerReadable: async () => false,
+    tmuxOnPath: () => false,
     worktreePath: "/work/tree",
     sleepImpl: async () => {},
     write: (line) => lines.push(line),

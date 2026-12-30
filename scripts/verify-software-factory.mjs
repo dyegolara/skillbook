@@ -133,6 +133,7 @@ export const PACKAGED_HELPERS = [
   // host-kepler.mjs imports the /ws place-text reader from beside itself.
   "kepler-ws-place-text.mjs",
   "host-hc.mjs",
+  "host-tmux.mjs",
   "host-none.mjs",
   "open-status-place.mjs",
   "kepler-status.sh",
@@ -1617,6 +1618,7 @@ const SIZED_MODULES = [
   ...MECHANISM_MODULES,
   "host-registry.mjs",
   "host-hc.mjs",
+  "host-tmux.mjs",
   "host-none.mjs",
   "open-status-place.mjs",
   "pr-status.mjs",

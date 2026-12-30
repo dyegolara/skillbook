@@ -23,12 +23,15 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: "22.x"
+      - name: Install tmux
+        run: sudo apt-get update && sudo apt-get install -y tmux
       - run: npm ci
       - name: Run the documented gate
         env:
           GITHUB_TOKEN: ${{ github.token }}
         run: npm run verify && npm test
-      - name: Run the mux integration suite on the fakes
+      - name: Run the mux integration suite
         # No lab env here: KEPLER_SERVER_ROOT and HC_LAB_BIN are unset, so
-        # the real-host probes skip and every host runs on its fake.
+        # the hc and Kepler probes skip and those hosts run on their fakes;
+        # tmux runs the real program on a throwaway socket.
         run: npm run test:integration

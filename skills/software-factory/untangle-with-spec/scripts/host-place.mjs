@@ -6,12 +6,85 @@
  * read operation with the same sentinel rule and one relaunch.
  */
 import { realpathSync } from "node:fs";
+import { basename } from "node:path";
 import { fileURLToPath } from "node:url";
+import { AGENT_COMMANDS, buildAgentCommandInteractive } from "./agent-commands.mjs";
+import { PROVIDER_AGENTS, resolveProviderSlots } from "./env-defaults.mjs";
 import {
   VERIFY_MAX_RELAUNCHES,
   VERIFY_POLL_INTERVAL_MS,
   VERIFY_TIMEOUT_MS,
+  missingProviderError,
 } from "./chain-wrapper.mjs";
+
+const SHELL_BASES = new Set(["bash", "sh", "zsh"]);
+const AGENT_BINARIES = new Set(Object.values(AGENT_COMMANDS).map((row) => row.binary));
+const LAUNCH_SCRIPT = /skillbook-chain-[^/]*\/launch\.sh$/;
+const INTERPRETERS = new Set(["node", "env", "python", "python3", "ruby", "perl"]);
+
+function scriptTarget(argv) {
+  for (let index = 1; index < argv.length; index += 1) {
+    const part = String(argv[index]);
+    if (part.startsWith("-")) continue;
+    const base = basename(part);
+    if (INTERPRETERS.has(base)) continue;
+    return base;
+  }
+  return null;
+}
+
+/**
+ * The place name derived from a chain label: lowercase, safe punctuation,
+ * trimmed to 32 characters. Shared by every host whose places are named.
+ */
+export function placeName(label) {
+  const cleaned = String(label)
+    .toLowerCase()
+    .replace(/[^a-z0-9_-]+/g, "-")
+    .replace(/-+/g, "-")
+    .replace(/^-|-$/g, "");
+  return (cleaned || "chain-place").slice(0, 32);
+}
+
+/**
+ * Classify a foreground process by its argv (ADR-0025): a bare shell has no
+ * argument and no agent; a launch script is a shell running one; an agent is
+ * one of the roster's binaries; anything else is blocked.
+ */
+export function classifyForeground(foreground) {
+  const argv = Array.isArray(foreground?.argv) ? foreground.argv : [];
+  if (argv.some((part) => LAUNCH_SCRIPT.test(String(part)))) return "launch";
+  const base = basename(String(argv[0] ?? ""));
+  if (AGENT_BINARIES.has(base)) return "agent";
+  if (SHELL_BASES.has(base)) {
+    const target = scriptTarget(argv);
+    if (target && AGENT_BINARIES.has(target)) return "agent";
+    return argv.length <= 1 ? "bare-shell" : "launch";
+  }
+  if (INTERPRETERS.has(base) && AGENT_BINARIES.has(scriptTarget(argv))) return "agent";
+  return "blocked";
+}
+
+/**
+ * The interactive Agent argv for a grill or wake place: the grill uses the
+ * first filled GRILL slot's pins, the wake uses the named slot Agent with its
+ * Provider and no model or effort (ADR-0006).
+ */
+export function interactiveAgentProgram({ kind, prompt, agent, env = process.env }) {
+  if (kind === "grill") {
+    const slots = resolveProviderSlots("GRILL", env);
+    const slot = slots[0];
+    if (!slot) throw missingProviderError("grill-with-spec");
+    return buildAgentCommandInteractive(slot.agent, {
+      provider: slot.provider,
+      ...(slot.model ? { model: slot.model } : {}),
+      ...(slot.effort ? { effort: slot.effort } : {}),
+      pointers: prompt,
+    });
+  }
+  const provider = Object.keys(PROVIDER_AGENTS).find((name) => PROVIDER_AGENTS[name] === agent);
+  return buildAgentCommandInteractive(agent, { provider, pointers: prompt });
+}
 
 /**
  * The sentinel line, as the wrapper prints it. A substring match would read a
