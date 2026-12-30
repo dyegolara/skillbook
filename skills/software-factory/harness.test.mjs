@@ -543,31 +543,47 @@ test("waiting under a directory lets a pane-like bash finish its HUP write, then
   assert.deepEqual(processesUnder(other), [String(bystander.pid)]);
 });
 
+test("with a readable /proc, the process detectors start no pgrep", { timeout: 30_000 }, async (t) => {
+  const root = mkdtempSync(join(tmpdir(), "skillbook-proc-readable-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const calls = fakePgrep(t);
+  assert.deepEqual(processesUnder(root), []);
+  await waitForProcessesUnder(root, { timeoutMs: 50, pollMs: 10 });
+  killProcessesUnder(root);
+  assert.equal(existsSync(calls), false, "no pgrep process is started when /proc is readable");
+});
+
 test("waiting under a directory detects a process through the pgrep fallback and kills it at the limit", { timeout: 30_000 }, async (t) => {
   const root = mkdtempSync(join(tmpdir(), "skillbook-wait-pgrep-"));
-  const bin = mkdtempSync(join(tmpdir(), "skillbook-pgrep-bin-"));
+  const procDir = join(root, "no-proc");
   const target = spawn("sleep", ["300"], { env: isolateEnv(process.env), stdio: "ignore" });
   const targetExit = once(target, "exit");
-  const savedPath = process.env.PATH;
   t.after(() => {
-    process.env.PATH = savedPath;
     if (target.exitCode === null && target.signalCode === null) target.kill("SIGKILL");
     rmSync(root, { recursive: true, force: true });
-    rmSync(bin, { recursive: true, force: true });
   });
-  writeFileSync(
-    join(bin, "pgrep"),
-    `#!/bin/sh
-case "$(ps -o stat= -p ${target.pid} 2>/dev/null)" in ""|*Z*) exit 0 ;; esac
-printf '%s\\n' ${target.pid}
-`,
-    { mode: 0o755 }
-  );
-  process.env.PATH = `${bin}:${savedPath}`;
+  const calls = fakePgrep(t, target.pid);
   const started = Date.now();
-  await waitForProcessesUnder(root, { timeoutMs: 300, pollMs: 10 });
+  await waitForProcessesUnder(root, { timeoutMs: 300, pollMs: 10, procDir });
   const elapsed = Date.now() - started;
   assert.ok(elapsed >= 300, `waited out the timeout before killing (${elapsed}ms)`);
+  assert.deepEqual(await targetExit, [null, "SIGKILL"]);
+  assert.ok(readFileSync(calls, "utf8").split("\n").includes(`-f ${root}`), "pgrep ran with -f and the root");
+});
+
+test("killing under a directory detects a process through the pgrep fallback when /proc is unreadable", { timeout: 30_000 }, async (t) => {
+  const root = mkdtempSync(join(tmpdir(), "skillbook-kill-pgrep-"));
+  const procDir = join(root, "no-proc");
+  const target = spawn("sleep", ["300"], { env: isolateEnv(process.env), stdio: "ignore" });
+  const targetExit = once(target, "exit");
+  t.after(() => {
+    if (target.exitCode === null && target.signalCode === null) target.kill("SIGKILL");
+    rmSync(root, { recursive: true, force: true });
+  });
+  await once(target, "spawn");
+  fakePgrep(t, target.pid);
+  assert.deepEqual(processesUnder(root, procDir), [String(target.pid)]);
+  killProcessesUnder(root, procDir);
   assert.deepEqual(await targetExit, [null, "SIGKILL"]);
 });
 
@@ -703,6 +719,27 @@ async function startEndlessPass(t, options) {
 /** Wait until `probe` holds, for at most 10 s; the caller asserts the outcome. */
 async function until(probe) {
   for (const deadline = Date.now() + 10_000; !probe() && Date.now() < deadline; ) await sleep(50);
+}
+
+/**
+ * Put a fake `pgrep` first on PATH for one test. It records each call in the
+ * returned file and prints `pid` while that process is alive (none if omitted).
+ */
+function fakePgrep(t, pid) {
+  const bin = mkdtempSync(join(tmpdir(), "skillbook-pgrep-bin-"));
+  const calls = join(bin, "calls");
+  const savedPath = process.env.PATH;
+  t.after(() => {
+    process.env.PATH = savedPath;
+    rmSync(bin, { recursive: true, force: true });
+  });
+  const report =
+    pid === undefined
+      ? ""
+      : `case "$(ps -o stat= -p ${pid} 2>/dev/null)" in ""|*Z*) exit 0 ;; esac\nprintf '%s\\n' ${pid}\n`;
+  writeFileSync(join(bin, "pgrep"), `#!/bin/sh\nprintf '%s\\n' "$*" >> "${calls}"\n${report}`, { mode: 0o755 });
+  process.env.PATH = `${bin}:${savedPath}`;
+  return calls;
 }
 
 test("closing the Kepler fake ends a status pass that never ends, and its reader", { timeout: 30_000 }, async (t) => {
