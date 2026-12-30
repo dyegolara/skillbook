@@ -12,6 +12,10 @@ import {
   verifySoftwareFactoryPack,
 } from "./verify-software-factory.mjs";
 import { DEFAULTS, LAUNCH_STAGES } from "../skills/software-factory/scripts/env-defaults.mjs";
+import {
+  renderClaudeCodeSettings,
+  renderPermissionsTable,
+} from "../skills/software-factory/scripts/permissions.mjs";
 
 // The five chain skills and the env-defaults stage key each one documents. The
 // fixture's pin values are read from the defaults module — no pin literals.
@@ -162,6 +166,92 @@ const DRIFTED_HANDOFF_RULES = HANDOFF_RULES.replace(
   "Every stage shares one worktree."
 );
 
+const WHERE_YOU_RUN_SECTION = [
+  "## Where you run",
+  "",
+  "This stage runs in whatever environment the chain was started in, and the installed pack carries only this skill text and its scripts. Before the first launch, run the preflight from the shared worktree; it prints the detected environment and host, why it was chosen, how a person reaches the stage there, the filled Provider slots and Agent binaries, the packs the chain calls, the chain files folder, the issue tracker check, and the permissions table plus the Claude Code settings block:",
+  "",
+  "```bash",
+  'node "<skill-dir>/scripts/preflight.mjs" [spec]',
+  "```",
+  "",
+  "The long form — one section per environment, the pack install commands, the minimum variables and the permissions table — is the environment guide in the skillbook repo at `skills/software-factory/docs/environments.md`.",
+].join("\n");
+
+const ENVIRONMENT_HEADINGS = [
+  "hc on a dev-server",
+  "Kepler",
+  "tmux only",
+  "No multiplexer (CI or a cloud container)",
+];
+
+function environmentSection(title) {
+  return [
+    `## ${title}`,
+    "",
+    "### Starting the chain",
+    "",
+    "Start from the shared worktree.",
+    "",
+    "### Seeing the stages",
+    "",
+    "Run `node status-view.mjs <spec>` or open the status place.",
+    "",
+    "### Answering a pause",
+    "",
+    "The pause prints in the launching conversation or opens a place.",
+    "",
+    "### What does not exist there",
+    "",
+    "Not every operation exists in every environment.",
+    "",
+  ].join("\n");
+}
+
+function environmentGuideText() {
+  return [
+    "# Environments",
+    "",
+    ...ENVIRONMENT_HEADINGS.map(environmentSection),
+    "## Adding a host",
+    "",
+    "Adding a host is one module behind the host contract plus one registry entry, and the conformance test runs against every registered host.",
+    "",
+    "## Packs and variables",
+    "",
+    "Install the three packs:",
+    "",
+    "```bash",
+    "npx skills@latest add dyegolara/skillbook -g -a <agent> -s '*' -y",
+    "npx skills@latest add mattpocock/skills -g -a <agent> -s '*' -y",
+    "npx skills@latest add caldoai/skills -g -a <agent> -s '*' -y",
+    "```",
+    "",
+    "Replace `<agent>` with the skills CLI agent id.",
+    "",
+    "Minimum variables: `DEV_ENV_PROVIDER`, `DEV_ENV_MODEL_<STAGE>`, plus `DEV_ENV_PROVIDER_FALLBACK_1` and `DEV_ENV_PROVIDER_FALLBACK_2`. There is no default Provider.",
+    "",
+    "## Preflight and hosts",
+    "",
+    'Run `node "<skill-dir>/scripts/preflight.mjs" [spec]` before the first launch.',
+    "",
+    "`SKILLBOOK_HOST` forces a host. Detection order: hc when its terminal variable names a live terminal; tmux when the process runs inside a tmux session; Kepler when its data directory is readable; tmux when only the binary is on PATH; none.",
+    "",
+    "Chain files live under `.scratch/software-factory/`. An ephemeral container loses the shared worktree as well unless the worktree or branch is pushed. tmux sessions are named `skillbook-chain-<spec>`; attach with `tmux attach -t skillbook-chain-<spec>`.",
+    "",
+    "## Permissions",
+    "",
+    "Generated from `skills/software-factory/scripts/permissions.mjs` with `renderPermissionsTable()` and `renderClaudeCodeSettings()`.",
+    "",
+    renderPermissionsTable(),
+    "",
+    "```json",
+    renderClaudeCodeSettings(),
+    "```",
+    "",
+  ].join("\n");
+}
+
 // ADR-0006's documented pin rows and the pack README's chain-map rows share
 // one stage set: the defaults module's LAUNCH_STAGES map plus the grill stage
 // (not a launch stage). Only the row spellings differ — ADR-0006 says
@@ -216,26 +306,38 @@ const CHAIN_MAP_ROWS = {
   "grill-with-spec": {
     label: "Grill and spec",
     skill: "`grill-with-spec`",
-    harness: "Kepler (interactive)",
+    harness: "Provider's Agent (interactive place)",
   },
   "untangle-with-spec": {
     label: "Untangle and first Block",
     skill: "`untangle-with-spec`",
-    harness: "Kepler (interactive)",
+    harness: "Provider's Agent (interactive place)",
   },
-  "dev-flow": { label: "Tickets", skill: "`dev-flow`", harness: "pi (Kepler terminal)" },
+  "dev-flow": {
+    label: "Tickets",
+    skill: "`dev-flow`",
+    harness: "Provider's Agent (place opened by the host)",
+  },
   "implement-spec": {
     label: "Implement",
     skill: "`implement-spec` (referenced)",
-    harness: "pi (Kepler terminal)",
+    harness: "Provider's Agent (place opened by the host)",
   },
   "code-review-loop": {
     label: "Review",
     skill: "`code-review-loop`",
-    harness: "pi (Kepler terminal)",
+    harness: "Provider's Agent (place opened by the host)",
   },
-  "create-pr": { label: "PR", skill: "`create-pr`", harness: "pi (Kepler terminal)" },
-  "babysit-pr": { label: "Babysit PR", skill: "`babysit-pr`", harness: "pi (Kepler terminal)" },
+  "create-pr": {
+    label: "PR",
+    skill: "`create-pr`",
+    harness: "Provider's Agent (place opened by the host)",
+  },
+  "babysit-pr": {
+    label: "Babysit PR",
+    skill: "`babysit-pr`",
+    harness: "Provider's Agent (place opened by the host)",
+  },
 };
 
 function chainMapRows() {
@@ -258,7 +360,7 @@ const packReadme = [
   "",
   "Later code-review-loop rounds reuse the existing reviewer coordinator",
   "([ADR-0024](../../docs/adr/0024-reuse-one-reviewer-conversation-across-review-rounds.md)).",
-  "The helper delivers into the existing reviewer terminal or hc place on those rounds.",
+  "The helper delivers into the existing reviewer place on those rounds.",
   "Round 1 reviews the whole branch; later rounds check open findings and the",
   "delta since the last reviewed HEAD. Follow-up findings use the follow-up label;",
   "three consecutive rounds with no progress report the stall.",
@@ -486,11 +588,12 @@ function skillFrontmatter(name, overrides = {}) {
 }
 
 function skillContent(name, overrides = {}) {
-  const { body, omitHandoffRules, ...frontmatterOverrides } = overrides;
+  const { body, omitHandoffRules, omitWhereYouRun, whereYouRun, ...frontmatterOverrides } = overrides;
   const content = body ?? defaultSkillBody(name);
   const carriesHandoff = ["dev-flow", "code-review-loop", "babysit-pr", "create-pr"].includes(name) && !omitHandoffRules;
   const handoff = carriesHandoff ? `\n${HANDOFF_RULES}` : "";
-  return `${skillFrontmatter(name, frontmatterOverrides)}\n${content}${handoff}`;
+  const whereYouRunSection = omitWhereYouRun ? "" : `${whereYouRun ?? WHERE_YOU_RUN_SECTION}\n\n`;
+  return `${skillFrontmatter(name, frontmatterOverrides)}\n${whereYouRunSection}${whereYouRunSection ? "## Stage\n\n" : ""}${content}${handoff}`;
 }
 
 function defaultSkillBody(name, { includeGrillRoute = true } = {}) {
@@ -584,6 +687,9 @@ function makeRepo({
   adrText = adr,
   packReadmeText = packReadme,
   omitHandoffRules = null,
+  omitGuide = false,
+  guideText = environmentGuideText(),
+  glossaryText = "# Glossary\n\nA multiplexer host is one module behind the host contract.\n",
 } = {}) {
   const root = mkdtempSync(join(tmpdir(), "software-factory-verify-"));
   roots.push(root);
@@ -623,6 +729,8 @@ function makeRepo({
     write(root, "docs/adr/0024-reuse-one-reviewer-conversation-across-review-rounds.md", ADR_0024_REVIEW_REUSE);
   }
   if (!skipPackReadme) write(root, "skills/software-factory/README.md", packReadmeText);
+  if (!omitGuide) write(root, "skills/software-factory/docs/environments.md", guideText);
+  write(root, "GLOSSARY.md", glossaryText);
   write(
     root,
     ".claude-plugin/plugin.json",
@@ -2601,8 +2709,8 @@ test("accepts wake and own-run prose that uses session and terminal words", () =
     defaultSkillBody("dev-flow"),
     "The helper creates, on the task, a session on that Provider slot's Agent, labels it `chain #<spec>: grill-with-spec`, pins its model and effort, and sends the re-entry prompt — so a fresh grilling session lands `unread` on the maintainer's task.",
     "The re-entry prompt tells that session to read grill-with-spec/SKILL.md and follow the Re-entry section.",
-    "It runs headless as a session on the Agent of the Provider slot it launches with — the first filled slot — launched by the pack helper into a visible Kepler terminal from the shared worktree; if an early failure steps to a later filled slot, it runs as that slot's Agent.",
-    "Run this stage as a Kepler session — rich input and output are the point.",
+    "It runs headless as a session on the Agent of the Provider slot it launches with — the first filled slot — launched by the pack helper into a visible place the host opens from the shared worktree; if an early failure steps to a later filled slot, it runs as that slot's Agent.",
+    "Run this stage interactively in a place the host opens — rich input and output are the point.",
     "Sub-agents run headless inside their stage's terminal, on the Agent of the slot their stage launched with and carrying that slot's pin — one terminal per stage, none per sub-agent.",
   ].join("\n");
   assert.deepEqual(
@@ -2922,6 +3030,212 @@ test("rejects a babysit-pr whose launch prompt drops a stage SKILL.md read even 
       `${missing} was not reported alone`
     );
   }
+});
+
+test("rejects a multiplexer name in a helper outside its host module", () => {
+  const problems = verify(
+    makeRepo({ helperText: `${helper}\nexport const hostName = "tmux";\n` })
+  );
+  assert.ok(
+    problems.some(
+      (problem) =>
+        problem.includes("skills/software-factory/scripts/launch-stage.mjs: names a multiplexer host") &&
+        problem.includes("tmux")
+    ),
+    problems.join("\n")
+  );
+});
+
+test("rejects a multiplexer name in a stage skill", () => {
+  const problems = verify(
+    makeRepo({
+      skillOverrides: {
+        "dev-flow": {
+          body: [defaultSkillBody("dev-flow"), "The stage can also run under Kepler."].join("\n"),
+        },
+      },
+    })
+  );
+  assert.ok(
+    problems.some(
+      (problem) =>
+        problem.includes("skills/software-factory/dev-flow/SKILL.md: names a multiplexer host") &&
+        problem.includes("Kepler")
+    ),
+    problems.join("\n")
+  );
+});
+
+test("rejects a multiplexer name in the pack README or GLOSSARY", () => {
+  const readmeProblems = verify(
+    makeRepo({ packReadmeText: `${packReadme}\nThe helper uses hc.\n` })
+  );
+  assert.ok(
+    readmeProblems.some((problem) =>
+      problem.includes("skills/software-factory/README.md: names a multiplexer host")
+    ),
+    readmeProblems.join("\n")
+  );
+  const glossaryProblems = verify(
+    makeRepo({ glossaryText: "# Glossary\n\nThe wake opens on Kepler.\n" })
+  );
+  assert.ok(
+    glossaryProblems.some((problem) =>
+      problem.includes("GLOSSARY.md: names a multiplexer host")
+    ),
+    glossaryProblems.join("\n")
+  );
+});
+
+test("rejects a stage skill missing the Where you run section", () => {
+  const problems = verify(
+    makeRepo({ skillOverrides: { "dev-flow": { omitWhereYouRun: true } } })
+  );
+  assert.ok(
+    problems.some((problem) =>
+      problem.includes('skills/software-factory/dev-flow/SKILL.md: missing the "## Where you run" section')
+    ),
+    problems.join("\n")
+  );
+});
+
+test("rejects a Where you run section that drifts between stages", () => {
+  const problems = verify(
+    makeRepo({
+      skillOverrides: {
+        "dev-flow": { whereYouRun: `${WHERE_YOU_RUN_SECTION}\n\nExtra stage sentence.` },
+      },
+    })
+  );
+  assert.ok(
+    problems.some((problem) => problem.includes('"## Where you run" section differs from')),
+    problems.join("\n")
+  );
+});
+
+test("rejects a Where you run section that does not point to the preflight", () => {
+  const problems = verify(
+    makeRepo({
+      skillOverrides: {
+        "dev-flow": {
+          whereYouRun: WHERE_YOU_RUN_SECTION.replace("preflight.mjs", "check.mjs"),
+        },
+      },
+    })
+  );
+  assert.ok(
+    problems.some((problem) =>
+      problem.includes('"## Where you run" section omits "preflight.mjs"')
+    ),
+    problems.join("\n")
+  );
+});
+
+test("rejects a missing environment guide", () => {
+  const problems = verify(makeRepo({ omitGuide: true }));
+  assert.ok(
+    problems.some((problem) =>
+      problem.includes("skills/software-factory/docs/environments.md: missing")
+    ),
+    problems.join("\n")
+  );
+});
+
+test("rejects an environment guide that omits an environment section or its parts", () => {
+  const problems = verify(
+    makeRepo({ guideText: environmentGuideText().replace("## Kepler\n", "## Other\n") })
+  );
+  assert.ok(
+    problems.some((problem) =>
+      problem.includes(
+        'skills/software-factory/docs/environments.md: environment guide omits the "Kepler" section'
+      )
+    ),
+    problems.join("\n")
+  );
+  const partProblems = verify(
+    makeRepo({
+      guideText: environmentGuideText().replace(
+        "## tmux only\n\n### Starting the chain\n",
+        "## tmux only\n\n"
+      ),
+    })
+  );
+  assert.ok(
+    partProblems.some((problem) =>
+      problem.includes(
+        'skills/software-factory/docs/environments.md: "tmux only" section omits "### Starting the chain"'
+      )
+    ),
+    partProblems.join("\n")
+  );
+});
+
+test("rejects an environment guide that omits the packs, variables or ephemeral-container statement", () => {
+  const base = environmentGuideText();
+  const missingInstall = verify(
+    makeRepo({
+      guideText: base.replace(
+        "npx skills@latest add caldoai/skills -g -a <agent> -s '*' -y\n",
+        ""
+      ),
+    })
+  );
+  assert.ok(
+    missingInstall.some((problem) =>
+      problem.includes("environment guide omits the install command")
+    ),
+    missingInstall.join("\n")
+  );
+  const missingVars = verify(
+    makeRepo({ guideText: base.replaceAll("DEV_ENV_MODEL_<STAGE>", "STAGE_MODEL") })
+  );
+  assert.ok(
+    missingVars.some((problem) =>
+      problem.includes('environment guide omits "DEV_ENV_MODEL_<STAGE>"')
+    ),
+    missingVars.join("\n")
+  );
+  const missingContainer = verify(
+    makeRepo({ guideText: base.replace("ephemeral container", "short-lived box") })
+  );
+  assert.ok(
+    missingContainer.some((problem) =>
+      problem.includes("environment guide omits the ephemeral-container statement")
+    ),
+    missingContainer.join("\n")
+  );
+});
+
+test("rejects an environment guide whose permissions table or Claude Code settings drift from permissions.mjs", () => {
+  const base = environmentGuideText();
+  const tableDrift = verify(
+    makeRepo({
+      guideText: base.replace(renderPermissionsTable(), renderPermissionsTable().replace("GRILL", "GRILL-CHANGED")),
+    })
+  );
+  assert.ok(
+    tableDrift.some((problem) =>
+      problem.includes("environment guide permissions table does not match renderPermissionsTable()")
+    ),
+    tableDrift.join("\n")
+  );
+  const settingsDrift = verify(
+    makeRepo({
+      guideText: base.replace(
+        renderClaudeCodeSettings(),
+        renderClaudeCodeSettings().replace('"Bash(gh pr merge:*)"', '"Bash(gh pr merge:*)" , "Bash(rm:*)"')
+      ),
+    })
+  );
+  assert.ok(
+    settingsDrift.some((problem) =>
+      problem.includes(
+        "environment guide Claude Code settings block does not match renderClaudeCodeSettings()"
+      )
+    ),
+    settingsDrift.join("\n")
+  );
 });
 
 test("the CLI reports the real pack as OK", () => {
