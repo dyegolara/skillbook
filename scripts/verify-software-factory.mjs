@@ -1894,14 +1894,18 @@ function checkEnvironmentGuide(problems, repoRoot) {
     }
   }
   const normalizedText = text.replace(/\s+/g, " ");
-  const addingHost = levelTwoSection(text, "Adding a host");
+  const addingHost = levelTwoSection(text, "Adding a multiplexer host");
   if (addingHost === null) {
-    problems.push(`${ENVIRONMENT_GUIDE_FILE}: environment guide omits the "Adding a host" section`);
+    problems.push(
+      `${ENVIRONMENT_GUIDE_FILE}: environment guide omits the "Adding a multiplexer host" section`
+    );
   } else {
     const normalizedHost = addingHost.replace(/\s+/g, " ");
     for (const phrase of ["one module", "one registry entry", "conformance test"]) {
       if (!normalizedHost.includes(phrase)) {
-        problems.push(`${ENVIRONMENT_GUIDE_FILE}: "Adding a host" section omits "${phrase}"`);
+        problems.push(
+          `${ENVIRONMENT_GUIDE_FILE}: "Adding a multiplexer host" section omits "${phrase}"`
+        );
       }
     }
   }

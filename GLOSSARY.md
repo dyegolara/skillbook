@@ -76,9 +76,9 @@ The operations every multiplexer host fills, listed in
 `installedReason`, `usable`, `validateArgs`, `openPlace`, `sendText`,
 `readPlaceText`, `close`, `findPlaceByLabel`, `listPlaces`, `failedStages`,
 `freeFinishedPlaceName`, `openAgent`, `reachPlace`, `reachGuidance`,
-`operateGuidance`, `placeEnv`, `resultLine`, and `pauseLines`. A host may add
-extension operations; adding a host is one module that fills the listed
-operations plus one registry entry.
+`operateGuidance`, `placeEnv`, `resultLine`, and `pauseLines`. A multiplexer
+host may add extension operations; adding a multiplexer host is one module
+that fills the listed operations plus one registry entry.
 
 **Environment**:
 Where an agent that runs the chain lives: which multiplexer host it has,

@@ -1,11 +1,11 @@
 #!/usr/bin/env node
 /**
  * open-status-place.mjs — open the chain's status place through the host
- * contract. No host is named here.
+ * contract. No multiplexer host is named here.
  *
- * On a host with places the place runs the one status command in a loop every
- * 30 seconds, reusing a live status place. A host with no places prints that
- * command and where its stage logs live instead.
+ * On a multiplexer host with places the place runs the one status command in a
+ * loop every 30 seconds, reusing a live status place. A multiplexer host with
+ * no places prints that command and where its stage logs live instead.
  */
 import { fileURLToPath } from "node:url";
 import { shellEnvironmentAssignments, shellQuote, specNumber, stageLabel } from "./chain-wrapper.mjs";
@@ -17,7 +17,7 @@ export function buildStatusCommand({ spec, scriptPath = fileURLToPath(new URL(".
   return `node ${shellQuote(scriptPath)} ${specNumber(spec)}`;
 }
 
-/** The shell loop a status place runs: the view every 30 seconds, with the host's environment. */
+/** The shell loop a status place runs: the view every 30 seconds, with the multiplexer host's environment. */
 export function buildStatusLoop({ command, worktreePath, env = {} }) {
   const assignments = shellEnvironmentAssignments(env, { omitEmpty: true });
   const invocation = assignments ? `env ${assignments} ${command}` : command;
