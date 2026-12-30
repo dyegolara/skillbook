@@ -4,6 +4,7 @@
  * name no multiplexer host.
  */
 import { spawn } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { chainFilesDir } from "./chain-files.mjs";
@@ -30,6 +31,7 @@ import {
 import { readTerminalPlaceText } from "./kepler-ws-place-text.mjs";
 import { failedStagesFromPlaces } from "./host-place.mjs";
 import { HOST_ENV_VAR, keepFinishedPlaceName } from "./host-shared.mjs";
+import { STAGE_ENDING_ENV } from "./stage-ending.mjs";
 
 /**
  * The one no-Kepler-adapter error code: the grill's route reads it to take
@@ -288,6 +290,7 @@ async function openKeplerPlace({
     if (relaunch || kind === "status") throw reached.error;
     const detached = launchDetached({
       stage,
+      spec,
       pointers,
       worktreePath,
       spawnImpl: deps.spawnImpl,
@@ -462,19 +465,39 @@ export const host = Object.freeze({
  * command, stdout/stderr in the worktree's chain files folder
  * (`skillbook-<stage>-<agent>.log`). Provider authentication is user-managed;
  * the child inherits the resolved pins and ordinary environment but not
- * credential-like environment variables.
+ * credential-like environment variables. The nohup path has no retry wrapper,
+ * so the child gets its own attempt identity here instead of the caller's.
  */
-export function launchDetached({ stage, pointers, worktreePath, spawnImpl = spawn, env = process.env }) {
+export function launchDetached({
+  stage,
+  spec,
+  pointers,
+  worktreePath,
+  spawnImpl = spawn,
+  env = process.env,
+}) {
   const slot = firstUsableSlot(stage, env);
   const command = buildSlotCommand(slot, pointers);
   const dir = chainFilesDir(worktreePath);
   mkdirSync(dir, { recursive: true });
   const log = join(dir, `skillbook-${stage}-${slot.agent}.log`);
   const logArg = isShellSafeToken(log) ? log : shellQuote(log);
+  const inherited = agentEnvironment(env);
+  for (const name of Object.values(STAGE_ENDING_ENV)) delete inherited[name];
+  const childEnv =
+    spec === undefined
+      ? inherited
+      : {
+          ...inherited,
+          [STAGE_ENDING_ENV.spec]: specNumber(spec),
+          [STAGE_ENDING_ENV.stage]: stage,
+          [STAGE_ENDING_ENV.attempt]: `nohup-${process.pid}-${Date.now()}-${randomUUID()}`,
+          [STAGE_ENDING_ENV.worktree]: worktreePath,
+        };
   const child = spawnImpl("sh", ["-c", `nohup ${command} > ${logArg} 2>&1 &`], {
     detached: true,
     stdio: "ignore",
-    env: agentEnvironment(env),
+    env: childEnv,
   });
   child.unref?.();
   return { kind: "nohup", command, log };

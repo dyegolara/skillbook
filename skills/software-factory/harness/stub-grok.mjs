@@ -25,9 +25,27 @@ export function writeStubGrok(dir) {
   writeFileSync(
     grok,
     `#!/usr/bin/env node
-const { writeFileSync } = require("node:fs");
+const { mkdirSync, writeFileSync } = require("node:fs");
+const { join } = require("node:path");
 const path = process.env.STUB_AGENT_HANDOFF_PATH;
-const handoff = (prompt) => path && writeFileSync(path, "# stub agent handoff\\n" + prompt + "\\n", "utf8");
+const recordStageEnding = () => {
+  const spec = process.env.SKILLBOOK_CHAIN_SPEC;
+  const stage = process.env.SKILLBOOK_CHAIN_STAGE;
+  const attempt = process.env.SKILLBOOK_CHAIN_ATTEMPT;
+  const worktree = process.env.SKILLBOOK_CHAIN_WORKTREE;
+  if (!spec || !stage || !attempt || !worktree) return;
+  const dir = join(worktree, ".scratch", "software-factory");
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(
+    join(dir, "stage-ending-" + spec + ".json"),
+    JSON.stringify({ spec, stage, attempt, ending: "next-stage", at: new Date().toISOString() }, null, 2) + "\\n",
+    "utf8"
+  );
+};
+const handoff = (prompt) => {
+  recordStageEnding();
+  if (path) writeFileSync(path, "# stub agent handoff\\n" + prompt + "\\n", "utf8");
+};
 if (process.argv[2] !== "agent" || process.argv[3] !== "stdio") {
   handoff(process.argv.slice(2).join("\\n"));
   process.exit(0);
