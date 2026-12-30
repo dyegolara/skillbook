@@ -289,7 +289,7 @@ test("grill route: the fake agent API receives the resolved model/effort options
   const scenario = GRILL_SCENARIOS.defaults;
   const out = await runGrillFixture(scenario);
   assert.equal(out.result.kind, "api");
-  assert.equal(out.result.sessionId, "sess-fixture");
+  assert.equal(out.result.placeId, "sess-fixture");
   assert.deepEqual(out.lines, [`open-grill-session: opened ${scenario.expected.label} as Kepler session sess-fixture`]);
 
   const create = out.calls.find((call) => call.path === "/agent/sessions");

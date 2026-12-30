@@ -70,11 +70,11 @@ export function keplerAdapterId(agent, consequence) {
  * optional pre-send step, then send the route's prompt. A missing adapter is
  * a hard error before any request. A create response without a sessionId is a
  * hard error before any session exists; every failure after creation carries
- * the session's id (`error.sessionId`) and is a hard error, so a caller must
+ * the place's id (`error.placeId`) and is a hard error, so a caller must
  * never fall back once a session exists.
  *
  * @param {{ label: string, prompt: string, beforeSend?: (sessionId: string) => Promise<void>, ids: TaskIds, worktreePath: string, apiBase: string, fetchImpl?: typeof fetch, adapterId: string }} options
- * @returns {Promise<{ sessionId: string, label: string }>}
+ * @returns {Promise<{ placeId: string, label: string }>}
  */
 export async function createLabeledSession({
   label,
@@ -109,11 +109,11 @@ export async function createLabeledSession({
     });
   } catch (cause) {
     const error = cause instanceof Error ? cause : new Error(String(cause));
-    error.sessionId = sessionId;
+    error.placeId = sessionId;
     throw error;
   }
 
-  return { sessionId, label };
+  return { placeId: sessionId, label };
 }
 
 /**
@@ -150,7 +150,7 @@ export async function runSessionHelper({
     return { kind: "api", ...created };
   } catch (error) {
     // Never fall back once a session exists; failures after creation carry its id.
-    if (isConnectionError(error) && !error.sessionId) return fallback(error);
+    if (isConnectionError(error) && !error.placeId) return fallback(error);
     throw error;
   }
 }
@@ -418,10 +418,10 @@ function keplerResultLine(tool, result) {
     return [`launch-stage: ${result.reason} — used nohup fallback`];
   }
   if (tool === "open-grill-session" && result.kind === "api") {
-    return [`open-grill-session: opened ${result.label} as Kepler session ${result.sessionId}`];
+    return [`open-grill-session: opened ${result.label} as Kepler session ${result.placeId}`];
   }
   if (tool === "open-wake-session" && result.kind === "api") {
-    return [`open-wake-session: woke ${result.label} as Kepler session ${result.sessionId}`];
+    return [`open-wake-session: woke ${result.label} as Kepler session ${result.placeId}`];
   }
   return [];
 }

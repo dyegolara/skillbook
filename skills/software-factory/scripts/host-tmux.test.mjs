@@ -13,7 +13,6 @@ import {
   host,
   tmuxExec,
   tmuxOnPath,
-  tmuxPlace,
   tmuxSessionName,
   tmuxWindowInfo,
 } from "./host-tmux.mjs";
@@ -682,44 +681,62 @@ test("the wake on tmux opens the place and prints the pause in the launching con
   ]);
 });
 
-test("the tmux place constructor builds one place record shape with the window fields plus path extras", () => {
-  const row = {
-    windowId: "%7",
-    paneId: "%8",
-    sessionName: "skillbook-chain-55",
-    windowName: "chain-55-dev-flow",
-    label: "chain #55: dev-flow",
-    worktreePath: "/work/tree",
-    paneTty: "/dev/pts/9",
-  };
-  assert.deepEqual(tmuxPlace(row), {
-    kind: "place",
+test("public tmux operations build one place record shape with the window fields plus path extras", async () => {
+  const worktreePath = "/work/tree";
+  const label = "chain #55: dev-flow";
+  const fields = {
     placeId: "%7",
     paneId: "%8",
     sessionName: "skillbook-chain-55",
     windowName: "chain-55-dev-flow",
-    label: "chain #55: dev-flow",
-    worktreePath: "/work/tree",
-  });
-  assert.deepEqual(
-    tmuxPlace(
-      { windowId: "%7", paneId: "%8", sessionName: "s", windowName: "w", label: "l", worktreePath: "/wt" },
-      { detachedSession: true, spec: "55", stage: "dev-flow" }
-    ),
-    {
-      kind: "place",
-      placeId: "%7",
-      paneId: "%8",
-      sessionName: "s",
-      windowName: "w",
-      label: "l",
-      worktreePath: "/wt",
-      detachedSession: true,
-      spec: "55",
-      stage: "dev-flow",
+    label,
+    worktreePath,
+  };
+  const openRunner = async (argv) => {
+    if (argv[0] === "list-windows" || argv[0] === "list-sessions") {
+      return { status: 0, stdout: "", stderr: "" };
     }
-  );
-  assert.equal("terminalId" in tmuxPlace(row), false);
+    if (argv[0] === "new-session" || argv[0] === "new-window") {
+      return { status: 0, stdout: `${fields.placeId}|${fields.paneId}\n`, stderr: "" };
+    }
+    if (argv[0] === "set-option") return { status: 0, stdout: "", stderr: "" };
+    return { status: 1, stdout: "", stderr: `unexpected tmux ${argv[0]}` };
+  };
+  const opened = await host.openPlace({
+    kind: "launch",
+    label,
+    spec: "55",
+    stage: "dev-flow",
+    worktreePath,
+    deps: { env: {}, worktreePath, tmuxRunner: openRunner },
+  });
+  assert.deepEqual(opened, {
+    kind: "place",
+    ...fields,
+    detachedSession: true,
+    spec: "55",
+    stage: "dev-flow",
+  });
+  assert.equal("terminalId" in opened, false);
+
+  const row =
+    `${fields.placeId}|${fields.sessionName}|${fields.windowName}|` +
+    `${encodeURIComponent(label)}|${encodeURIComponent(worktreePath)}|${fields.paneId}|100|bash|`;
+  const listRunner = async (argv) =>
+    argv[0] === "list-windows"
+      ? { status: 0, stdout: `${row}\n`, stderr: "" }
+      : { status: 1, stdout: "", stderr: `unexpected tmux ${argv[0]}` };
+  const deps = { env: {}, worktreePath, tmuxRunner: listRunner };
+  const found = await host.findPlaceByLabel({ label, worktreePath, deps });
+  assert.deepEqual(found, {
+    kind: "place",
+    ...fields,
+    detachedSession: true,
+    foreground: { argv: ["bash"], confirmed: false },
+    foregroundKind: "blocked",
+  });
+  assert.equal("terminalId" in found, false);
+  assert.deepEqual(await host.listPlaces({ worktreePath, deps }), [{ kind: "place", ...fields }]);
 });
 
 test("the result line takes its attach command from tmuxReach, not a copied reach field", () => {

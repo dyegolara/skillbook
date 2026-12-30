@@ -98,7 +98,7 @@ test("the full flow creates, renames, and sends the wake prompt verbatim", async
   );
 
   assert.equal(result.kind, "api");
-  assert.equal(result.sessionId, "sess-wake");
+  assert.equal(result.placeId, "sess-wake");
   assert.equal(result.label, "chain #55: wake — code-review-loop");
   assert.deepEqual(lines, ["open-wake-session: woke chain #55: wake — code-review-loop as Kepler session sess-wake"]);
 
@@ -485,7 +485,7 @@ test("a create response without a sessionId is a hard error", async () => {
   );
 });
 
-test("a failure after the session exists is a hard error carrying the session id", async () => {
+test("a failure after the session exists is a hard error carrying the place id", async () => {
   const lines = [];
   const { fetchImpl } = mockAgentApi({
     sessionId: "sess-created",
@@ -500,12 +500,12 @@ test("a failure after the session exists is a hard error carrying the session id
     }),
     (error) => {
       assert.match(error.message, /HTTP 500/);
-      assert.equal(error.sessionId, "sess-created");
+      assert.equal(error.placeId, "sess-created");
       return true;
     }
   );
   assert.deepEqual(lines, []);
-  assert.deepEqual(failureLines("open-wake-session", { message: "HTTP 500", sessionId: "sess-created" }), [
+  assert.deepEqual(failureLines("open-wake-session", { message: "HTTP 500", placeId: "sess-created" }), [
     "open-wake-session: HTTP 500",
     "open-wake-session: place sess-created was already created — terminate it or reuse it",
   ]);
@@ -530,12 +530,12 @@ test("a connection-level failure after the session exists is still a hard error 
     }),
     (error) => {
       assert.match(error.message, /socket hang up/);
-      assert.equal(error.sessionId, "sess-created");
+      assert.equal(error.placeId, "sess-created");
       return true;
     }
   );
   assert.deepEqual(lines, []);
-  assert.deepEqual(failureLines("open-wake-session", { message: "fetch failed: socket hang up", sessionId: "sess-created" }), [
+  assert.deepEqual(failureLines("open-wake-session", { message: "fetch failed: socket hang up", placeId: "sess-created" }), [
     "open-wake-session: fetch failed: socket hang up",
     "open-wake-session: place sess-created was already created — terminate it or reuse it",
   ]);

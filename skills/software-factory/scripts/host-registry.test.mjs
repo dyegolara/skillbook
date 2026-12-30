@@ -153,11 +153,9 @@ test("every multiplexer host carries one canonical placeId in its place records,
   }
 });
 
-test("host-shared owns the SKILLBOOK_HOST variable name and the registry re-exports it", async () => {
+test("host-shared owns the SKILLBOOK_HOST variable name", async () => {
   const shared = await import("./host-shared.mjs");
   assert.equal(shared.HOST_ENV_VAR, "SKILLBOOK_HOST");
-  const registry = await import("./host-registry.mjs");
-  assert.equal(registry.HOST_ENV_VAR, shared.HOST_ENV_VAR);
 });
 
 test("SKILLBOOK_HOST picks the multiplexer host and wins over detection", async () => {

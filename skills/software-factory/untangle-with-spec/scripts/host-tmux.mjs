@@ -181,7 +181,7 @@ export async function tmuxWindowInfo(windowId, deps = {}) {
  * The tmux place record shared by the lookup, open and list paths; `extra`
  * carries the fields a path adds (foreground, spec and stage, ...).
  */
-export function tmuxPlace(
+function tmuxPlace(
   { windowId, paneId, sessionName, windowName, label, worktreePath },
   extra = {}
 ) {

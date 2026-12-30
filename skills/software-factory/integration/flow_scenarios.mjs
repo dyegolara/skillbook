@@ -291,10 +291,9 @@ export async function startFlowHost(host, { env, hcTimeoutMs }) {
         (await getJson("/terminal/list")).filter((entry) => entry.label === label && !entry.exited),
       placeText: (result) => readTerminalPlaceText({ apiBase, terminalId: result.placeId }),
       async placeLabel(result) {
-        if (result.sessionId) {
-          return (await getJson("/agent/sessions")).find((entry) => entry.id === result.sessionId)?.label;
-        }
-        return (await getJson("/terminal/list")).find((entry) => entry.id === result.placeId)?.label;
+        const terminal = (await getJson("/terminal/list")).find((entry) => entry.id === result.placeId);
+        if (terminal) return terminal.label;
+        return (await getJson("/agent/sessions")).find((entry) => entry.id === result.placeId)?.label;
       },
       // The first place never gets its input, so the chain closes it and opens another.
       stallFirstLaunch() {
@@ -873,9 +872,9 @@ export async function runFlow(host, flowName, handoffPath) {
         } else {
           assert.equal(await observer.placeLabel(wake), wakeLabel(spec, "dev-flow"));
           if (host === "kepler") {
-            assert.ok(wake.sessionId);
+            assert.ok(wake.placeId);
             assert.deepEqual(observer.lines, [
-              `open-wake-session: woke ${wakeLabel(spec, "dev-flow")} as Kepler session ${wake.sessionId}`,
+              `open-wake-session: woke ${wakeLabel(spec, "dev-flow")} as Kepler session ${wake.placeId}`,
             ]);
           }
           if (host === "hc") assert.deepEqual(observer.lines, []);
@@ -902,7 +901,7 @@ export async function runFlow(host, flowName, handoffPath) {
           })
         );
         if (observer.placeLabel) assert.equal(await observer.placeLabel(grill), stageLabel(spec, "grill-with-spec"));
-        if (host === "kepler") assert.ok(grill.sessionId);
+        if (host === "kepler") assert.ok(grill.placeId);
         if (host === "tmux") assert.equal(grill.kind, "place");
         if (host === "none") {
           assert.equal(grill.kind, "pause");
@@ -922,7 +921,7 @@ export async function runFlow(host, flowName, handoffPath) {
         }
         if (host === "kepler") {
           assert.deepEqual(observer.lines, [
-            `open-grill-session: opened ${stageLabel(spec, "grill-with-spec")} as Kepler session ${grill.sessionId}`,
+            `open-grill-session: opened ${stageLabel(spec, "grill-with-spec")} as Kepler session ${grill.placeId}`,
           ]);
         }
         if (host === "hc") {
