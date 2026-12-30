@@ -2,11 +2,10 @@
  * host-kepler.mjs — the Kepler host on the shared host contract. Its ids and
  * adapter ids live only here; the helpers call the contract and name no host.
  */
-import { spawn, spawnSync } from "node:child_process";
+import { spawn } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { fileURLToPath } from "node:url";
 import {
   VERIFY_TIMEOUT_MS,
   agentEnvironment,
@@ -19,6 +18,8 @@ import { resolveEffort, resolveModel, resolveProviderSlots } from "./env-default
 import { readTerminalPlaceText } from "./kepler-ws-place-text.mjs";
 
 export const KEPLER_DATA_DIR = join(homedir(), ".kepler-server", "data");
+
+const KEPLER_API_BASE_ENV = "SKILLBOOK_KEPLER_API_BASE";
 
 /**
  * The one no-Kepler-adapter error code: the grill's route reads it to take
@@ -430,9 +431,24 @@ export async function findLabeledTerminal({ apiBase, fetchImpl = fetch, worktree
   };
 }
 
+function keplerApiBaseFor(deps = {}) {
+  if (deps.apiBase !== undefined) return deps.apiBase;
+  const env = deps.env ?? process.env;
+  return env[KEPLER_API_BASE_ENV] || readKeplerApiBase({ dataDir: deps.dataDir });
+}
+
 function keplerFilesReadableFor(deps = {}) {
   if (deps.keplerReadable) return deps.keplerReadable();
+  if (deps.apiBase !== undefined || (deps.env ?? process.env)[KEPLER_API_BASE_ENV]) return true;
   return keplerFilesReadable(deps.dataDir ?? KEPLER_DATA_DIR);
+}
+
+async function listKeplerPlaces({ worktreePath, deps = {} }) {
+  const apiBase = keplerApiBaseFor(deps);
+  const terminals = (await requestJson(deps.fetchImpl ?? fetch, `${apiBase}/terminal/list`)) ?? [];
+  return terminals
+    .filter((e) => e && e.id && e.worktreePath === worktreePath && String(e.label ?? "").startsWith("chain #") && !e.exited && !e.closing)
+    .map((e) => ({ path: "api", placeId: e.id, terminalId: e.id, label: String(e.label ?? ""), worktreePath: e.worktreePath, apiBase }));
 }
 
 async function openKeplerPlace({
@@ -448,26 +464,10 @@ async function openKeplerPlace({
   env = process.env,
   deps = {},
 }) {
-  if (kind === "status") {
-    const script = fileURLToPath(new URL("./kepler-status.sh", import.meta.url));
-    const run = deps.statusSpawn ?? spawnSync;
-    const result = await run("bash", [script], {
-      cwd: worktreePath,
-      env: { ...(deps.env ?? env), SPEC: String(spec) },
-      encoding: "utf8",
-      stdio: deps.statusSpawn ? "pipe" : "inherit",
-    });
-    if ((result.status ?? 1) !== 0) {
-      const error = new Error(`open-status-place: Kepler status place exited ${result.status ?? 1}`);
-      error.status = result.status ?? 1;
-      throw error;
-    }
-    return { path: "kepler", label };
-  }
   const normalizedFlags = normalizeIdFlags(flags);
   const fetchImpl = deps.fetchImpl ?? fetch;
   if (existing) {
-    const apiBase = deps.apiBase ?? readKeplerApiBase({ dataDir: deps.dataDir });
+    const apiBase = keplerApiBaseFor(deps);
     return {
       path: "api",
       label,
@@ -486,7 +486,7 @@ async function openKeplerPlace({
     spec,
   });
   if (!reached.ok) {
-    if (relaunch) throw reached.error;
+    if (relaunch || kind === "status") throw reached.error;
     const detached = launchDetached({ stage, pointers, spawnImpl: deps.spawnImpl, env });
     return { detached: true, path: "nohup", ...detached, reason: reached.error.message, label };
   }
@@ -511,7 +511,7 @@ async function findKeplerPlaceByLabel({ label, worktreePath, flags, deps = {} })
   normalizeIdFlags(flags);
   let apiBase;
   try {
-    apiBase = deps.apiBase ?? readKeplerApiBase({ dataDir: deps.dataDir });
+    apiBase = keplerApiBaseFor(deps);
   } catch {
     return null;
   }
@@ -620,19 +620,24 @@ function keplerResultLine(tool, result) {
 export const host = Object.freeze({
   name: "kepler",
   detect: (deps) => keplerFilesReadableFor(deps),
-  usable: (deps) => {
-    if (deps?.apiBase !== undefined) return true;
-    return keplerFilesReadableFor(deps);
-  },
+  usable: (deps) => keplerFilesReadableFor(deps),
   validateArgs: ({ flags }) => normalizeIdFlags(flags),
   openPlace: openKeplerPlace,
   sendText: sendKeplerText,
   readPlaceText: readKeplerPlaceText,
   close: closeKeplerPlace,
   findPlaceByLabel: findKeplerPlaceByLabel,
+  listPlaces: listKeplerPlaces,
   freeFinishedPlaceName: ({ label }) => label,
   openAgent: openKeplerAgent,
   reachPlace: () => null,
+  placeEnv: ({ env = process.env, deps = {} } = {}) => {
+    try {
+      return { SKILLBOOK_HOST: "kepler", [KEPLER_API_BASE_ENV]: keplerApiBaseFor({ ...deps, env }) };
+    } catch {
+      return { SKILLBOOK_HOST: "kepler" };
+    }
+  },
   resultLine: keplerResultLine,
 });
 

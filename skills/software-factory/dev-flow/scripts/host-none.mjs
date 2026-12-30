@@ -4,24 +4,45 @@
  * inside the detached process, so the 60 second clock still steps slots.
  */
 import { spawn } from "node:child_process";
-import { mkdtempSync, openSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, openSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { agentEnvironment } from "./chain-wrapper.mjs";
+
+/**
+ * Where none stage logs live. Today one OS temp directory holds a launch
+ * folder per stage; #449 moves this under the shared worktree's chain files,
+ * so callers read the location only here.
+ */
+export function noneStageLogsDir() {
+  return join(tmpdir(), "skillbook-none");
+}
 
 function noneResultLine(tool, result) {
   if (tool === "launch-stage") {
     return [`launch-stage: this conversation started ${result.label}; log ${result.log}`];
   }
   if (tool === "open-status-place") {
-    return ["open-status-place: no multiplexer is hosting this conversation"];
+    return [
+      `open-status-place: status view: ${result.command}`,
+      `open-status-place: stage logs: ${result.stageLogs}`,
+    ];
   }
   return [];
 }
 
-async function openNonePlace({ kind, label, worktreePath, deps = {} }) {
-  if (kind === "status") return { path: "none", label };
-  const dir = mkdtempSync(join(tmpdir(), "skillbook-none-"));
+async function openNonePlace({ kind, label, worktreePath, statusCommand, deps = {} }) {
+  if (kind === "status") {
+    return {
+      path: "none",
+      label,
+      command: statusCommand,
+      stageLogs: noneStageLogsDir(),
+    };
+  }
+  const root = noneStageLogsDir();
+  mkdirSync(root, { recursive: true });
+  const dir = mkdtempSync(join(root, "launch-"));
   const logPath = join(dir, "stage.log");
   writeFileSync(logPath, "");
   return {
@@ -79,6 +100,7 @@ export const host = Object.freeze({
   readPlaceText: (place) => readFileSync(place.logPath, "utf8"),
   close: closeNonePlace,
   findPlaceByLabel: () => null,
+  listPlaces: () => [],
   freeFinishedPlaceName: ({ label }) => label,
   openAgent: async ({ kind, label, resumeCommand }) => ({
     path: kind === "grill" ? "pause" : "fallback",
@@ -87,5 +109,6 @@ export const host = Object.freeze({
     ...(kind === "wake" ? { resumeCommand } : {}),
   }),
   reachPlace: () => null,
+  placeEnv: () => ({ SKILLBOOK_HOST: "none" }),
   resultLine: noneResultLine,
 });

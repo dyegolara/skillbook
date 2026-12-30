@@ -4,9 +4,11 @@
  *
  * A host is one module that fills the same contract: detect itself, open a
  * place, send text, read its text, close it, find a place by label on the
- * worktree, free the name of a finished place, open an interactive Agent with
- * a prompt, say how a person reaches a place, and supply its own result line.
- * Adding a host is one module plus one entry in HOSTS.
+ * worktree, list the chain places on the worktree, free the name of a finished
+ * place, open an interactive Agent with a prompt, say how a person reaches a
+ * place, supply the environment for a command inside one of its places, and
+ * supply its own result line. Adding a host is one module plus one entry in
+ * HOSTS.
  */
 import { host as hcHost } from "./host-hc.mjs";
 import { host as tmuxHost } from "./host-tmux.mjs";
@@ -26,9 +28,11 @@ export const HOST_CONTRACT_OPERATIONS = Object.freeze([
   "readPlaceText",
   "close",
   "findPlaceByLabel",
+  "listPlaces",
   "freeFinishedPlaceName",
   "openAgent",
   "reachPlace",
+  "placeEnv",
   "resultLine",
 ]);
 

@@ -30,7 +30,7 @@ import {
   runGrillFixture,
   runLaunchFixture,
 } from "./harness/run_fixture.mjs";
-import { spawnGroup, startFakeKeplerApi, statusSpawnOn } from "./harness/fake_kepler_api.mjs";
+import { spawnGroup, startFakeKeplerApi } from "./harness/fake_kepler_api.mjs";
 import { isolateEnv, killProcessesUnder, ownTempRoot, processesUnder } from "./harness/isolated_env.mjs";
 import { writeExitStub, writeStubGrok } from "./harness/stub-grok.mjs";
 import { sleep } from "./scripts/host-place.mjs";
@@ -41,6 +41,7 @@ import { buildStubChainEnv } from "./integration/mux_hosts.mjs";
 import { hcExec } from "./scripts/host-hc.mjs";
 import { createKeplerRepoTask, startThrowawayKepler } from "./integration/kepler_lab.mjs";
 import { decodeOneFrame, encodeTextFrame } from "./harness/kepler_fake_ws.mjs";
+import { readTerminalPlaceText } from "./scripts/kepler-ws-place-text.mjs";
 
 ownTempRoot();
 
@@ -453,24 +454,14 @@ test("the fake /ws codec consumes a control frame instead of stalling the text b
   assert.equal(second.payload.toString("utf8"), "after");
 });
 
-test("the status spawn is cut off from the operator's hc core and home", async () => {
-  const api = await startFakeKeplerApi();
-  try {
-    const { ids, worktreePath } = FIXTURE;
-    const run = statusSpawnOn({ apiBase: api.apiBase, ids, worktreePath });
-    const outside = { HC_TERMINAL_ID: "t-operator", HC_TERMINAL_SOCKET: "/operator.sock", XDG_STATE_HOME: "/operator/state" };
-    const print = 'echo "${HC_TERMINAL_ID-unset} ${HC_TERMINAL_SOCKET-unset}"; echo "${XDG_STATE_HOME#"$HOME"}"';
-    const out = await run("bash", ["-c", print], { env: { ...process.env, ...outside } });
-    assert.equal(out.stdout, "unset unset\n/.local/state\n");
-  } finally {
-    await api.close();
-  }
-});
-
 test("the Kepler status place lists a failed stage it reads over /ws", async () => {
   const root = mkdtempSync(join(tmpdir(), "skillbook-status-"));
-  const api = await startFakeKeplerApi();
-  const { ids, worktreePath } = FIXTURE;
+  const worktreePath = join(root, "worktree");
+  mkdirSync(worktreePath);
+  const bin = writeExitStub(root, "gh", 0);
+  const env = isolateEnv({ ...process.env, PATH: `${bin}:${process.env.PATH}` }, root);
+  const api = await startFakeKeplerApi({ execute: true, terminalEnv: env });
+  const { ids } = FIXTURE;
   const post = async (path, body) =>
     (await fetch(`${api.apiBase}${path}`, { method: "POST", body: JSON.stringify(body) })).json();
   try {
@@ -481,54 +472,22 @@ test("the Kepler status place lists a failed stage it reads over /ws", async () 
     });
     await openStatusPlace({
       spec: "164",
-      deps: { env: {}, apiBase: api.apiBase, worktreePath, statusSpawn: statusSpawnOn({ apiBase: api.apiBase, ids, worktreePath }) },
+      deps: { env, apiBase: api.apiBase, worktreePath, write: () => {} },
     });
     const list = await (await fetch(`${api.apiBase}/terminal/list`)).json();
     const status = list.find((entry) => entry.label === "chain #164: status");
-    assert.ok(status, "the script opened the labelled status place");
-
-    // One pass of the loop the script typed into that place; `sleep` ends it, `gh` stays off the network.
-    const loop = api.inputs.find((entry) => entry.terminalId === status.id).input;
-    const bin = writeExitStub(root, "gh", 0);
-    const pass = spawnGroup(
-      "bash",
-      ["-c", `sleep() { exit 0; }\ncd() { :; }\n${loop}`],
-      isolateEnv({ ...process.env, PATH: `${bin}:${process.env.PATH}`, TERM: "dumb" }),
-      CHILD_TIMEOUT_MS
-    );
-    const { stdout, timedOut } = await pass.ended;
-    assert.equal(timedOut, false, `the pass ran past its ${CHILD_TIMEOUT_MS} ms limit`);
-    assert.match(stdout, /-- failed stages:\n  chain #164: dev-flow\n/);
+    assert.ok(status, "the host opened the labelled status place");
+    let text = "";
+    for (const deadline = Date.now() + 10_000; !text.includes("-- failed stages:\n  chain #164: dev-flow") && Date.now() < deadline; ) {
+      await sleep(50);
+      text = (await readTerminalPlaceText({ apiBase: api.apiBase, terminalId: status.id }).catch(() => "")).replaceAll("\r", "");
+    }
+    assert.match(text, /== chain #164 \(software-factory\) ==/);
+    assert.match(text, /-- failed stages:\n  chain #164: dev-flow/);
   } finally {
     await api.close();
     rmSync(root, { recursive: true, force: true });
   }
-});
-
-test("a status script that never ends fails the status place at its time limit", { timeout: 30_000 }, async (t) => {
-  const root = mkdtempSync(join(tmpdir(), "skillbook-stuck-"));
-  const api = await startFakeKeplerApi();
-  t.after(async () => {
-    killProcessesUnder(root);
-    await api.close();
-    rmSync(root, { recursive: true, force: true });
-  });
-  // The script's first `curl` never answers, so the script waits on a child of its own.
-  const bin = join(root, "bin");
-  const homeSeen = join(root, "home-seen");
-  mkdirSync(bin);
-  writeFileSync(join(bin, "curl"), `#!/bin/sh\necho "$HOME" > '${homeSeen}'\nexec sleep 300\n`, { mode: 0o755 });
-  const { ids, worktreePath } = FIXTURE;
-  const statusSpawn = statusSpawnOn({ apiBase: api.apiBase, ids, worktreePath, timeoutMs: 1_000 });
-  const env = { PATH: `${bin}:${process.env.PATH}` };
-
-  await assert.rejects(
-    openStatusPlace({ spec: "164", deps: { env, apiBase: api.apiBase, worktreePath, statusSpawn } }),
-    /the status script ran past its 1000 ms limit/
-  );
-  await until(() => processesUnder(root).length === 0);
-  assert.deepEqual(processesUnder(root), []);
-  assert.equal(existsSync(readFileSync(homeSeen, "utf8").trim()), false, "the script's throwaway home is removed");
 });
 
 test("killing under a removed directory does not bring it back", () => {

@@ -76,6 +76,36 @@ export function hcPlaceName(label) {
   return placeName(label);
 }
 
+/** Live chain-labeled places on the worktree, read from `hc ls --json`. */
+async function listHcPlaces({ worktreePath, deps = {} }) {
+  const listed = await hcExec(["ls", "--json"], deps);
+  if (listed.status !== 0) {
+    throw new Error(listed.stderr.trim() || "hc ls failed");
+  }
+  const body = JSON.parse(listed.stdout || "{}");
+  const entries = Array.isArray(body) ? body : body.terminals ?? [];
+  return entries
+    .filter((entry) => entry && entry.state === "live" && cwdMatches(entry.cwd, worktreePath))
+    .map((entry) => ({
+      path: "hc",
+      placeId: entry.address,
+      terminalId: entry.address,
+      label: entry.labels?.title ?? "",
+      worktreePath: entry.cwd,
+      foreground: entry.foreground ?? null,
+    }))
+    .filter((place) => place.label.startsWith("chain #"));
+}
+
+/** The environment a command inside an hc place uses to select and reach hc. */
+function hcPlaceEnv({ env = process.env } = {}) {
+  const placeEnv = { SKILLBOOK_HOST: "hc" };
+  for (const name of ["HC_TERMINAL_ID", "HC_SOCKET", "HC_SESSION", "HC_SCOPE", "HC_TERMINAL_SOCKET"]) {
+    if (env?.[name] !== undefined) placeEnv[name] = env[name];
+  }
+  return placeEnv;
+}
+
 export function hcExec(argv, deps = {}) {
   if (deps.hcRunner) return deps.hcRunner(argv);
   return new Promise((resolve, reject) => {
@@ -311,6 +341,7 @@ export const host = Object.freeze({
   close: (place, deps = {}) => hcClose(place.placeId ?? place.terminalId, deps),
   findPlaceByLabel: ({ label, worktreePath, deps = {} }) =>
     findHcPlaceByTitle({ label, worktreePath, deps }),
+  listPlaces: listHcPlaces,
   freeFinishedPlaceName: ({ label, spec, stage, worktreePath, deps = {} }) =>
     prepareHcPlaceName({ label, spec, stage, deps: { ...deps, worktreePath } }),
   async openAgent({ kind, label, spec, stage, prompt, agent, env, worktreePath, deps = {} }) {
@@ -323,5 +354,6 @@ export const host = Object.freeze({
     return openHcNotice({ kind, spec, stage, label, prompt, agent, deps: merged });
   },
   reachPlace: () => null,
+  placeEnv: hcPlaceEnv,
   resultLine: (tool, result) => hcResultLine(tool, result),
 });

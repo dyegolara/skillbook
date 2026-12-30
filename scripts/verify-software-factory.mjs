@@ -136,7 +136,7 @@ export const PACKAGED_HELPERS = [
   "host-tmux.mjs",
   "host-none.mjs",
   "open-status-place.mjs",
-  "kepler-status.sh",
+  "status-view.mjs",
   "open-wake-session.mjs",
   "env-defaults.mjs",
   "agent-commands.mjs",
@@ -1621,6 +1621,7 @@ const SIZED_MODULES = [
   "host-tmux.mjs",
   "host-none.mjs",
   "open-status-place.mjs",
+  "status-view.mjs",
   "pr-status.mjs",
 ];
 const LOGIC_LINE_LIMIT = 500;
