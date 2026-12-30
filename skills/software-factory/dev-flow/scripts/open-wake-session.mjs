@@ -4,9 +4,10 @@
  *
  * A giving-up stage's retry wrapper hands this helper the stage, spec, exact
  * resume command, the slot's Agent and the give-up route. The helper builds
- * the wake prompt and hands the route to the host's `openAgent` operation; a
- * host that cannot open a place returns a fallback result and the helper
- * prints the exact resume command. No host is named here.
+ * the wake prompt and hands the route to the multiplexer host's `openAgent`
+ * operation; a multiplexer host that cannot open a place returns a fallback
+ * result and the helper prints the exact resume command. No multiplexer host
+ * is named here.
  *
  * Usage:
  *   node skills/software-factory/scripts/open-wake-session.mjs <stage> <spec> '<resume command>'
@@ -99,8 +100,9 @@ export function parseOutcomeFlag(argv = []) {
 }
 
 /**
- * Hand the wake route to the selected host's `openAgent` operation. The host
- * resolves its own adapter and labels the session; the wake pins nothing.
+ * Hand the wake route to the selected multiplexer host's `openAgent`
+ * operation. The multiplexer host resolves its own adapter and labels the
+ * session; the wake pins nothing.
  *
  * @param {{ stage: string, spec: number|string, resumeCommand: string, agent: string, route: string, flags?: unknown, deps?: Object }} options
  */

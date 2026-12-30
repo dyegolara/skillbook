@@ -2,8 +2,8 @@
 /**
  * launch-stage.mjs — open the next stage through the host contract.
  *
- * The host is selected by SKILLBOOK_HOST or the registry; the chain script is
- * chain-wrapper.mjs. No host is named here.
+ * The multiplexer host is selected by SKILLBOOK_HOST or the registry; the
+ * chain script is chain-wrapper.mjs. No multiplexer host is named here.
  *
  * Usage:
  *   node skills/software-factory/scripts/launch-stage.mjs <stage> <spec> '<pointers>'

@@ -4,10 +4,10 @@
  * host contract.
  *
  * The helper resolves the grill's re-entry prompt (with the allowlisted
- * non-secret run pins) and hands the route to the host's openAgent operation.
- * A host that cannot open the grill returns a pause result; the helper prints
- * the manual re-entry route with the reason the host supplied. No host is
- * named here.
+ * non-secret run pins) and hands the route to the multiplexer host's
+ * openAgent operation. A multiplexer host that cannot open the grill returns a
+ * pause result; the helper prints the manual re-entry route with the reason
+ * the multiplexer host supplied. No multiplexer host is named here.
  *
  * Usage:
  *   node skills/software-factory/scripts/open-grill-session.mjs <spec> '<re-entry prompt>'
@@ -81,8 +81,9 @@ export function buildPauseLines({ label, prompt, reason }) {
 }
 
 /**
- * Hand the grill route to the selected host's `openAgent` operation. The host
- * owns its adapter, its ids, its place and its success words.
+ * Hand the grill route to the selected multiplexer host's `openAgent`
+ * operation. The multiplexer host owns its adapter, its ids, its place and its
+ * success words.
  *
  * @param {{ spec: number|string, prompt: string, flags?: unknown, deps?: Object }} options
  */

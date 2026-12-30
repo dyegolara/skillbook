@@ -49,31 +49,32 @@ node "<skill-dir>/scripts/preflight.mjs" [spec]
 ```
 
 `[spec]` is optional and only fills the example attach command. The preflight
-prints the detected host and why, how a person reaches a place there, the
-filled Provider slots and each Agent binary on `PATH`, the three packs and
-whether they are installed, the chain files folder, the issue tracker check,
-and the permissions table plus the Claude Code settings block. It exits
-non-zero with the full list of what is missing. It makes no model call and
-starts no Agent.
+prints the detected multiplexer host and why, how a person reaches a place
+there, the filled Provider slots and each Agent binary on `PATH`, the three
+packs and whether they are installed, the chain files folder, the issue
+tracker check, and the permissions table plus the Claude Code settings block.
+It exits non-zero with the full list of what is missing. It makes no model
+call and starts no Agent.
 
-### Host selection
+### Multiplexer host selection
 
-`SKILLBOOK_HOST` overrides detection and wins; an unknown value or a host not
-usable in the process is a hard error before any launch. With `SKILLBOOK_HOST`
-unset, the detection order is: hc when its terminal variable names a live
-terminal; tmux when the process runs inside a tmux session; Kepler when its
-data directory is readable; tmux when only the binary is on PATH; none. The
-registry's `resolveHost(deps)` also accepts a caller-injected host in
-`deps.host` for tests and flow observers; it is not an environment setting.
+`SKILLBOOK_HOST` overrides detection and wins; an unknown value or a
+multiplexer host not usable in the process is a hard error before any launch.
+With `SKILLBOOK_HOST` unset, the detection order is: hc when its terminal
+variable names a live terminal; tmux when the process runs inside a tmux
+session; Kepler when its data directory is readable; tmux when only the binary
+is on PATH; none. The registry's `resolveHost(deps)` also accepts a
+caller-injected multiplexer host in `deps.host` for tests and flow observers;
+it is not an environment setting.
 
 ### Chain files
 
 The chain's own files live under `.scratch/software-factory/` of the shared
-worktree: handoff docs, review reports, launch scripts, stalled markers, and the
-none-host stage logs. They are untracked and never committed. An ephemeral
-container loses the shared worktree as well — including those chain files —
-unless the worktree or its branch is pushed. Push the branch before the
-container goes away if the chain must survive it.
+worktree: handoff docs, review reports, launch scripts, stalled markers, and
+the stage logs of the none multiplexer host. They are untracked and never
+committed. An ephemeral container loses the shared worktree as well —
+including those chain files — unless the worktree or its branch is pushed.
+Push the branch before the container goes away if the chain must survive it.
 
 ## hc on a dev-server
 
@@ -106,8 +107,8 @@ conversation on hc; the person answers in the grill place.
 ### What does not exist there
 
 There is no detached session or attach command, and no stage-log folder or
-printing pause in the launching conversation. A host process without the
-hosting application's live terminal is not hc; use tmux or none there.
+printing pause in the launching conversation. A process without the hosting
+application's live terminal is not hc; use tmux or none there.
 
 ## Kepler
 
@@ -115,15 +116,15 @@ hosting application's live terminal is not hc; use tmux or none there.
 
 On the instance that uses Kepler, make its data directory readable from the
 shared worktree (or set `SKILLBOOK_HOST=kepler`), run the preflight, then start
-`/grill-with-spec` or `/untangle-with-spec`. The host resolves the Kepler ids
-inside its own module; stage launches have no id flags.
+`/grill-with-spec` or `/untangle-with-spec`. The Kepler multiplexer host
+resolves its ids inside its own module; stage launches have no id flags.
 
 ### Seeing the stages
 
 Open Kepler on the task and pick the place labelled `chain #<spec>: <stage>`.
 The `chain #<spec>: status` place runs the status view in a loop every 30
 seconds; `node "<skill-dir>/scripts/status-view.mjs" <spec>` prints one pass.
-The host-specific API notes live in the pack's `docs/` folder.
+The Kepler API notes live in the pack's `docs/` folder.
 
 ### Answering a pause
 
@@ -136,21 +137,22 @@ printed in the launching conversation on Kepler.
 
 ### What does not exist there
 
-There are no tmux windows, no detached session or attach command, no none-host
-stage-log folder, and no printed pause in the launching conversation. A machine
-with no readable Kepler data directory and no forced host does not detect
-Kepler.
+There are no tmux windows, no detached session or attach command, no stage-log
+folder for the none multiplexer host, and no printed pause in the launching
+conversation. A machine with no readable Kepler data directory and no forced
+multiplexer host does not detect Kepler.
 
 ## tmux only
 
 ### Starting the chain
 
-Install tmux on `PATH` (the host works with no TTY). Inside a tmux session the
-windows open in the current session; outside one the host creates a detached
-session named `skillbook-chain-<spec>` if it is missing and prints the attach
-command. Run the preflight, then start `/grill-with-spec` or
-`/untangle-with-spec` from the shared worktree. Set `SKILLBOOK_HOST=tmux` to
-force this host when another host is also available.
+Install tmux on `PATH` (the tmux multiplexer host works with no TTY). Inside a
+tmux session the windows open in the current session; outside one the
+multiplexer host creates a detached session named `skillbook-chain-<spec>` if
+it is missing and prints the attach command. Run the preflight, then start
+`/grill-with-spec` or `/untangle-with-spec` from the shared worktree. Set
+`SKILLBOOK_HOST=tmux` to force this multiplexer host when another multiplexer
+host is also available.
 
 ### Seeing the stages
 
@@ -172,10 +174,11 @@ attach and answer there, or use the printed resume command.
 
 ### What does not exist there
 
-There is no hc hosting application, no Kepler task session, and no none-host
-stage-log folder. There is no separate live view outside the tmux windows and
-the status window. A process inside no tmux session and with no tmux binary on
-`PATH` does not detect tmux; set `SKILLBOOK_HOST=tmux` only when tmux is usable.
+There is no hc hosting application, no Kepler task session, and no stage-log
+folder for the none multiplexer host. There is no separate live view outside
+the tmux windows and the status window. A process inside no tmux session and
+with no tmux binary on `PATH` does not detect tmux; set `SKILLBOOK_HOST=tmux`
+only when tmux is usable.
 
 ## No multiplexer (CI or a cloud container)
 
@@ -211,25 +214,27 @@ logs and the status command. Because the chain files live in the shared
 worktree, an ephemeral container loses the handoff docs, launch scripts, none
 stage logs and stalled markers as well unless the worktree or branch is pushed.
 
-## Adding a host
+## Adding a multiplexer host
 
 A new multiplexer host is one module that fills the host contract plus one
 registry entry in `skills/software-factory/scripts/host-registry.mjs`. The
-module lives beside the other hosts under `skills/software-factory/scripts/`
-and implements every operation in `HOST_CONTRACT_OPERATIONS` (detect and say
-why, installed reason, usable, validate args, open a place, send text, read
-the place text, close, find by label, list places, report failed stages, free a
-finished place's name, open an interactive Agent, say how a person reaches a
-place and how to operate there, supply the place environment, its own result
-line, and any person-pause lines). The registry adds the host to detection
-order; the host's own ids, vocabulary and words stay inside its module and its
-`<name>-*` support modules. The verifier derives the host names, packaged host
-modules and their `<name>-*` support modules from the registry imports. A host name outside its own module and
-support modules, the registry, this guide/host notes and the tests fails the
-verifier. The conformance test runs against every registered host; a new host
-must pass it, the contract flows, and the tmux-style real-program checks where
-applicable. Add the host section to this guide and keep the host's API notes in
-`skills/software-factory/docs/`.
+module lives beside the other multiplexer hosts under
+`skills/software-factory/scripts/` and implements every operation in
+`HOST_CONTRACT_OPERATIONS` (detect and say why, installed reason, usable,
+validate args, open a place, send text, read the place text, close, find by
+label, list places, report failed stages, free a finished place's name, open
+an interactive Agent, say how a person reaches a place and how to operate
+there, supply the place environment, its own result line, and any person-pause
+lines). The registry adds the multiplexer host to detection order; the
+multiplexer host's own ids, vocabulary and words stay inside its module and
+its `<name>-*` support modules. The verifier derives the multiplexer host
+names, their packaged modules and `<name>-*` support modules from the registry
+imports. A multiplexer host name outside its own module, its support modules,
+the registry, this guide, its own notes, or the tests fails the verifier. The
+conformance test runs against every registered multiplexer host; a new
+multiplexer host must pass it, the contract flows, and the tmux-style
+real-program checks where applicable. Add the multiplexer host's section to
+this guide and keep its API notes in `skills/software-factory/docs/`.
 
 ## Permissions
 

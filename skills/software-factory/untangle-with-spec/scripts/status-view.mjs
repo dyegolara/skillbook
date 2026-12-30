@@ -3,8 +3,8 @@
  * status-view.mjs — print the chain status view once through the host contract.
  *
  * One pass prints the branch log, the spec's open fix tickets, every chain
- * place on the worktree, and the failed stages the host reports for the spec.
- * No host is named here.
+ * place on the worktree, and the failed stages the multiplexer host reports
+ * for the spec. No multiplexer host is named here.
  *
  * Usage:
  *   node status-view.mjs <spec>
