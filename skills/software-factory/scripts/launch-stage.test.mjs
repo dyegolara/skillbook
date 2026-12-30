@@ -48,6 +48,7 @@ import {
   grillPin,
   isConnectionError,
   keplerAdapterId,
+  launchDetached,
   parseIdFlags,
   pickAnchor,
   reachApi,
@@ -2266,16 +2267,41 @@ test("a connection-level fetch rejection falls back to nohup and preserves error
     worktreePath: WORKTREE_PATH,
   });
 
+  const expectedLog = join(WORKTREE_PATH, ".scratch", "software-factory", "skillbook-dev-flow-pi.log");
   assert.equal(result.path, "nohup");
   assert.equal(result.reason, "fetch failed: ECONNREFUSED");
+  assert.equal(result.log, expectedLog);
   assert.deepEqual(lines, ["launch-stage: fetch failed: ECONNREFUSED — used nohup fallback"]);
   assert.equal(spawnCalls.length, 1);
   const [command, args, options] = spawnCalls[0];
   assert.equal(command, "sh");
   assert.equal(args[0], "-c");
-  assert.equal(args[1], `nohup ${buildStageCommand("dev-flow", "pointers", LAUNCH_ENV)} > /tmp/skillbook-dev-flow-pi.log 2>&1 &`);
+  assert.equal(args[1], `nohup ${buildStageCommand("dev-flow", "pointers", LAUNCH_ENV)} > ${expectedLog} 2>&1 &`);
   assert.equal(options.detached, true);
   assert.equal(options.env[PROVIDER_KEY_VARS[DEFAULT_PROVIDER]], undefined);
+});
+
+test("the detached fallback creates the worktree chain files folder and quotes an unsafe log path", () => {
+  const root = mkdtempSync(join(tmpdir(), "launch-detached-"));
+  const worktreePath = join(root, "worktree with space");
+  const calls = [];
+  const spawnImpl = (...args) => {
+    calls.push(args);
+    return { unref() {} };
+  };
+  const result = launchDetached({
+    stage: "dev-flow",
+    pointers: "pointers",
+    worktreePath,
+    spawnImpl,
+    env: LAUNCH_ENV,
+  });
+  const dir = join(worktreePath, ".scratch", "software-factory");
+  const log = join(dir, "skillbook-dev-flow-pi.log");
+  assert.equal(result.log, log);
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0][1][1], `nohup ${buildStageCommand("dev-flow", "pointers", LAUNCH_ENV)} > '${log}' 2>&1 &`);
+  assert.equal(existsSync(dir), true, "the chain files folder is created before the spawn");
 });
 
 test("the detached fallback strips an alias-only provider key from the agent environment", async () => {

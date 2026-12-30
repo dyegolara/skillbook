@@ -257,7 +257,11 @@ test("fallback launches without forwarding the provider API key to the agent", a
   assert.equal(out.result.path, "nohup");
   assert.equal(out.result.reason, scenario.fetchError);
   assert.equal(out.result.command, scenario.expectedCommand);
-  assert.equal(out.result.log, `/tmp/skillbook-${scenario.stage}-opencode.log`);
+  assert.equal(out.result.log, scenario.expectedLog);
+  assert.ok(
+    out.result.log.startsWith(join(FIXTURE.worktreePath, ".scratch", "software-factory")),
+    `the fallback log lives under the worktree chain files: ${out.result.log}`
+  );
   assert.deepEqual(out.calls, [], "the injected fetch never reached the loopback fake");
   assert.deepEqual(out.inputs, [], "nothing is injected into a terminal");
   assert.equal(out.spawnCalls.length, 1, "exactly one detached spawn");
@@ -267,10 +271,10 @@ test("fallback launches without forwarding the provider API key to the agent", a
   assert.equal(args[0], "-c");
   assert.equal(
     args[1],
-    `nohup ${scenario.expectedCommand} > /tmp/skillbook-${scenario.stage}-opencode.log 2>&1 &`,
+    `nohup ${scenario.expectedCommand} > ${scenario.expectedLog} 2>&1 &`,
     "nohup receives the launchable command, not a key assignment"
   );
-  assert.equal(args[1], `nohup ${defaultCommand(scenario.stage)} > /tmp/skillbook-${scenario.stage}-opencode.log 2>&1 &`);
+  assert.equal(args[1], `nohup ${defaultCommand(scenario.stage)} > ${scenario.expectedLog} 2>&1 &`);
   assert.match(args[1], /^nohup opencode run /, "nohup's command argument starts with the binary");
   assertNoKeyInjected(args[1], { keyVariable, keyValue });
   assert.equal(options.detached, true);

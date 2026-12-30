@@ -19,6 +19,7 @@
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { chainFilesDir } from "../scripts/chain-files.mjs";
 import { KEPLER_ADAPTERS } from "../scripts/host-kepler.mjs";
 import {
   DEFAULTS,
@@ -227,6 +228,10 @@ export const FALLBACK_SCENARIO = {
   ids: {},
   fetchError: "fetch failed: ECONNREFUSED",
   expectedCommand: defaultCommand("dev-flow"),
+  expectedLog: join(
+    chainFilesDir(FIXTURE.worktreePath),
+    `skillbook-dev-flow-${providerAgent(DEFAULT_PROVIDER)}.log`
+  ),
 };
 
 /**
