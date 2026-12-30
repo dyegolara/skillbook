@@ -95,7 +95,9 @@
  *      appears only in its multiplexer host module, the registry, its own
  *      `<name>-*` support modules, the guide and multiplexer host notes under
  *      docs/**, tests, and historical records outside the pack — never in a
- *      stage skill, the pack README, GLOSSARY.md or a helper; the registry's
+ *      stage skill, the pack README, GLOSSARY.md or a helper; the
+ *      no-multiplexer host module filename is rejected in those scanned
+ *      surfaces too, without scanning the bare word "none"; the registry's
  *      multiplexer host modules and their `<name>-*` support modules are
  *      checked as packaged helpers and sized modules too; every stage skill
  *      carries the same short
@@ -1252,7 +1254,7 @@ const REVIEW_REUSE_REQUIRED = {
     "open, fixed, and dropped",
     "reviewer conversation is gone",
     "review-*.md",
-    "host-none.mjs",
+    "no-multiplexer host",
     "last reviewed HEAD",
     "labelled `follow-up`",
     "Round 1",
@@ -1708,13 +1710,17 @@ function directHostImportPattern(packDir) {
  * The multiplexer host names and the files allowed to name them, derived from
  * the registry's multiplexer host imports rather than a hardcoded list. A
  * multiplexer host's own `<name>-*` support modules live beside it and are
- * allowed too; the no-multiplexer fallback module contributes no name to scan.
+ * allowed too; the no-multiplexer fallback module contributes no name to
+ * scan, only its module filename.
  */
 function multiplexerHostInfo(packDir) {
   const entries = registryHostEntries(packDir);
   const names = new Set(
     entries.map((entry) => entry.name).filter((name) => name && name !== "none")
   );
+  const noneModuleFiles = entries
+    .filter((entry) => entry.name === "none")
+    .map((entry) => entry.file);
   const scriptsDir = join(packDir, "scripts");
   const allowedFiles = new Set([...entries.map((entry) => entry.file), "host-registry.mjs"]);
   if (existsSync(scriptsDir)) {
@@ -1725,7 +1731,7 @@ function multiplexerHostInfo(packDir) {
       }
     }
   }
-  return { names: [...names], allowedFiles };
+  return { names: [...names], noneModuleFiles, allowedFiles };
 }
 
 const WHERE_YOU_RUN_HEADING = "Where you run";
@@ -1820,15 +1826,29 @@ function multiplexerScanFiles(packDir, repoRoot, allowedHostFiles) {
  * editing a list here.
  */
 function checkMultiplexerNames(problems, packDir, repoRoot) {
-  const { names, allowedFiles } = multiplexerHostInfo(packDir);
-  if (names.length === 0) return;
-  const namePattern = new RegExp(`\\b(?:${names.map(escapeRegExp).join("|")})\\b`, "i");
+  const { names, noneModuleFiles, allowedFiles } = multiplexerHostInfo(packDir);
+  if (names.length === 0 && noneModuleFiles.length === 0) return;
+  const namePattern =
+    names.length === 0
+      ? null
+      : new RegExp(`\\b(?:${names.map(escapeRegExp).join("|")})\\b`, "i");
+  const noneModulePattern =
+    noneModuleFiles.length === 0
+      ? null
+      : new RegExp(`\\b(?:${noneModuleFiles.map(escapeRegExp).join("|")})\\b`, "i");
   for (const file of multiplexerScanFiles(packDir, repoRoot, allowedFiles)) {
     const text = readFileSync(file.path, "utf8");
-    const match = namePattern.exec(text);
+    const match = namePattern?.exec(text) ?? null;
     if (match !== null) {
       problems.push(
         `${file.label}: names a multiplexer host ("${match[0]}") outside its multiplexer host module, the registry, the guide and the tests`
+      );
+      continue;
+    }
+    const noneMatch = noneModulePattern?.exec(text) ?? null;
+    if (noneMatch !== null) {
+      problems.push(
+        `${file.label}: names the no-multiplexer host module ("${noneMatch[0]}") outside its module, the registry, the guide and the tests`
       );
     }
   }
