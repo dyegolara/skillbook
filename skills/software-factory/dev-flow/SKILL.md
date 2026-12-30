@@ -36,10 +36,16 @@ implement-spec launch only when the host attached them to this conversation;
 when the host supplied none, say here that the new conversation cannot be
 opened and stop after the handoff — the published tickets stay.
 
-**Ponytail**: Read `PONYTAIL_SKILL_PATH` and follow that skill at level `full`
-for the whole stage. When the variable is unset or the path is not a file,
-continue without ponytail and say in the report that ponytail was not loaded;
-the stage must not fail for that reason.
+**Ponytail**: Read `PONYTAIL_SKILL_PATH` when it names a readable file, else
+`/opt/ponytail/.claude/skills/ponytail/SKILL.md` when that is a readable file,
+and follow that skill at level `full` for the whole stage. When neither is a
+readable file, continue without ponytail and say in the report that ponytail
+was not loaded; the stage must not fail for that reason. On a miss, add
+exactly one comment to the spec issue whose first line is
+`Ponytail was not loaded in <stage>` (for this stage,
+`Ponytail was not loaded in dev-flow`), followed by the paths it tried; a
+repeated run of the same stage adds no second comment, and the stage report
+keeps the ponytail line.
 
 ## Process
 
@@ -66,7 +72,7 @@ the stage must not fail for that reason.
 5. Launch implement-spec through the pack helper from the shared worktree:
 
    ```bash
-   node "<skill-dir>/scripts/launch-stage.mjs" implement-spec <spec> 'Run the implement-spec skill in this worktree for spec #<n>: read ~/.claude/skills/implement-spec/SKILL.md or ~/.agents/skills/implement-spec/SKILL.md and follow it. Do not call the Skill tool for implement-spec. Read PONYTAIL_SKILL_PATH when it points at a file and follow that skill at level full for the whole stage; when unset or not a file, continue without ponytail and say in the report that ponytail was not loaded; the stage must not fail for that reason. Pass the same instruction to every implementer sub-agent you start. Read the handoff doc at <path> and the fix tickets published as sub-issues of the spec issue. Work the ticket frontier. When you commit, commit on the integration branch this conversation is already on, and do not stop to ask permission to commit. Run implement-spec through its complete process including its own inline review and the draft PR after the first merge. When it completes, call the Skill tool for handoff-step for code-review-loop, or read ~/.claude/skills/handoff/SKILL.md or ~/.agents/skills/handoff/SKILL.md on a harness with no Skill tool, then read ~/.claude/skills/code-review-loop/SKILL.md or ~/.agents/skills/code-review-loop/SKILL.md and launch code-review-loop as a new conversation per its chain rules.'
+   node "<skill-dir>/scripts/launch-stage.mjs" implement-spec <spec> 'Run the implement-spec skill in this worktree for spec #<n>: read ~/.claude/skills/implement-spec/SKILL.md or ~/.agents/skills/implement-spec/SKILL.md and follow it. Do not call the Skill tool for implement-spec. Read PONYTAIL_SKILL_PATH when it names a readable file, else /opt/ponytail/.claude/skills/ponytail/SKILL.md when that is a readable file, and follow that skill at level full for the whole stage; when neither is a readable file, continue without ponytail and say in the report that ponytail was not loaded; the stage must not fail for that reason. On a miss, add exactly one comment to the spec issue whose first line is Ponytail was not loaded in <stage> (Ponytail was not loaded in implement-spec), followed by the paths it tried; a repeated run of the same stage adds no second comment, and the stage report keeps the ponytail line. Pass the same instruction to every implementer sub-agent you start. Read the handoff doc at <path> and the fix tickets published as sub-issues of the spec issue. Work the ticket frontier. When you commit, commit on the integration branch this conversation is already on, and do not stop to ask permission to commit. Run implement-spec through its complete process including its own inline review and the draft PR after the first merge. When it completes, call the Skill tool for handoff-step for code-review-loop, or read ~/.claude/skills/handoff/SKILL.md or ~/.agents/skills/handoff/SKILL.md on a harness with no Skill tool, then read ~/.claude/skills/code-review-loop/SKILL.md or ~/.agents/skills/code-review-loop/SKILL.md and launch code-review-loop as a new conversation per its chain rules.'
    ```
 
 6. Report the ticket numbers and the launch line the helper printed, then stop.
