@@ -11,16 +11,25 @@ import { describe, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { isDeepStrictEqual } from "node:util";
 import { sleep } from "../scripts/host-place.mjs";
+import { tmuxOnPath } from "../scripts/host-tmux.mjs";
 import { isolateEnv, processesUnder } from "../harness/isolated_env.mjs";
+import { FLOW_HOLD_ENV, flowHoldFile, isHandoffForFlow } from "./flow_hold.mjs";
 import { ALL_MUX_HOSTS, MUX_LAB_VARS, parseMuxHosts } from "./mux_hosts.mjs";
 
 const PACK = fileURLToPath(new URL("..", import.meta.url));
 const SUITE = "integration/mux-integration.test.mjs";
-/** The nested suite runs inherit MUX_HOSTS; a test that needs an unselected host is skipped. */
+/** The nested suite runs inherit MUX_HOSTS; a test that needs an unselected multiplexer host is skipped. */
 const HOSTS = parseMuxHosts();
-const unless = (host) => ({ skip: HOSTS.includes(host) ? false : `${host} not in the mux filter` });
+const HAVE_TMUX = tmuxOnPath(process.env);
+const unless = (host) => ({
+  skip: !HOSTS.includes(host)
+    ? `${host} not in the mux filter`
+    : host === "tmux" && !HAVE_TMUX
+      ? "tmux binary not on PATH — tmux case skipped"
+      : false,
+});
 const LAB_HOSTS = HOSTS.filter((host) => MUX_LAB_VARS[host]);
-/** The host whose flows the single-flow interruptions happen in. */
+/** The multiplexer host whose flows the single-flow interruptions happen in. */
 const ONE_HOST = HOSTS.includes("kepler") ? "kepler" : HOSTS[0];
 
 /** What a run left under its own TMPDIR: files, and processes still running. */
@@ -40,10 +49,10 @@ async function runWithOwnTmp(t, args, vars = {}, during, { detached = false } = 
   // This runner's own context would make a nested `node --test` skip its files.
   // Without the lab variables, every nested run is on the fakes.
   const inherited = { ...process.env };
-  for (const name of ["NODE_TEST_CONTEXT", ...Object.values(MUX_LAB_VARS)]) delete inherited[name];
+  for (const name of ["NODE_TEST_CONTEXT", "SKILLBOOK_HOST", ...Object.values(MUX_LAB_VARS)]) delete inherited[name];
   const child = spawn(process.execPath, args, {
     cwd: PACK,
-    env: isolateEnv({ ...inherited, TMPDIR: own, ...vars }),
+    env: isolateEnv({ ...inherited, TMPDIR: own, [FLOW_HOLD_ENV]: flowHoldFile(own), ...vars }),
     stdio: ["ignore", "pipe", "pipe"],
     detached,
   });
@@ -65,18 +74,25 @@ async function assertEndsClean(own) {
   assert.deepEqual(leftovers(own), CLEAN);
 }
 
-/** Wait until the suite run in `own` is inside `flow`: its stub agent has written that flow's handoff. */
-async function flowRunning(own, flow) {
+/**
+ * Run `act` while the suite run in `own` is inside `flow`: its stub agent has
+ * written that flow's handoff. The run holds the flow open until `act` is done,
+ * so a busy test process sees it late but never misses it.
+ */
+async function inFlow(own, flow, act) {
+  writeFileSync(flowHoldFile(own), flow);
   const inside = () =>
     readdirSync(own).some((dir) => {
       try {
-        return readdirSync(join(own, dir)).some((name) => name.startsWith(`handoff-${flow}-`));
+        return readdirSync(join(own, dir)).some((name) => isHandoffForFlow(name, flow));
       } catch {
         return false;
       }
     });
   for (const deadline = Date.now() + 60_000; !inside() && Date.now() < deadline; ) await sleep(5);
   assert.ok(inside(), `the run got as far as flow ${flow}`);
+  await act();
+  rmSync(flowHoldFile(own));
 }
 
 /** Signal a detached child's whole process group; false once the group is gone. */
@@ -90,13 +106,14 @@ function signalGroup(child, signal) {
 }
 
 describe("temp leftovers", { concurrency: true }, () => {
-  test(`a passing ${SUITE} covers only the selected hosts and leaves nothing`, async (t) => {
+  test(`a passing ${SUITE} covers only the selected multiplexer hosts and leaves nothing`, async (t) => {
     const { code, output, left, running } = await runWithOwnTmp(t, ["--test", SUITE]);
     assert.equal(code, 0, output);
     for (const host of ALL_MUX_HOSTS) {
       assert.equal(output.includes(`${host} not in the mux filter`), !HOSTS.includes(host), `${host}: ${output}`);
     }
     assert.deepEqual({ left, running }, CLEAN);
+    assert.equal(existsSync(join(PACK, ".scratch")), false, "no chain files left in the pack directory");
   });
 
   // The pack's own suites and fixture: the mux filter does not apply to them.
@@ -105,6 +122,7 @@ describe("temp leftovers", { concurrency: true }, () => {
     ["--test", "scripts/launch-stage.test.mjs"],
     ["--test", "scripts/host-place.test.mjs"],
     ["--test", "scripts/host-hc.test.mjs"],
+    ["--test", "scripts/host-tmux.test.mjs"],
     ["harness/run_fixture.mjs"],
   ]) {
     test(`a passing ${args.at(-1)} leaves nothing`, async (t) => {
@@ -114,8 +132,10 @@ describe("temp leftovers", { concurrency: true }, () => {
     });
   }
 
-  const noLabHost = { skip: LAB_HOSTS.length ? false : "no host with a lab in the mux filter" };
-  test("a suite whose lab hosts cannot start fails and leaves nothing", noLabHost, async (t) => {
+  const noLabHost = {
+    skip: LAB_HOSTS.length ? false : "no multiplexer host with a lab in the mux filter",
+  };
+  test("a suite whose lab multiplexer hosts cannot start fails and leaves nothing", noLabHost, async (t) => {
     const { code, output, left, running } = await runWithOwnTmp(t, ["--test", SUITE], {
       MUX_HOSTS: LAB_HOSTS.join(","),
       KEPLER_SERVER_ROOT: "/nonexistent/kepler",
@@ -132,8 +152,12 @@ describe("temp leftovers", { concurrency: true }, () => {
     const bash = join(bin, "bash");
     writeFileSync(bash, `#!/bin/sh\ngrep -ho 'CHAIN-STAGE-START: chain #[0-9]* [a-z-]*' "$1" | head -n 1\nexit 1\n`);
     chmodSync(bash, 0o755);
-    const host = HOSTS.includes("none") ? "none" : HOSTS[0];
-    const pattern = `^(kepler fake|hc fake|none host|flow chainStart on ${host})`;
+    const host = HOSTS.includes("none") ? "none" : (HOSTS.find((entry) => entry !== "tmux") ?? HOSTS[0]);
+    if (host === "tmux" && !HAVE_TMUX) {
+      t.skip("tmux binary not on PATH — tmux case skipped");
+      return;
+    }
+    const pattern = `^(kepler fake|hc fake|none multiplexer host|flow chainStart on ${host})`;
     const { code, output, left, running } = await runWithOwnTmp(t, ["--test", `--test-name-pattern=${pattern}`, SUITE], {
       PATH: `${bin}:${process.env.PATH}`,
     });
@@ -144,9 +168,8 @@ describe("temp leftovers", { concurrency: true }, () => {
 
   test("a suite whose runner is gone while a flow runs fails and leaves nothing", async (t) => {
     // The context a runner gives a suite's process, whose results then go to a pipe nobody reads.
-    const { code, own } = await runWithOwnTmp(t, [SUITE], { NODE_TEST_CONTEXT: "child-v8" }, async (child, own) => {
-      await flowRunning(own, `${ONE_HOST}-chainStart`);
-      child.stdout.destroy();
+    const { code, own } = await runWithOwnTmp(t, [SUITE], { NODE_TEST_CONTEXT: "child-v8", MUX_HOSTS: ONE_HOST }, async (child, own) => {
+      await inFlow(own, `${ONE_HOST}-chainStart`, () => child.stdout.destroy());
     });
     assert.notEqual(code, 0);
     await assertEndsClean(own);
@@ -179,13 +202,18 @@ describe("temp leftovers", { concurrency: true }, () => {
       ["process group", signalGroup],
       ["runner only", (child) => child.kill(signal)],
     ]) {
-      for (const flow of ["kepler-chainStart", "kepler-wake", "hc-nextStage", "none-chainStart"]) {
-        test(`${signal} to the ${target} during ${flow} leaves nothing`, unless(flow.split("-")[0]), async (t) => {
+      for (const { host, flow } of [
+        { host: "kepler", flow: "kepler-chainStart" },
+        { host: "kepler", flow: "kepler-wake" },
+        { host: "hc", flow: "hc-nextStage" },
+        { host: "tmux", flow: "tmux-chainStart" },
+        { host: "none", flow: "none-chainStart" },
+      ]) {
+        test(`${signal} to the ${target} during ${flow} leaves nothing`, unless(host), async (t) => {
           const interrupt = async (child, own) => {
-            await flowRunning(own, flow);
-            send(child, signal);
+            await inFlow(own, flow, () => send(child, signal));
           };
-          const { code, own, output } = await runWithOwnTmp(t, ["--test", SUITE], {}, interrupt, { detached: true });
+          const { code, own, output } = await runWithOwnTmp(t, ["--test", SUITE], { MUX_HOSTS: host }, interrupt, { detached: true });
           assert.notEqual(code, 0, output);
           await assertEndsClean(own);
         });
@@ -194,10 +222,11 @@ describe("temp leftovers", { concurrency: true }, () => {
 
     test(`${signal} repeated during the cleanup does not stop it`, async (t) => {
       const interrupt = async (child, own) => {
-        await flowRunning(own, `${ONE_HOST}-nextStage`);
-        for (const deadline = Date.now() + 15_000; signalGroup(child, signal) && Date.now() < deadline; ) await sleep(5);
+        await inFlow(own, `${ONE_HOST}-nextStage`, async () => {
+          for (const deadline = Date.now() + 15_000; signalGroup(child, signal) && Date.now() < deadline; ) await sleep(5);
+        });
       };
-      const { code, own, output } = await runWithOwnTmp(t, ["--test", SUITE], {}, interrupt, { detached: true });
+      const { code, own, output } = await runWithOwnTmp(t, ["--test", SUITE], { MUX_HOSTS: ONE_HOST }, interrupt, { detached: true });
       assert.notEqual(code, 0, output);
       await assertEndsClean(own);
     });

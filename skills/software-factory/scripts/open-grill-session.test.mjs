@@ -1,12 +1,20 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { AGENT_COMMANDS } from "./agent-commands.mjs";
+import { fileURLToPath } from "node:url";
 import { DEFAULTS, providerAgent } from "./env-defaults.mjs";
-import { buildPauseLines, grillPin, main, withRunPinContext } from "./open-grill-session.mjs";
-import { failureLines, missingProviderError, NO_KEPLER_ADAPTER } from "./launch-stage.mjs";
+import { extractHandoffPath, failureLines } from "./host-shared.mjs";
+import {
+  KEPLER_ADAPTERS,
+  NO_KEPLER_ADAPTER,
+  grillPin,
+  host as keplerHost,
+  keplerAdapterId,
+} from "./host-kepler.mjs";
+import { missingProviderError, runPinEnvironment, shellQuote } from "./chain-wrapper.mjs";
+import { buildPauseLines, extractGrillHandoffPath, main, withRunPinContext } from "./open-grill-session.mjs";
 
 // The grill's default pin, read from the defaults module — no pin literals.
 const GRILL_DEFAULTS = DEFAULTS.stages.GRILL;
@@ -14,7 +22,7 @@ const DEFAULT_PROVIDER = DEFAULTS.stages.DEV_FLOW.model.split("/")[0];
 const RECORDED_GRILL_PIN = {
   model: GRILL_DEFAULTS.model,
   effort: GRILL_DEFAULTS.effort,
-  adapterId: AGENT_COMMANDS[providerAgent(DEFAULT_PROVIDER)].adapterId,
+  adapterId: KEPLER_ADAPTERS[providerAgent(DEFAULT_PROVIDER)],
 };
 // Tests resolve pins hermetically: an explicit env, never the ambient one.
 const NO_ENV = {};
@@ -106,37 +114,35 @@ test("grill re-entry carries per-stage Provider names", () => {
   assert.ok(prompt.includes("DEV_ENV_PROVIDER_DEV_FLOW='opencode-go'"));
 });
 
-test("the grill-session helper delegates to the shared runSessionHelper and resolves its pins from env-defaults", () => {
-  const source = readFileSync(new URL("./open-grill-session.mjs", import.meta.url), "utf8");
-  assert.match(source, /from\s+"\.\/launch-stage\.mjs"/);
-  assert.match(source, /from\s+"\.\/env-defaults\.mjs"/);
-  assert.match(source, /\bparseIdFlags\b/);
-  assert.match(source, /\brunSessionHelper\b/); // the one shared route shell
-  assert.match(source, /\brunSessionCli\b/); // the one shared CLI boot
-  assert.match(source, /\bcreateLabeledSession\b/); // the route's create step
-  assert.match(source, /\bgrillPin\b/); // the resolved pin, not a literal table
-  assert.match(source, /\bbeforeSend\b/); // the grill's route-specific pin step
-  assert.match(source, /\bbuildPauseLines\b/);
-  assert.doesNotMatch(source, /\bGRILL_PIN\b/);
-  assert.doesNotMatch(source, /\breachApi\b/); // the shared shell owns the reach step now
-  assert.doesNotMatch(source, /\bisConnectionError\b/); // and the never-fallback guard
-  assert.doesNotMatch(source, /\bresolveIds\b/);
-  assert.doesNotMatch(source, /\breadKeplerApiBase\b/);
+test("grill re-entry derives both forms of the pin context from one environment read", () => {
+  const reads = new Map();
+  const env = new Proxy(
+    { DEV_ENV_PROVIDER: "anthropic" },
+    {
+      get(target, prop) {
+        if (typeof prop === "string") reads.set(prop, (reads.get(prop) ?? 0) + 1);
+        return target[prop];
+      },
+    }
+  );
+  withRunPinContext(RE_ENTRY_PROMPT, env);
+  for (const name of Object.keys(runPinEnvironment({}))) {
+    assert.equal(reads.get(name) ?? 0, 1, `${name} is read once`);
+  }
 });
 
-test("the grill helper does not re-export the no-adapter code", async () => {
-  const grill = await import("./open-grill-session.mjs");
-  assert.equal(Object.hasOwn(grill, "NO_KEPLER_ADAPTER"), false); // the launch helper owns the code
-  const launch = await import("./launch-stage.mjs");
-  assert.equal(launch.NO_KEPLER_ADAPTER, "NO_KEPLER_ADAPTER");
-  // The route still catches that one code: a hermes grill carries it.
+test("the Kepler multiplexer host owns the adapter check and the grill pin's adapter", () => {
+  assert.equal(NO_KEPLER_ADAPTER, "NO_KEPLER_ADAPTER");
+  assert.equal(keplerAdapterId("pi", "unused"), "pi");
   let thrown;
   try {
-    grill.grillPin(HERMES_ENV);
+    keplerAdapterId("hermes", "the grill cannot open a session");
   } catch (error) {
     thrown = error;
   }
-  assert.equal(thrown?.code, "NO_KEPLER_ADAPTER");
+  assert.equal(thrown?.code, NO_KEPLER_ADAPTER);
+  assert.equal(thrown?.message, "hermes has no Kepler adapter — the grill cannot open a session");
+  assert.equal(grillPin(GRILL_ENV).adapterId, RECORDED_GRILL_PIN.adapterId);
 });
 
 test("the full flow creates, renames, pins model and effort, and sends the prompt with run context", async () => {
@@ -145,11 +151,11 @@ test("the full flow creates, renames, pins model and effort, and sends the promp
 
   const result = await main(
     ["55", RE_ENTRY_PROMPT, "--repo-id", "r", "--worktree-id", "w", "--task-id", "t"],
-    { env: GRILL_ENV, apiBase: "http://api.test", fetchImpl, worktreePath: "/work/tree", write: (line) => lines.push(line) }
+    { env: GRILL_ENV, host: keplerHost, apiBase: "http://api.test", fetchImpl, worktreePath: "/work/tree", write: (line) => lines.push(line) }
   );
 
-  assert.equal(result.path, "api");
-  assert.equal(result.sessionId, "sess-new");
+  assert.equal(result.kind, "api");
+  assert.equal(result.placeId, "sess-new");
   assert.equal(result.label, "chain #55: grill-with-spec");
   assert.deepEqual(lines, ["open-grill-session: opened chain #55: grill-with-spec as Kepler session sess-new"]);
 
@@ -199,7 +205,7 @@ test("a DEV_ENV_-set environment creates the session with the resolved adapterId
 
   await main(["55", RE_ENTRY_PROMPT, "--repo-id", "r", "--worktree-id", "w", "--task-id", "t"], {
     env,
-    apiBase: "http://api.test",
+    host: keplerHost, apiBase: "http://api.test",
     fetchImpl,
     write: () => {},
   });
@@ -231,13 +237,13 @@ test("with no id flags the create body reuses the chain-labeled anchor terminal'
 
   const result = await main(["55", RE_ENTRY_PROMPT], {
     env: GRILL_ENV,
-    apiBase: "http://api.test",
+    host: keplerHost, apiBase: "http://api.test",
     fetchImpl,
     worktreePath,
     write: () => {},
   });
 
-  assert.equal(result.path, "api");
+  assert.equal(result.kind, "api");
   assert.equal(calls[0].url, "http://api.test/terminal/list");
   assert.equal(calls[0].method, "GET");
   const create = calls.find((call) => call.url.endsWith("/agent/sessions"));
@@ -261,7 +267,7 @@ test("explicit id flags bootstrap a fresh run with no terminal/list call", async
 
   await main(["55", RE_ENTRY_PROMPT, "--repo-id", "r", "--worktree-id", "w", "--task-id", "t"], {
     env: GRILL_ENV,
-    apiBase: "http://api.test",
+    host: keplerHost, apiBase: "http://api.test",
     fetchImpl,
     write: () => {},
   });
@@ -283,7 +289,7 @@ test("a partial id set is a hard usage error before any fetch", async () => {
   await assert.rejects(
     main(["55", RE_ENTRY_PROMPT, "--repo-id", "r"], {
       env: GRILL_ENV,
-      apiBase: "http://api.test",
+      host: keplerHost, apiBase: "http://api.test",
       fetchImpl: async () => {
         fetched = true;
       },
@@ -299,7 +305,7 @@ test("an invalid spec argument is a hard error before any fetch", async () => {
   await assert.rejects(
     main(["spec-55", RE_ENTRY_PROMPT], {
       env: GRILL_ENV,
-      apiBase: "http://api.test",
+      host: keplerHost, apiBase: "http://api.test",
       fetchImpl: async () => {
         fetched = true;
       },
@@ -315,7 +321,7 @@ test("an invalid grill pin fails before API discovery or the offline pause fallb
   await assert.rejects(
     main(["55", RE_ENTRY_PROMPT], {
       env: { DEV_ENV_PROVIDER: DEFAULT_PROVIDER, DEV_ENV_EFFORT_GRILL: "high; rm -rf" },
-      apiBase: "http://127.0.0.1:1",
+      host: keplerHost, apiBase: "http://127.0.0.1:1",
       fetchImpl: async () => {
         fetched = true;
         throw new Error("fetch failed");
@@ -332,7 +338,7 @@ test("a hermes grill falls back to the manual pause before any fetch", async () 
   let fetched = false;
   const result = await main(["55", RE_ENTRY_PROMPT], {
     env: HERMES_ENV,
-    apiBase: "http://api.test",
+    host: keplerHost, apiBase: "http://api.test",
     fetchImpl: async () => {
       fetched = true;
       throw new Error("fetch must not be called for a hermes grill");
@@ -341,7 +347,7 @@ test("a hermes grill falls back to the manual pause before any fetch", async () 
   });
 
   assert.equal(fetched, false);
-  assert.equal(result.path, "pause");
+  assert.equal(result.kind, "pause");
   assert.match(result.reason, /hermes has no Kepler adapter/);
   assert.deepEqual(
     lines,
@@ -365,7 +371,7 @@ test("a reachable API with no anchor and no flags is a hard error — no pause f
   await assert.rejects(
     main(["55", RE_ENTRY_PROMPT], {
       env: GRILL_ENV,
-      apiBase: "http://api.test",
+      host: keplerHost, apiBase: "http://api.test",
       fetchImpl,
       worktreePath: "/work/tree",
       write: () => {},
@@ -373,6 +379,35 @@ test("a reachable API with no anchor and no flags is a hard error — no pause f
     /no terminal on/
   );
   assert.equal(calls.length, 1);
+});
+
+test("a fresh Kepler grill resolves ids from KEPLER_SESSION_ID with no anchor", async () => {
+  const { fetchImpl, calls } = mockAgentApi({
+    terminals: [],
+    sessionsList: [
+      {
+        id: "sess-fresh",
+        worktreePath: "/work/tree",
+        repoId: "r",
+        worktreeId: "w",
+        taskId: "t",
+      },
+    ],
+  });
+  const result = await main(["55", RE_ENTRY_PROMPT], {
+    env: { ...GRILL_ENV, KEPLER_SESSION_ID: "sess-fresh" },
+    host: keplerHost, apiBase: "http://api.test",
+    fetchImpl,
+    worktreePath: "/work/tree",
+    write: () => {},
+  });
+  assert.equal(result.kind, "api");
+  assert.ok(calls.some((call) => call.method === "GET" && call.url.endsWith("/agent/sessions")));
+  const create = calls.find((call) => call.method === "POST" && call.url.endsWith("/agent/sessions"));
+  assert.deepEqual(
+    { repoId: create.body.repoId, worktreeId: create.body.worktreeId, taskId: create.body.taskId },
+    { repoId: "r", worktreeId: "w", taskId: "t" }
+  );
 });
 
 // --- connection-level fallback only ---
@@ -389,13 +424,13 @@ test("a connection-level failure resolving ids falls back to the pause and prese
 
   const result = await main(["55", RE_ENTRY_PROMPT], {
     env: GRILL_ENV,
-    apiBase: "http://127.0.0.1:1",
+    host: keplerHost, apiBase: "http://127.0.0.1:1",
     fetchImpl,
     worktreePath: "/work/tree",
     write: (line) => lines.push(line),
   });
 
-  assert.equal(result.path, "pause");
+  assert.equal(result.kind, "pause");
   assert.equal(result.reason, "fetch failed: ECONNREFUSED");
   assert.deepEqual(
     lines,
@@ -421,12 +456,12 @@ test("a connection-level failure creating the session falls back to the pause wi
 
   const result = await main(["55", RE_ENTRY_PROMPT, "--repo-id", "r", "--worktree-id", "w", "--task-id", "t"], {
     env: GRILL_ENV,
-    apiBase: "http://api.test",
+    host: keplerHost, apiBase: "http://api.test",
     fetchImpl,
     write: (line) => lines.push(line),
   });
 
-  assert.equal(result.path, "pause");
+  assert.equal(result.kind, "pause");
   assert.equal(result.reason, "fetch failed: socket hang up");
   assert.deepEqual(lines, [
     "open-grill-session: fetch failed: socket hang up — grill session not opened",
@@ -441,11 +476,12 @@ test("a missing Kepler data dir falls back to the pause with the read error's me
   try {
     const result = await main(["55", RE_ENTRY_PROMPT], {
       env: GRILL_ENV,
+      host: keplerHost,
       dataDir,
       write: (line) => lines.push(line),
     });
 
-    assert.equal(result.path, "pause");
+    assert.equal(result.kind, "pause");
     assert.match(result.reason, /ENOENT/);
     assert.match(lines[0], /ENOENT/);
     assert.match(lines[1], /paused\. Re-enter with \/grill-with-spec/);
@@ -453,6 +489,86 @@ test("a missing Kepler data dir falls back to the pause with the read error's me
   } finally {
     rmSync(dataDir, { recursive: true, force: true });
   }
+});
+
+// --- person pause on multiplexer hosts whose place nobody may be attached to ---
+
+test("the shared handoff extractor reads the handoff doc path from a prompt", () => {
+  assert.equal(
+    extractHandoffPath("Re-enter: Read the handoff doc at /tmp/handoff-55.md and the review report."),
+    "/tmp/handoff-55.md"
+  );
+  assert.equal(extractGrillHandoffPath("Re-enter: Read the handoff doc at /tmp/grill-55.md, then resume."), "/tmp/grill-55.md");
+  assert.equal(extractHandoffPath("Re-enter: read the review report only."), null);
+});
+
+test("on the none multiplexer host the grill pause prints the finding, handoff path and exact resume command", async () => {
+  const prompt =
+    "Re-enter the grill for spec #55: read skills/software-factory/grill-with-spec/SKILL.md. Read the handoff doc at /tmp/handoff-55.md and the review report at /r/review.md.";
+  const env = { ...GRILL_ENV, SKILLBOOK_HOST: "none" };
+  const lines = [];
+  const result = await main(["55", prompt], {
+    env,
+    worktreePath: "/work/tree",
+    write: (line) => lines.push(line),
+  });
+
+  assert.equal(result.kind, "pause");
+  assert.deepEqual(lines.slice(0, 5), [
+    "open-grill-session: no multiplexer is hosting this conversation",
+    "open-grill-session: paused chain #55: grill-with-spec for the person",
+    "open-grill-session: finding:",
+    prompt,
+    "open-grill-session: handoff: /tmp/handoff-55.md",
+  ]);
+  assert.equal(lines[5], "open-grill-session: resume with this exact command:");
+  const script = fileURLToPath(new URL("./open-grill-session.mjs", import.meta.url));
+  const assignments = Object.entries(runPinEnvironment(env))
+    .map(([name, value]) => `${name}=${shellQuote(value)}`)
+    .join(" ");
+  assert.equal(lines[6], `cd ${shellQuote("/work/tree")} && export ${assignments} && node ${shellQuote(script)} 55 ${shellQuote(prompt)}`);
+  assert.equal(lines.length, 7);
+});
+
+test("on the none multiplexer host without a handoff doc the grill pause says so honestly", async () => {
+  const lines = [];
+  await main(["55", RE_ENTRY_PROMPT], {
+    env: { ...GRILL_ENV, SKILLBOOK_HOST: "none" },
+    worktreePath: "/work/tree",
+    write: (line) => lines.push(line),
+  });
+  assert.ok(lines.includes("open-grill-session: handoff: none named in the re-entry prompt"));
+});
+
+test("the grill pause accepts an explicit --handoff override", async () => {
+  const lines = [];
+  await main(["55", RE_ENTRY_PROMPT, "--handoff", "/tmp/explicit-handoff.md"], {
+    env: { ...GRILL_ENV, SKILLBOOK_HOST: "none" },
+    worktreePath: "/work/tree",
+    write: (line) => lines.push(line),
+  });
+  assert.ok(lines.includes("open-grill-session: handoff: /tmp/explicit-handoff.md"));
+});
+
+test("on hc the grill prints only its existing result line and no person pause", async () => {
+  const lines = [];
+  const hcRunner = async (argv) => {
+    if (argv[0] === "get" && argv[1] === "t-host") {
+      return { status: 0, stdout: JSON.stringify({ labels: { "herdr.space": "space-1" } }) };
+    }
+    if (argv[0] === "get") return { status: 3, stdout: "", stderr: "not_found" };
+    if (argv[0] === "ls") return { status: 0, stdout: JSON.stringify({ terminals: [] }) };
+    if (argv[0] === "run") return { status: 0, stdout: JSON.stringify({ address: "t-grill" }) };
+    return { status: 0, stdout: "{}" };
+  };
+  const result = await main(["55", RE_ENTRY_PROMPT], {
+    env: { ...GRILL_ENV, SKILLBOOK_HOST: "hc", HC_TERMINAL_ID: "t-host" },
+    hcRunner,
+    worktreePath: "/work/tree",
+    write: (line) => lines.push(line),
+  });
+  assert.equal(result.kind, "place");
+  assert.deepEqual(lines, ["open-grill-session: opened chain #55: grill-with-spec in hc terminal t-grill"]);
 });
 
 // --- non-connection failures are hard errors ---
@@ -464,7 +580,7 @@ test("an HTTP error creating the session is a hard error — no pause fallback",
   await assert.rejects(
     main(["55", RE_ENTRY_PROMPT, "--repo-id", "r", "--worktree-id", "w", "--task-id", "t"], {
       env: GRILL_ENV,
-      apiBase: "http://api.test",
+      host: keplerHost, apiBase: "http://api.test",
       fetchImpl,
       write: (line) => lines.push(line),
     }),
@@ -481,7 +597,7 @@ test("a malformed create response is a hard error — no pause fallback", async 
   await assert.rejects(
     main(["55", RE_ENTRY_PROMPT, "--repo-id", "r", "--worktree-id", "w", "--task-id", "t"], {
       env: GRILL_ENV,
-      apiBase: "http://api.test",
+      host: keplerHost, apiBase: "http://api.test",
       fetchImpl,
       write: () => {},
     })
@@ -494,7 +610,7 @@ test("a create response without a sessionId is a hard error", async () => {
   await assert.rejects(
     main(["55", RE_ENTRY_PROMPT, "--repo-id", "r", "--worktree-id", "w", "--task-id", "t"], {
       env: GRILL_ENV,
-      apiBase: "http://api.test",
+      host: keplerHost, apiBase: "http://api.test",
       fetchImpl,
       write: () => {},
     }),
@@ -502,7 +618,7 @@ test("a create response without a sessionId is a hard error", async () => {
   );
 });
 
-test("a failure after the session exists is a hard error carrying the session id", async () => {
+test("a failure after the session exists is a hard error carrying the place id", async () => {
   const lines = [];
   const { fetchImpl } = mockAgentApi({
     sessionId: "sess-created",
@@ -512,20 +628,20 @@ test("a failure after the session exists is a hard error carrying the session id
   await assert.rejects(
     main(["55", RE_ENTRY_PROMPT, "--repo-id", "r", "--worktree-id", "w", "--task-id", "t"], {
       env: GRILL_ENV,
-      apiBase: "http://api.test",
+      host: keplerHost, apiBase: "http://api.test",
       fetchImpl,
       write: (line) => lines.push(line),
     }),
     (error) => {
       assert.match(error.message, /HTTP 500/);
-      assert.equal(error.sessionId, "sess-created");
+      assert.equal(error.placeId, "sess-created");
       return true;
     }
   );
   assert.deepEqual(lines, []);
-  assert.deepEqual(failureLines("open-grill-session", { message: "HTTP 500", sessionId: "sess-created" }), [
+  assert.deepEqual(failureLines("open-grill-session", { message: "HTTP 500", placeId: "sess-created" }), [
     "open-grill-session: HTTP 500",
-    "open-grill-session: session sess-created was already created — terminate it or reuse it",
+    "open-grill-session: place sess-created was already created — terminate it or reuse it",
   ]);
 });
 
@@ -543,24 +659,24 @@ test("a connection-level failure after the session exists is still a hard error 
   await assert.rejects(
     main(["55", RE_ENTRY_PROMPT, "--repo-id", "r", "--worktree-id", "w", "--task-id", "t"], {
       env: GRILL_ENV,
-      apiBase: "http://api.test",
+      host: keplerHost, apiBase: "http://api.test",
       fetchImpl,
       write: (line) => lines.push(line),
     }),
     (error) => {
       assert.match(error.message, /socket hang up/);
-      assert.equal(error.sessionId, "sess-created");
+      assert.equal(error.placeId, "sess-created");
       return true;
     }
   );
   assert.deepEqual(lines, []);
-  assert.deepEqual(failureLines("open-grill-session", { message: "fetch failed: socket hang up", sessionId: "sess-created" }), [
+  assert.deepEqual(failureLines("open-grill-session", { message: "fetch failed: socket hang up", placeId: "sess-created" }), [
     "open-grill-session: fetch failed: socket hang up",
-    "open-grill-session: session sess-created was already created — terminate it or reuse it",
+    "open-grill-session: place sess-created was already created — terminate it or reuse it",
   ]);
 });
 
-test("failureLines prints only the error when no session was created", () => {
+test("failureLines prints only the error when no place was created", () => {
   assert.deepEqual(failureLines("open-grill-session", { message: "fetch failed: ECONNREFUSED" }), [
     "open-grill-session: fetch failed: ECONNREFUSED",
   ]);
@@ -576,7 +692,7 @@ function errorResponse(status) {
   return { ok: false, status, text: async () => "" };
 }
 
-function mockAgentApi({ terminals = [], sessionId = "sess-new", handlers = {} } = {}) {
+function mockAgentApi({ terminals = [], sessionsList = [], sessionId = "sess-new", handlers = {} } = {}) {
   const calls = [];
   const fetchImpl = async (url, init = {}) => {
     const method = init.method ?? "GET";
@@ -584,6 +700,9 @@ function mockAgentApi({ terminals = [], sessionId = "sess-new", handlers = {} } 
     calls.push(call);
     if (method === "GET" && url.endsWith("/terminal/list")) {
       return handlers.list ? handlers.list(call) : okResponse(terminals);
+    }
+    if (method === "GET" && url.endsWith("/agent/sessions")) {
+      return handlers.sessionsList ? handlers.sessionsList(call) : okResponse(sessionsList);
     }
     if (method === "POST" && url.endsWith("/agent/sessions")) {
       return handlers.sessions ? handlers.sessions(call) : okResponse({ sessionId });

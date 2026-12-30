@@ -20,8 +20,8 @@ the implementer's reasoning from the handoff doc.
 **Model pin**: `opencode-go/mimo-v2.6-pro`, `--thinking high` — the model's
 highest available effort (`max` clamps to it). It runs headless as a
 session on the Agent of the Provider slot it launches with — the first filled
-slot — launched by the pack helper into a visible Kepler terminal from the
-shared worktree; if an early failure steps to a later filled slot, it runs as
+slot — launched by the pack helper into a visible place the multiplexer host opens
+from the shared worktree; if an early failure steps to a later filled slot, it runs as
 that slot's Agent. Started at the end of the implement-spec conversation or
 standalone with `/code-review-loop`.
 
@@ -30,11 +30,9 @@ user which one — the spec issue, or the tracker issue at hand — before it
 pins the fixed point. The answer names the run's subject. Opening the next
 stage follows [ADR-0022](../../../docs/adr/0022-the-running-conversation-starts-the-next-assistant.md)
 and the §Handoff rules below — this conversation does not list conversations
-in the folder to derive ids. Mid-chain route launches pass no id flags; the
-pack helper anchors on the live chain anchor. On a standalone route, pass
-explicit `--repo-id/--worktree-id/--task-id` on the chosen launch only when
-the host attached them to this conversation; when the host supplied none, say
-here that the new conversation cannot be opened and stop after the handoff.
+in the folder to derive ids. The pack helper resolves the launch on the
+multiplexer host. When the multiplexer host cannot open the new conversation,
+say here that it cannot be opened and stop after the handoff.
 
 **Ponytail**: Ponytail is not used in this stage or in its Standards and Spec
 axis sub-agents.
@@ -44,9 +42,9 @@ axis sub-agents.
 The coordinator conversation for this stage persists across rounds on the same
 spec and integration branch. The first round starts it through the pack helper
 as today. Later rounds are delivered into that same conversation through the
-host adapters; the helper injects a fresh launch script instead of opening a
-new place. When no multiplexer is hosting the conversation,
-`host-none.mjs` still starts a new conversation each launch. This
+multiplexer host's adapters; the helper injects a fresh launch script instead
+of opening a new place. When no multiplexer is hosting the conversation, the
+no-multiplexer host still starts a new conversation each launch. This
 conversation is the coordinator only — the Standards and Spec axis sub-agents
 start fresh every round. The coordinator keeps a ledger across rounds, dedupes
 axis findings against it, checks that earlier findings are fixed, and does not
@@ -60,6 +58,16 @@ reads the earlier `.scratch/software-factory/review-*.md` reports and says so.
 There is no round cap. When the same finding stays open for three consecutive
 rounds with no progress on the branch, stop and report the stall to the
 maintainer instead of routing to `dev-flow` again.
+
+## Where you run
+
+This stage runs in whatever environment the chain was started in, and the installed pack carries only this skill text and its scripts. Before the first launch, run the preflight from the shared worktree; it prints the detected environment and multiplexer host, why it was chosen, how a person reaches the stage there, the filled Provider slots and Agent binaries, the packs the chain calls, the chain files folder, the issue tracker check, and the permissions table plus the Claude Code settings block:
+
+```bash
+node "<skill-dir>/scripts/preflight.mjs" [spec]
+```
+
+The long form — one section per environment, the pack install commands, the minimum variables and the permissions table — is the environment guide in the skillbook repo at `skills/software-factory/docs/environments.md`.
 
 ## Process
 
@@ -153,8 +161,8 @@ three-round stall rule above are handled in this stage — they do not route to
   ships the verified branch.
 - **Decision-forcing findings** — the fix is not obvious, or the needed
   decision cannot be derived from the code, the task or the spec. Route to
-  `grill-with-spec`, which opens the grilling conversation on the task and
-  pauses the chain on the maintainer. Classify conservatively: if the resolution
+  `grill-with-spec`, which opens the grilling conversation and pauses the
+  chain on the maintainer. Classify conservatively: if the resolution
   would overturn a decision the user already made, it is decision-forcing.
   A finding is decision-forcing also when the fix would change one of the
   project's commitments — what the project *is* or *promises* — instead of
@@ -200,33 +208,40 @@ It points at the review report, the spec issue, the tickets and the PR.
   node "<skill-dir>/scripts/open-grill-session.mjs" <spec> 'Run the grill-with-spec skill for spec #<n>: read ~/.claude/skills/grill-with-spec/SKILL.md or ~/.agents/skills/grill-with-spec/SKILL.md and follow the Re-entry section. Do not call the Skill tool for grill-with-spec. Read the handoff doc at <path>, the review report at <path>, the spec issue #<n> and the decision-forcing finding.'
   ```
 
-  The helper creates, on the task, a session on that Provider slot's Agent, labels it
-  `chain #<spec>: grill-with-spec`, pins its model and effort, and sends the re-entry
-  prompt — so a fresh grilling session lands `unread` on the maintainer's
-  task. The re-entry prompt tells that session to read
+  The helper hands the re-entry prompt to the selected multiplexer host's
+  interactive grill on that Provider slot's Agent, labels it
+  `chain #<spec>: grill-with-spec`, pins the grill's model and effort, and
+  sends the re-entry prompt; where the multiplexer host has no interactive
+  grill or a person cannot reach the place, the multiplexer host's pause route
+  applies. The
+  re-entry prompt tells that grill conversation to read
   ~/.claude/skills/grill-with-spec/SKILL.md or
   ~/.agents/skills/grill-with-spec/SKILL.md and follow the Re-entry section.
   It does not call the Skill tool for grill-with-spec. The prompt carries
   the pointers: the handoff doc path, the review report path, the spec
   issue and the decision-forcing finding.
-  When the helper reports a connection-level failure it prints the pause — the
-  manual re-entry route — with those pointers in the prompt; the maintainer
-  re-enters with `/grill-with-spec` in Kepler. The pause ends when
-  grill-with-spec hands off to dev-flow.
+  The helper prints the pause — the finding, the handoff path and the exact
+  resume command — in the launching conversation wherever the selected
+  multiplexer host cannot guarantee a person reaches the grill place; the
+  maintainer can answer in the grill place or re-enter with `/grill-with-spec`
+  in the launching conversation. The pause ends when grill-with-spec hands off
+  to dev-flow. The environment guide and the multiplexer host's own notes
+  describe how each multiplexer host opens the grill and answers the pause.
 
 Every route but the last opens the next stage as a new conversation. The route
-to grill-with-spec opens the pause itself: the grilling conversation is
-created on the task, and the durable report plus the handoff doc are the state
-it resumes from. Only when the helper cannot reach the API does the pause fall
-back to a printed notice waiting on a manual `/grill-with-spec` re-entry.
+to grill-with-spec opens the pause itself: the grilling conversation opens,
+and the durable report plus the handoff doc are the state it resumes from.
+Where the multiplexer host cannot show the place to a person, the pause also
+prints in the launching conversation for a manual `/grill-with-spec` re-entry.
 
 ## Handoff rules
 
 The chain's rules apply at this stage and every later one:
 
 - Run `handoff-step` before launching the next stage. It follows the installed
-  `handoff` skill, which writes the compacted doc to the OS temp directory;
-  the next conversation reads it by pointer.
+  `handoff` skill, which writes the compacted doc under
+  `.scratch/software-factory/` of the shared worktree; the next conversation
+  reads it by pointer.
 - Context travels as pointers to durable artifacts — the spec issue, tickets,
   ADRs, `GLOSSARY.md`, the review report — never as conversation.
 - Opening the next stage: this conversation opens it as a new conversation in

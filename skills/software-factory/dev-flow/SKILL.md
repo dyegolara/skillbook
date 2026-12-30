@@ -19,8 +19,8 @@ blocking edges are the review, and there is no granularity quiz.
 
 **Model pin**: `opencode-go/glm-5.3`, `--thinking max`. It runs headless as a
 session on the Agent of the Provider slot it launches with — the first filled
-slot — launched by the pack helper into a visible Kepler terminal from the
-shared worktree; if an early failure steps to a later filled slot, it runs as
+slot — launched by the pack helper into a visible place the multiplexer host opens
+from the shared worktree; if an early failure steps to a later filled slot, it runs as
 that slot's Agent. Started by `grill-with-spec` or directly with `/dev-flow` on
 a spec issue.
 
@@ -29,17 +29,25 @@ which one — the spec issue, or the tracker issue at hand — before it starts.
 The answer names the issue this run turns into tickets. Opening the next
 stage follows [ADR-0022](../../../docs/adr/0022-the-running-conversation-starts-the-next-assistant.md)
 and the §Handoff rules below — this conversation does not list conversations
-in the folder to derive ids. Mid-chain implement-spec launches pass no id
-flags; the pack helper anchors on the live chain anchor. On a standalone
-handoff, pass explicit `--repo-id/--worktree-id/--task-id` on the
-implement-spec launch only when the host attached them to this conversation;
-when the host supplied none, say here that the new conversation cannot be
-opened and stop after the handoff — the published tickets stay.
+in the folder to derive ids. The pack helper resolves the launch on the
+multiplexer host. When the multiplexer host cannot open the new conversation,
+say here that it cannot be opened and stop after the handoff — the published
+tickets stay.
 
 **Ponytail**: Read `PONYTAIL_SKILL_PATH` and follow that skill at level `full`
 for the whole stage. When the variable is unset or the path is not a file,
 continue without ponytail and say in the report that ponytail was not loaded;
 the stage must not fail for that reason.
+
+## Where you run
+
+This stage runs in whatever environment the chain was started in, and the installed pack carries only this skill text and its scripts. Before the first launch, run the preflight from the shared worktree; it prints the detected environment and multiplexer host, why it was chosen, how a person reaches the stage there, the filled Provider slots and Agent binaries, the packs the chain calls, the chain files folder, the issue tracker check, and the permissions table plus the Claude Code settings block:
+
+```bash
+node "<skill-dir>/scripts/preflight.mjs" [spec]
+```
+
+The long form — one section per environment, the pack install commands, the minimum variables and the permissions table — is the environment guide in the skillbook repo at `skills/software-factory/docs/environments.md`.
 
 ## Process
 
@@ -81,8 +89,9 @@ the stage must not fail for that reason.
 The chain's rules apply at this stage and every later one:
 
 - Run `handoff-step` before launching the next stage. It follows the installed
-  `handoff` skill, which writes the compacted doc to the OS temp directory;
-  the next conversation reads it by pointer.
+  `handoff` skill, which writes the compacted doc under
+  `.scratch/software-factory/` of the shared worktree; the next conversation
+  reads it by pointer.
 - Context travels as pointers to durable artifacts — the spec issue, tickets,
   ADRs, `GLOSSARY.md`, the review report — never as conversation.
 - Opening the next stage: this conversation opens it as a new conversation in

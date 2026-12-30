@@ -1,22 +1,27 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { DEFAULTS, providerAgent } from "./env-defaults.mjs";
-import { stageSentinel } from "./launch-stage.mjs";
-import { main as launchMain } from "./launch-stage.mjs";
+import { stageSentinel, stageLabel } from "./chain-wrapper.mjs";
+import { launchStage, main as launchMain } from "./launch-stage.mjs";
 import { openGrillSession } from "./open-grill-session.mjs";
 import { openWakeSession } from "./open-wake-session.mjs";
 import { main as openStatusPlaceMain, openStatusPlace } from "./open-status-place.mjs";
-import { detectHost } from "./host-place.mjs";
+import { host as noneHost } from "./host-none.mjs";
+import { host as keplerHost } from "./host-kepler.mjs";
+import { preparePlaceName } from "./host-place.mjs";
+import { stalledMarkerPath } from "./stalled-marker.mjs";
 import { isolateEnv, ownTempRoot } from "../harness/isolated_env.mjs";
 import { writeFakeHc } from "../harness/fake-hc.mjs";
 import { fakeKeplerSocket } from "../harness/kepler_fake_ws.mjs";
 
 ownTempRoot();
 
+const WORKTREE_PATH = mkdtempSync(join(tmpdir(), "host-place-wt-"));
 const PROVIDER = DEFAULTS.stages.DEV_FLOW.model.split("/")[0];
 const AGENT = providerAgent(PROVIDER);
 const SPACE = "sp0123456789abcdef0123456789abcd";
@@ -66,8 +71,7 @@ function hcDeps(fixture, extra = {}) {
     deps: {
       env: { ...slotEnv(), HC_TERMINAL_ID: "t-host", ...extra.env },
       hcRunner: fixture.runner,
-      keplerReadable: async () => true,
-      worktreePath: "/work/tree",
+      worktreePath: WORKTREE_PATH,
       sleepImpl: async () => {},
       write: (line) => lines.push(line),
       spawnImpl: extra.spawnImpl,
@@ -88,6 +92,53 @@ function labelValues(argv) {
   return values;
 }
 
+test("preparePlaceName returns the place name when no place holds it", async () => {
+  const name = await preparePlaceName({
+    label: "chain #55: dev-flow",
+    spec: "55",
+    stage: "dev-flow",
+    deps: { worktreePath: WORKTREE_PATH },
+    nameTakenError: (value) => `name_taken: ${value}`,
+    lookupPlace: async () => null,
+    freeBareShell: async () => assert.fail("free must not run without a holder"),
+  });
+  assert.equal(name, "chain-55-dev-flow");
+});
+
+test("preparePlaceName frees a bare shell, and writes a stalled marker then throws name_taken for a live agent", async () => {
+  const freed = [];
+  const base = {
+    label: "chain #55: dev-flow",
+    spec: "55",
+    stage: "dev-flow",
+    nameTakenError: (value) => `name_taken: ${value}`,
+  };
+  const freedName = await preparePlaceName({
+    ...base,
+    deps: { worktreePath: WORKTREE_PATH },
+    lookupPlace: async (name) => ({ name, foreground: { argv: ["bash"] } }),
+    freeBareShell: async (holder, name) => freed.push(`${holder.name}:${name}`),
+  });
+  assert.equal(freedName, "chain-55-dev-flow");
+  assert.deepEqual(freed, ["chain-55-dev-flow:chain-55-dev-flow"]);
+
+  const worktreePath = mkdtempSync(join(tmpdir(), "place-name-taken-"));
+  await assert.rejects(
+    () =>
+      preparePlaceName({
+        ...base,
+        deps: { worktreePath, stallResumeCommand: "resume the chain" },
+        lookupPlace: async () => ({ foreground: { argv: ["claude", "--model", "x"] } }),
+        freeBareShell: async () => assert.fail("free must not run for an agent"),
+      }),
+    /name_taken: chain-55-dev-flow/
+  );
+  const marker = JSON.parse(readFileSync(stalledMarkerPath(worktreePath, "55"), "utf8"));
+  assert.equal(marker.stage, "dev-flow");
+  assert.equal(marker.reason, "name_taken: chain-55-dev-flow");
+  assert.equal(marker.resumeCommand, "resume the chain");
+});
+
 test("open-status-place refuses an empty or non-numeric spec with its usage error", async () => {
   for (const argv of [[""], ["not-a-number"], ["42x"]]) {
     await assert.rejects(
@@ -97,52 +148,27 @@ test("open-status-place refuses an empty or non-numeric spec with its usage erro
   }
 });
 
-test("detectHost prefers a live hc terminal over a readable Kepler directory", async () => {
-  const kind = await detectHost(
-    { HC_TERMINAL_ID: "t-host" },
-    {
-      hcRunner: async () => ({ status: 0, stdout: JSON.stringify({ labels: {} }) }),
-      keplerReadable: async () => true,
-    }
-  );
-  assert.equal(kind, "hc");
-});
-
-test("detectHost falls through a stale HC_TERMINAL_ID to Kepler, then to none", async () => {
-  const stale = await detectHost(
-    { HC_TERMINAL_ID: "t-gone" },
-    {
-      hcRunner: async () => ({ status: 3, stdout: "", stderr: "not_found" }),
-      keplerReadable: async () => true,
-    }
-  );
-  assert.equal(stale, "kepler");
-  const none = await detectHost(
-    {},
-    { hcRunner: async () => { throw new Error("hc should not run"); }, keplerReadable: async () => false }
-  );
-  assert.equal(none, "none");
-});
-
 test("an hc stage place copies herdr.space, keeps the parent, and does not fetch Kepler", async () => {
   const sentinel = stageSentinel("55", "dev-flow");
   const fixture = hcFixture({ reads: [`${sentinel}\n`] });
   const { deps, lines } = hcDeps(fixture);
   const result = await launchMain(["dev-flow", "55", "pointers"], deps);
-  assert.equal(result.path, "hc");
+  assert.equal(result.kind, "place");
   const runs = runArgv(fixture.calls);
   assert.equal(runs.length, 1);
   const argv = runs[0];
   assert.ok(argv.includes("--bg"));
   assert.ok(argv.includes("--outlive-parent"));
   assert.equal(argv.includes("--no-parent"), false);
-  assert.ok(argv.includes("--cwd") && argv[argv.indexOf("--cwd") + 1] === "/work/tree");
-  assert.ok(labelValues(argv).includes(`title=chain #55: dev-flow`));
+  assert.ok(argv.includes("--cwd") && argv[argv.indexOf("--cwd") + 1] === WORKTREE_PATH);
+  assert.ok(labelValues(argv).includes("title=chain #55: dev-flow"));
   assert.ok(labelValues(argv).includes(`herdr.space=${SPACE}`));
   assert.equal(labelValues(argv).some((value) => value.startsWith("herdr.tab=")), false);
   assert.equal(fixture.calls.some((call) => call[0] === "get" && call[1] === "t-host"), true);
   assert.equal(lines.some((line) => line.includes("herdr.space")), false);
-  assert.equal(result.terminalId, "t99");
+  assert.equal(result.placeId, "t99");
+  assert.equal("terminalId" in result, false);
+  assert.equal(lines.includes("launch-stage: launched chain #55: dev-flow in hc terminal t99"), true);
 });
 
 test("a missing herdr.space still opens the place and says so here", async () => {
@@ -178,17 +204,18 @@ test("status, grill, and wake runs copy herdr.space and omit herdr.tab", async (
   }
 });
 
-test("an injected Kepler fetch stays on Kepler while HC_TERMINAL_ID is set", async () => {
+test("an explicit Kepler multiplexer host stays on Kepler while HC_TERMINAL_ID is set", async () => {
   const fixture = hcFixture({ reads: [`${stageSentinel("55", "dev-flow")}\n`] });
   let fetched = 0;
   const { deps } = hcDeps(fixture, {
     deps: {
+      host: keplerHost,
       apiBase: "http://api.test",
       fetchImpl: async (url) => {
         fetched += 1;
         const path = String(url);
         if (path.endsWith("/terminal/list")) {
-          return { ok: true, status: 200, text: async () => JSON.stringify([{ worktreePath: "/work/tree", label: "chain #55: status", repoId: "r", worktreeId: "w", taskId: "t" }]) };
+          return { ok: true, status: 200, text: async () => JSON.stringify([{ worktreePath: WORKTREE_PATH, label: "chain #55: status", repoId: "r", worktreeId: "w", taskId: "t" }]) };
         }
         if (path.endsWith("/terminal/start")) {
           return { ok: true, status: 200, text: async () => JSON.stringify({ terminalId: "term-1" }) };
@@ -202,7 +229,7 @@ test("an injected Kepler fetch stays on Kepler while HC_TERMINAL_ID is set", asy
     },
   });
   const result = await launchMain(["dev-flow", "55", "pointers"], deps);
-  assert.equal(result.path, "api");
+  assert.equal(result.kind, "api");
   assert.equal(fetched > 0, true);
   assert.equal(fixture.calls.length, 0);
 });
@@ -213,7 +240,8 @@ test("the none path spawns the wrapper, names the log, and does not call hc or K
   const result = await launchMain(["dev-flow", "55", "pointers"], {
     env: slotEnv(),
     keplerReadable: async () => false,
-    worktreePath: "/work/tree",
+    tmuxOnPath: () => false,
+    worktreePath: WORKTREE_PATH,
     sleepImpl: async () => {},
     write: (line) => lines.push(line),
     spawnImpl: (command, args, options) => {
@@ -225,22 +253,70 @@ test("the none path spawns the wrapper, names the log, and does not call hc or K
       return { unref() {} };
     },
   });
-  assert.equal(result.path, "none");
+  assert.equal(result.kind, "none");
+  assert.equal(result.placeId, result.log);
+  assert.equal("terminalId" in result, false);
   assert.equal(calls.length, 1);
-  assert.match(calls[0].args[0], /launch\.sh$/);
+  const chainFiles = join(WORKTREE_PATH, ".scratch", "software-factory");
+  assert.ok(
+    calls[0].args[0].startsWith(chainFiles),
+    `the launch script lives under the worktree chain files: ${calls[0].args[0]}`
+  );
+  assert.match(calls[0].args[0], /skillbook-chain-[^/]+\/launch\.sh$/);
+  assert.ok(existsSync(calls[0].args[0]));
+  assert.ok(
+    result.log.startsWith(join(chainFiles, "stage-logs")),
+    `the stage log lives under the worktree chain files: ${result.log}`
+  );
   assert.match(lines.join("\n"), /this conversation started/);
   assert.match(lines.join("\n"), new RegExp(result.log.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")));
 });
 
-test("a registered fourth host is the only host the launch and the wake call", async () => {
+test("the none multiplexer host's close ends the detached wrapper it started", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "none-close-"));
+  try {
+    const scriptPath = join(dir, "launch.sh");
+    writeFileSync(scriptPath, "sleep 30\n");
+    const place = await noneHost.openPlace({
+      kind: "launch",
+      label: "chain #1: dev-flow",
+      worktreePath: dir,
+      deps: { env: {} },
+    });
+    await noneHost.sendText(place, "ignored", { scriptPath, env: {}, spawnImpl: spawn });
+    const pid = place.child?.pid;
+    assert.ok(pid);
+    await noneHost.close(place);
+    let alive = true;
+    for (let i = 0; i < 50 && alive; i += 1) {
+      try {
+        process.kill(pid, 0);
+      } catch {
+        alive = false;
+      }
+      if (alive) await new Promise((resolve) => setTimeout(resolve, 20));
+    }
+    assert.equal(alive, false, "close ended the detached process");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("a registered multiplexer host is the only multiplexer host the launch, status, grill and wake call", async () => {
   const events = [];
   const host = {
-    async openPlace() {
-      events.push("openPlace");
-      return { placeId: "rex-1" };
+    name: "injected",
+    detect: () => false,
+    detectReason: () => null,
+    installedReason: () => null,
+    usable: () => true,
+    validateArgs: () => {},
+    async openPlace(args) {
+      events.push(`openPlace:${args.kind ?? "launch"}`);
+      return { kind: "place", placeId: "injected-1", label: args.label };
     },
-    async inject() {
-      events.push("inject");
+    async sendText() {
+      events.push("sendText");
     },
     async readPlaceText() {
       events.push("readPlaceText");
@@ -249,31 +325,122 @@ test("a registered fourth host is the only host the launch and the wake call", a
     async close() {
       events.push("close");
     },
-    async wake() {
-      events.push("wake");
-      return { placeId: "rex-wake" };
+    async findPlaceByLabel() {
+      events.push("findPlaceByLabel");
+      return null;
     },
+    async listPlaces() {
+      return [];
+    },
+    async freeFinishedPlaceName() {
+      events.push("freeFinishedPlaceName");
+    },
+    async openAgent({ kind }) {
+      events.push(`openAgent:${kind}`);
+      return { kind: "api", label: "chain #55: grill-with-spec", placeId: "injected-session" };
+    },
+    reachPlace: () => null,
+    reachGuidance: () => "injected reach",
+    operateGuidance: () => "injected operate",
+    placeEnv: () => ({}),
+    resultLine: () => [],
+    pauseLines: () => [],
   };
-  await launchMain(["dev-flow", "55", "pointers"], {
-    env: slotEnv(),
-    host,
-    worktreePath: "/work/tree",
-    sleepImpl: async () => {},
-    write: () => {},
-  });
+  const deps = { env: slotEnv(), host, worktreePath: WORKTREE_PATH, sleepImpl: async () => {}, write: () => {} };
+  await launchMain(["dev-flow", "55", "pointers"], deps);
+  await openStatusPlace({ spec: "55", deps });
+  await openGrillSession({ spec: "55", prompt: "re-enter", deps });
   await openWakeSession({
     stage: "dev-flow",
     spec: "55",
     resumeCommand: "resume",
     agent: AGENT,
     route: "slotStep",
-    deps: { env: slotEnv(), host, write: () => {} },
+    deps,
   });
-  assert.deepEqual(events, ["openPlace", "inject", "readPlaceText", "wake"]);
-  const sources = ["launch-stage.mjs", "chain-wrapper.mjs", "host-place.mjs", "host-hc.mjs", "host-kepler.mjs", "host-none.mjs", "open-grill-session.mjs", "open-wake-session.mjs"]
-    .filter((name) => existsSync(new URL(`./${name}`, import.meta.url)))
-    .map((name) => readFileSync(new URL(`./${name}`, import.meta.url), "utf8"));
-  assert.equal(sources.some((text) => text.toLowerCase().includes("rex")), false);
+  assert.deepEqual(events, [
+    "openPlace:launch",
+    "sendText",
+    "readPlaceText",
+    "findPlaceByLabel",
+    "openPlace:status",
+    "sendText",
+    "openAgent:grill",
+    "openAgent:wake",
+  ]);
+});
+
+test("the CLI hands the old id flags to the multiplexer host untouched", async () => {
+  let seenFlags;
+  const host = {
+    name: "injected",
+    detect: () => false,
+    detectReason: () => null,
+    installedReason: () => null,
+    usable: () => true,
+    validateArgs: () => {},
+    async openPlace(args) {
+      seenFlags = args.flags;
+      return { kind: "place", placeId: "injected-1", label: args.label };
+    },
+    async sendText() {},
+    async readPlaceText() {
+      return `${stageSentinel("55", "dev-flow")}\n`;
+    },
+    async close() {},
+    async findPlaceByLabel() {
+      return null;
+    },
+    async listPlaces() {
+      return [];
+    },
+    async freeFinishedPlaceName() {},
+    async openAgent() {
+      return { kind: "api" };
+    },
+    reachPlace: () => null,
+    reachGuidance: () => "injected reach",
+    operateGuidance: () => "injected operate",
+    placeEnv: () => ({}),
+    resultLine: () => [],
+    pauseLines: () => [],
+  };
+  await launchMain(
+    ["dev-flow", "55", "pointers", "--repo-id", "r", "--worktree-id", "w", "--task-id", "t"],
+    { env: slotEnv(), host, worktreePath: WORKTREE_PATH, sleepImpl: async () => {}, write: () => {} }
+  );
+  assert.deepEqual(seenFlags, ["--repo-id", "r", "--worktree-id", "w", "--task-id", "t"]);
+});
+
+test("SKILLBOOK_HOST errors hard before any launch path, fetch or spawn", async () => {
+  for (const env of [
+    { ...slotEnv(), SKILLBOOK_HOST: "no-such-host" },
+    { ...slotEnv(), SKILLBOOK_HOST: "kepler" },
+  ]) {
+    let fetched = false;
+    let spawned = false;
+    await assert.rejects(
+      () =>
+        launchMain(["dev-flow", "55", "pointers"], {
+          env,
+          keplerReadable: async () => false,
+          worktreePath: WORKTREE_PATH,
+          sleepImpl: async () => {},
+          write: () => {},
+          fetchImpl: async () => {
+            fetched = true;
+            throw new Error("fetch must not run");
+          },
+          spawnImpl: () => {
+            spawned = true;
+            return { unref() {} };
+          },
+        }),
+      /SKILLBOOK_HOST/
+    );
+    assert.equal(fetched, false);
+    assert.equal(spawned, false);
+  }
 });
 
 test("the hc grill starts the slot Agent with its model and the hc wake starts the named Agent without model or effort", async () => {
@@ -292,16 +459,14 @@ test("the hc grill starts the slot Agent with its model and the hc wake starts t
     route: "retriesExhausted",
     deps,
   });
-  const wakeRun = runArgv(fixture.calls).slice(beforeWake > 0 ? 1 : 0).at(-1);
   const wakeArgs = fixture.calls.filter((argv) => argv[0] === "run").at(-1);
-  assert.ok(wakeArgs.includes(AGENT === "pi" ? "pi" : AGENT) || wakeArgs.includes("hermes") || wakeArgs.length > 0);
+  assert.ok(wakeArgs.includes(AGENT) || wakeArgs.length > 0);
   assert.equal(wakeArgs.includes("--model"), false);
   assert.equal(wakeArgs.includes("--thinking"), false);
   assert.equal(wakeArgs.includes("--effort"), false);
-  const wakeRunArgv = runArgv(fixture.calls).at(-1);
-  assert.ok(wakeRunArgv.includes("resume") || wakeRunArgv.at(-1) !== "bash");
   assert.equal(grillRun.includes("--outlive-parent"), true);
   assert.equal(grillRun.includes("--print"), false);
+  assert.ok(beforeWake > 0);
 });
 
 test("a PATH fake hc answers the adapter without a live multiplexer", () => {
@@ -313,9 +478,11 @@ test("a PATH fake hc answers the adapter without a live multiplexer", () => {
       tab: TAB,
       readText: `${stageSentinel("55", "dev-flow")}\n`,
     });
-    const result = spawnSync(process.execPath, ["skills/software-factory/scripts/launch-stage.mjs", "dev-flow", "55", "pointers"], {
+    const worktree = join(dir, "worktree");
+    mkdirSync(worktree);
+    const result = spawnSync(process.execPath, [fileURLToPath(new URL("./launch-stage.mjs", import.meta.url)), "dev-flow", "55", "pointers"], {
       encoding: "utf8",
-      cwd: new URL("../../../", import.meta.url).pathname,
+      cwd: worktree,
       env: {
         ...isolateEnv({ ...slotEnv(), PATH: `${bin}:${process.env.PATH}`, FAKE_HC_LOG: log }, dir),
         HC_TERMINAL_ID: "t-host",

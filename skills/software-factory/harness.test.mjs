@@ -22,7 +22,7 @@ import {
   piCommand,
   slotEnv,
 } from "./harness/fixture_data.mjs";
-import { runPinEnvironment } from "./scripts/launch-stage.mjs";
+import { runPinEnvironment } from "./scripts/chain-wrapper.mjs";
 import { withRunPinContext } from "./scripts/open-grill-session.mjs";
 import {
   injectedCommand,
@@ -30,17 +30,21 @@ import {
   runGrillFixture,
   runLaunchFixture,
 } from "./harness/run_fixture.mjs";
-import { spawnGroup, startFakeKeplerApi, statusSpawnOn } from "./harness/fake_kepler_api.mjs";
-import { isolateEnv, killProcessesUnder, ownTempRoot, processesUnder } from "./harness/isolated_env.mjs";
+import { spawnGroup, startFakeKeplerApi } from "./harness/fake_kepler_api.mjs";
+import { isolateEnv, killProcessesUnder, ownTempRoot, processesUnder, waitForProcessesUnder } from "./harness/isolated_env.mjs";
+import { stopTmuxServer } from "./harness/tmux-teardown.mjs";
 import { writeExitStub, writeStubGrok } from "./harness/stub-grok.mjs";
 import { sleep } from "./scripts/host-place.mjs";
+import { tmuxExec, tmuxOnPath } from "./scripts/host-tmux.mjs";
 import { openStatusPlace } from "./scripts/open-status-place.mjs";
 import { startThrowawayHc } from "./integration/hc_lab.mjs";
 import { startFlowHost } from "./integration/flow_scenarios.mjs";
 import { buildStubChainEnv } from "./integration/mux_hosts.mjs";
 import { hcExec } from "./scripts/host-hc.mjs";
+import { host as keplerHost } from "./scripts/host-kepler.mjs";
 import { createKeplerRepoTask, startThrowawayKepler } from "./integration/kepler_lab.mjs";
 import { decodeOneFrame, encodeTextFrame } from "./harness/kepler_fake_ws.mjs";
+import { readTerminalPlaceText } from "./scripts/kepler-ws-place-text.mjs";
 
 ownTempRoot();
 
@@ -67,7 +71,7 @@ test("provider API keys are not sent to Kepler or injected into any launch stage
   for (const stage of LAUNCH_STAGE_NAMES) {
     const out = await runLaunchFixture({ stage, env: { ...slotEnv(stage), ...DEFAULT_KEY_ENV } });
     assert.equal(out.error, null, `${stage}: ${out.error?.message}`);
-    assert.equal(out.result.path, "api", stage);
+    assert.equal(out.result.kind, "api", stage);
     assert.deepEqual(out.spawnCalls, [], `${stage}: the nohup fallback never runs`);
     assert.equal(out.inputs.length, 1, stage);
     assert.equal(injectedCommand(out.script), defaultCommand(stage), stage);
@@ -92,7 +96,8 @@ test("the fixture drives the real helper over loopback HTTP: start, input, then 
     worktreePath: FIXTURE.worktreePath,
     label: `chain #${FIXTURE.spec}: dev-flow`,
   });
-  assert.equal(out.result.terminalId, "term-fixture");
+  assert.equal(out.result.placeId, "term-fixture");
+  assert.equal("terminalId" in out.result, false);
   assert.match(out.input, /^bash '\/.*\/launch\.sh'\n$/, "the injected input is the one short script line");
   assert.ok(
     out.script.includes(`CHAIN-STAGE-START: chain #${FIXTURE.spec} dev-flow`),
@@ -108,7 +113,7 @@ test("provider switch selects its model provider without sending its API key", a
 
   const out = await runLaunchFixture(scenario);
   assert.equal(out.error, null);
-  assert.equal(out.result.path, "api");
+  assert.equal(out.result.kind, "api");
   const command = injectedCommand(out.script);
   assert.equal(command, scenario.expectedCommand);
   assert.equal(
@@ -138,7 +143,7 @@ test("a mismatched API-child provider key does not block the stage and never tra
   });
 
   assert.equal(out.error, null);
-  assert.equal(out.result.path, "api");
+  assert.equal(out.result.kind, "api");
   assert.equal(out.inputs.length, 1);
   assert.ok(!out.input.includes("caller-key"));
   assert.ok(!out.input.includes("server-key"));
@@ -232,7 +237,7 @@ test("provider authentication remains user-managed when API-key env vars are uns
   for (const { name, env, keyVariable } of MISSING_KEY_CASES) {
     const out = await runLaunchFixture({ stage: "dev-flow", env });
     assert.equal(out.error, null, name);
-    assert.equal(out.result.path, "api", name);
+    assert.equal(out.result.kind, "api", name);
     assert.ok(out.inputs.length > 0, `${name}: stage command is injected`);
     assert.deepEqual(out.spawnCalls, [], `${name}: the nohup fallback never runs`);
     assert.ok(!out.script.includes(keyVariable), `${name}: no provider key variable rides the script`);
@@ -253,10 +258,14 @@ test("fallback launches without forwarding the provider API key to the agent", a
   });
 
   assert.equal(out.error, null);
-  assert.equal(out.result.path, "nohup");
+  assert.equal(out.result.kind, "nohup");
   assert.equal(out.result.reason, scenario.fetchError);
   assert.equal(out.result.command, scenario.expectedCommand);
-  assert.equal(out.result.log, `/tmp/skillbook-${scenario.stage}-opencode.log`);
+  assert.equal(out.result.log, scenario.expectedLog);
+  assert.ok(
+    out.result.log.startsWith(join(FIXTURE.worktreePath, ".scratch", "software-factory")),
+    `the fallback log lives under the worktree chain files: ${out.result.log}`
+  );
   assert.deepEqual(out.calls, [], "the injected fetch never reached the loopback fake");
   assert.deepEqual(out.inputs, [], "nothing is injected into a terminal");
   assert.equal(out.spawnCalls.length, 1, "exactly one detached spawn");
@@ -266,10 +275,10 @@ test("fallback launches without forwarding the provider API key to the agent", a
   assert.equal(args[0], "-c");
   assert.equal(
     args[1],
-    `nohup ${scenario.expectedCommand} > /tmp/skillbook-${scenario.stage}-opencode.log 2>&1 &`,
+    `nohup ${scenario.expectedCommand} > ${scenario.expectedLog} 2>&1 &`,
     "nohup receives the launchable command, not a key assignment"
   );
-  assert.equal(args[1], `nohup ${defaultCommand(scenario.stage)} > /tmp/skillbook-${scenario.stage}-opencode.log 2>&1 &`);
+  assert.equal(args[1], `nohup ${defaultCommand(scenario.stage)} > ${scenario.expectedLog} 2>&1 &`);
   assert.match(args[1], /^nohup opencode run /, "nohup's command argument starts with the binary");
   assertNoKeyInjected(args[1], { keyVariable, keyValue });
   assert.equal(options.detached, true);
@@ -281,8 +290,8 @@ test("fallback launches without forwarding the provider API key to the agent", a
 test("grill route: the fake agent API receives the resolved model/effort options and the grill adapterId", async () => {
   const scenario = GRILL_SCENARIOS.defaults;
   const out = await runGrillFixture(scenario);
-  assert.equal(out.result.path, "api");
-  assert.equal(out.result.sessionId, "sess-fixture");
+  assert.equal(out.result.kind, "api");
+  assert.equal(out.result.placeId, "sess-fixture");
   assert.deepEqual(out.lines, [`open-grill-session: opened ${scenario.expected.label} as Kepler session sess-fixture`]);
 
   const create = out.calls.find((call) => call.path === "/agent/sessions");
@@ -363,9 +372,9 @@ test("fully offline: every captured request hit the loopback fake API and no fal
       assert.equal(call.host, expectedHost, `${call.method} ${call.path} left loopback`);
     }
   }
-  assert.equal(launch.result.path, "api");
+  assert.equal(launch.result.kind, "api");
   assert.deepEqual(launch.spawnCalls, []);
-  assert.equal(grill.result.path, "api");
+  assert.equal(grill.result.kind, "api");
 });
 
 test("a launch whose sentinel never shows returns promptly instead of waiting out the verify timeout", async () => {
@@ -453,24 +462,14 @@ test("the fake /ws codec consumes a control frame instead of stalling the text b
   assert.equal(second.payload.toString("utf8"), "after");
 });
 
-test("the status spawn is cut off from the operator's hc core and home", async () => {
-  const api = await startFakeKeplerApi();
-  try {
-    const { ids, worktreePath } = FIXTURE;
-    const run = statusSpawnOn({ apiBase: api.apiBase, ids, worktreePath });
-    const outside = { HC_TERMINAL_ID: "t-operator", HC_TERMINAL_SOCKET: "/operator.sock", XDG_STATE_HOME: "/operator/state" };
-    const print = 'echo "${HC_TERMINAL_ID-unset} ${HC_TERMINAL_SOCKET-unset}"; echo "${XDG_STATE_HOME#"$HOME"}"';
-    const out = await run("bash", ["-c", print], { env: { ...process.env, ...outside } });
-    assert.equal(out.stdout, "unset unset\n/.local/state\n");
-  } finally {
-    await api.close();
-  }
-});
-
 test("the Kepler status place lists a failed stage it reads over /ws", async () => {
   const root = mkdtempSync(join(tmpdir(), "skillbook-status-"));
-  const api = await startFakeKeplerApi();
-  const { ids, worktreePath } = FIXTURE;
+  const worktreePath = join(root, "worktree");
+  mkdirSync(worktreePath);
+  const bin = writeExitStub(root, "gh", 0);
+  const env = isolateEnv({ ...process.env, PATH: `${bin}:${process.env.PATH}` }, root);
+  const api = await startFakeKeplerApi({ execute: true, terminalEnv: env });
+  const { ids } = FIXTURE;
   const post = async (path, body) =>
     (await fetch(`${api.apiBase}${path}`, { method: "POST", body: JSON.stringify(body) })).json();
   try {
@@ -481,60 +480,138 @@ test("the Kepler status place lists a failed stage it reads over /ws", async () 
     });
     await openStatusPlace({
       spec: "164",
-      deps: { env: {}, apiBase: api.apiBase, worktreePath, statusSpawn: statusSpawnOn({ apiBase: api.apiBase, ids, worktreePath }) },
+      deps: { env, host: keplerHost, apiBase: api.apiBase, worktreePath, write: () => {} },
     });
     const list = await (await fetch(`${api.apiBase}/terminal/list`)).json();
     const status = list.find((entry) => entry.label === "chain #164: status");
-    assert.ok(status, "the script opened the labelled status place");
-
-    // One pass of the loop the script typed into that place; `sleep` ends it, `gh` stays off the network.
-    const loop = api.inputs.find((entry) => entry.terminalId === status.id).input;
-    const bin = writeExitStub(root, "gh", 0);
-    const pass = spawnGroup(
-      "bash",
-      ["-c", `sleep() { exit 0; }\ncd() { :; }\n${loop}`],
-      isolateEnv({ ...process.env, PATH: `${bin}:${process.env.PATH}`, TERM: "dumb" }),
-      CHILD_TIMEOUT_MS
-    );
-    const { stdout, timedOut } = await pass.ended;
-    assert.equal(timedOut, false, `the pass ran past its ${CHILD_TIMEOUT_MS} ms limit`);
-    assert.match(stdout, /-- failed stages:\n  chain #164: dev-flow\n/);
+    assert.ok(status, "the multiplexer host opened the labelled status place");
+    let text = "";
+    for (const deadline = Date.now() + 10_000; !text.includes("-- failed stages:\n  chain #164: dev-flow") && Date.now() < deadline; ) {
+      await sleep(50);
+      text = (await readTerminalPlaceText({ apiBase: api.apiBase, terminalId: status.id }).catch(() => "")).replaceAll("\r", "");
+    }
+    assert.match(text, /== chain #164 \(software-factory\) ==/);
+    assert.match(text, /-- failed stages:\n  chain #164: dev-flow/);
   } finally {
     await api.close();
     rmSync(root, { recursive: true, force: true });
   }
 });
 
-test("a status script that never ends fails the status place at its time limit", { timeout: 30_000 }, async (t) => {
-  const root = mkdtempSync(join(tmpdir(), "skillbook-stuck-"));
-  const api = await startFakeKeplerApi();
-  t.after(async () => {
-    killProcessesUnder(root);
-    await api.close();
-    rmSync(root, { recursive: true, force: true });
-  });
-  // The script's first `curl` never answers, so the script waits on a child of its own.
-  const bin = join(root, "bin");
-  const homeSeen = join(root, "home-seen");
-  mkdirSync(bin);
-  writeFileSync(join(bin, "curl"), `#!/bin/sh\necho "$HOME" > '${homeSeen}'\nexec sleep 300\n`, { mode: 0o755 });
-  const { ids, worktreePath } = FIXTURE;
-  const statusSpawn = statusSpawnOn({ apiBase: api.apiBase, ids, worktreePath, timeoutMs: 1_000 });
-  const env = { PATH: `${bin}:${process.env.PATH}` };
-
-  await assert.rejects(
-    openStatusPlace({ spec: "164", deps: { env, apiBase: api.apiBase, worktreePath, statusSpawn } }),
-    /the status script ran past its 1000 ms limit/
-  );
-  await until(() => processesUnder(root).length === 0);
-  assert.deepEqual(processesUnder(root), []);
-  assert.equal(existsSync(readFileSync(homeSeen, "utf8").trim()), false, "the script's throwaway home is removed");
-});
-
 test("killing under a removed directory does not bring it back", () => {
   const root = mkdtempSync(join(tmpdir(), "skillbook-gone-"));
   rmSync(root, { recursive: true });
   killProcessesUnder(root);
+  assert.equal(existsSync(root), false);
+});
+
+test("waiting under a directory lets a pane-like bash finish its HUP write, then kills a process still there at the limit", { timeout: 30_000 }, async (t) => {
+  const root = mkdtempSync(join(tmpdir(), "skillbook-wait-"));
+  const other = mkdtempSync(join(tmpdir(), "skillbook-other-"));
+  t.after(() => {
+    killProcessesUnder(root);
+    killProcessesUnder(other);
+    rmSync(root, { recursive: true, force: true });
+    rmSync(other, { recursive: true, force: true });
+  });
+  const home = join(root, "home");
+  const writer = spawn(
+    "bash",
+    ["-c", `trap 'sleep 0.1; printf "grok wake\\n" > "$HOME/.bash_history"; exit 0' HUP; : > "$HOME/ready"; while :; do sleep 0.05; done`],
+    { env: isolateEnv({ ...process.env }, home), stdio: "ignore" }
+  );
+  const stubborn = spawn(
+    "sh",
+    ["-c", `trap "" HUP; : > "$HOME/stubborn"; while :; do sleep 0.05; done`],
+    { env: isolateEnv({ ...process.env }, join(root, "stubborn-home")), stdio: "ignore" }
+  );
+  const bystander = spawn("sleep", ["300"], {
+    env: isolateEnv({ ...process.env, NAMED: other }),
+    stdio: "ignore",
+  });
+  const writerExit = once(writer, "exit");
+  const stubbornExit = once(stubborn, "exit");
+  await until(() => existsSync(join(home, "ready")) && existsSync(join(root, "stubborn-home", "stubborn")));
+  assert.ok(existsSync(join(home, "ready")), "the pane-like bash is waiting");
+  assert.ok(existsSync(join(root, "stubborn-home", "stubborn")), "the stubborn process is running");
+  process.kill(writer.pid, "SIGHUP");
+  await waitForProcessesUnder(root, { timeoutMs: 1_000, pollMs: 10 });
+  assert.deepEqual(processesUnder(root), []);
+  assert.equal(readFileSync(join(home, ".bash_history"), "utf8"), "grok wake\n");
+  assert.deepEqual(await writerExit, [0, null]);
+  assert.deepEqual(await stubbornExit, [null, "SIGKILL"]);
+  assert.deepEqual(processesUnder(other), [String(bystander.pid)]);
+});
+
+test("with a readable /proc, the process detectors start no pgrep", { timeout: 30_000 }, async (t) => {
+  const root = mkdtempSync(join(tmpdir(), "skillbook-proc-readable-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const calls = fakePgrep(t);
+  assert.deepEqual(processesUnder(root), []);
+  await waitForProcessesUnder(root, { timeoutMs: 50, pollMs: 10 });
+  killProcessesUnder(root);
+  assert.equal(existsSync(calls), false, "no pgrep process is started when /proc is readable");
+});
+
+test("waiting under a directory detects a process through the pgrep fallback and kills it at the limit", { timeout: 30_000 }, async (t) => {
+  const { root, procDir, target, targetExit } = spawnTargetUnderTemp(t, "skillbook-wait-pgrep-");
+  const calls = fakePgrep(t, target.pid);
+  const started = Date.now();
+  await waitForProcessesUnder(root, { timeoutMs: 300, pollMs: 10, procDir });
+  const elapsed = Date.now() - started;
+  assert.ok(elapsed >= 300, `waited out the timeout before killing (${elapsed}ms)`);
+  assert.deepEqual(await targetExit, [null, "SIGKILL"]);
+  assert.ok(readFileSync(calls, "utf8").split("\n").includes(`-f ${root}`), "pgrep ran with -f and the root");
+});
+
+test("killing under a directory detects a process through the pgrep fallback when /proc is unreadable", { timeout: 30_000 }, async (t) => {
+  const { root, procDir, target, targetExit } = spawnTargetUnderTemp(t, "skillbook-kill-pgrep-");
+  await once(target, "spawn");
+  fakePgrep(t, target.pid);
+  assert.deepEqual(processesUnder(root, procDir), [String(target.pid)]);
+  killProcessesUnder(root, procDir);
+  assert.deepEqual(await targetExit, [null, "SIGKILL"]);
+});
+
+test("stopTmuxServer kills the throwaway server, waits for processes under the root, then removes the root", { timeout: 30_000 }, async (t) => {
+  const fixture = tmuxRootFixture(t, "skillbook-tmux-stop-");
+  if (!fixture) return;
+  const { base, root, worktree, env } = fixture;
+  const ready = join(base, "ready");
+  const sawRoot = join(base, "hup-saw-root");
+  const script = `trap 'sleep 0.2; if [ -d "${root}" ]; then echo yes; else echo no; fi > "${sawRoot}"; exit 0' HUP; : > "${ready}"; while :; do sleep 0.05; done`;
+  const started = await tmuxExec(
+    ["new-session", "-d", "-s", "keeper", "-n", "keeper", "-c", worktree, "--", "bash", "-c", script],
+    { env }
+  );
+  assert.equal(started.status, 0, started.stderr);
+  await until(() => existsSync(ready));
+  assert.ok(existsSync(ready), "the pane process is waiting");
+
+  await stopTmuxServer(root, env);
+
+  assert.equal(readFileSync(sawRoot, "utf8").trim(), "yes", "the pane's HUP handler ran before the root was removed");
+  assert.deepEqual(processesUnder(root), []);
+  assert.equal(existsSync(root), false);
+  assert.notEqual((await tmuxExec(["list-sessions"], { env })).status, 0, "the throwaway server is gone");
+});
+
+test("stopTmuxServer tolerates a server that is already gone and waits for a process under the root", { timeout: 30_000 }, async (t) => {
+  const fixture = tmuxRootFixture(t, "skillbook-tmux-gone-");
+  if (!fixture) return;
+  const { root, worktree, env } = fixture;
+  writeFileSync(join(worktree, "file"), "x");
+  const stubborn = spawn("sleep", ["300"], { env: isolateEnv({ ...process.env, NAMED: root }), stdio: "ignore" });
+  const exited = once(stubborn, "exit");
+  await once(stubborn, "spawn");
+
+  await stopTmuxServer(root, env);
+
+  assert.deepEqual(processesUnder(root), []);
+  assert.deepEqual(await exited, [null, "SIGKILL"]);
+  assert.equal(existsSync(root), false);
+  // Stopping again with the server and root already gone is harmless.
+  await stopTmuxServer(root, env);
   assert.equal(existsSync(root), false);
 });
 
@@ -603,6 +680,66 @@ async function startEndlessPass(t, options) {
 /** Wait until `probe` holds, for at most 10 s; the caller asserts the outcome. */
 async function until(probe) {
   for (const deadline = Date.now() + 10_000; !probe() && Date.now() < deadline; ) await sleep(50);
+}
+
+/**
+ * Put a fake `pgrep` first on PATH for one test. It records each call in the
+ * returned file and prints `pid` while that process is alive (none if omitted).
+ */
+function fakePgrep(t, pid) {
+  const bin = mkdtempSync(join(tmpdir(), "skillbook-pgrep-bin-"));
+  const calls = join(bin, "calls");
+  const savedPath = process.env.PATH;
+  t.after(() => {
+    process.env.PATH = savedPath;
+    rmSync(bin, { recursive: true, force: true });
+  });
+  const report =
+    pid === undefined
+      ? ""
+      : `case "$(ps -o stat= -p ${pid} 2>/dev/null)" in ""|*Z*) exit 0 ;; esac\nprintf '%s\\n' ${pid}\n`;
+  writeFileSync(join(bin, "pgrep"), `#!/bin/sh\nprintf '%s\\n' "$*" >> "${calls}"\n${report}`, { mode: 0o755 });
+  process.env.PATH = `${bin}:${savedPath}`;
+  return calls;
+}
+
+/**
+ * A long-lived target under its own temp root, with a proc dir that cannot be
+ * read. Kills a live target and removes the root after the test.
+ */
+function spawnTargetUnderTemp(t, prefix) {
+  const root = mkdtempSync(join(tmpdir(), prefix));
+  const procDir = join(root, "no-proc");
+  const target = spawn("sleep", ["300"], { env: isolateEnv(process.env), stdio: "ignore" });
+  const targetExit = once(target, "exit");
+  t.after(() => {
+    if (target.exitCode === null && target.signalCode === null) target.kill("SIGKILL");
+    rmSync(root, { recursive: true, force: true });
+  });
+  return { root, procDir, target, targetExit };
+}
+
+/**
+ * A throwaway tmux root for one test: its socket dir, worktree and isolated
+ * env, removed after the test. Skips the test when tmux is not on PATH.
+ */
+function tmuxRootFixture(t, prefix) {
+  if (!tmuxOnPath(process.env)) {
+    t.skip("tmux binary not on PATH — tmux teardown tests skipped");
+    return null;
+  }
+  const base = mkdtempSync(join(tmpdir(), prefix));
+  const root = join(base, "root");
+  const tmuxDir = join(root, "tmp");
+  const worktree = join(root, "worktree");
+  for (const dir of [tmuxDir, worktree]) mkdirSync(dir, { recursive: true });
+  const env = isolateEnv({ PATH: process.env.PATH }, join(root, "home"));
+  env.TMUX_TMPDIR = tmuxDir;
+  t.after(() => {
+    killProcessesUnder(root);
+    rmSync(base, { recursive: true, force: true });
+  });
+  return { base, root, worktree, env };
 }
 
 test("closing the Kepler fake ends a status pass that never ends, and its reader", { timeout: 30_000 }, async (t) => {
@@ -720,7 +857,7 @@ test("an hc place call the flows make that never ends is killed and fails as a t
   const { bin, home } = writeStubHc(t, "read ", 'echo $$ > "$HOME/hung.pid"; setsid sleep 300 & exec sleep 300');
   const observer = await startStubHcFlowHost(t, bin);
 
-  await assert.rejects(observer.placeText({ terminalId: "t-place" }), /^Error: hc read: timed out after 2000 ms$/);
+  await assert.rejects(observer.placeText({ placeId: "t-place" }), /^Error: hc read: timed out after 2000 ms$/);
   const hung = Number(readFileSync(join(home(), "hung.pid"), "utf8"));
   assert.throws(() => process.kill(hung, 0), { code: "ESRCH" }, "the hung call is killed");
   await assert.rejects(observer.stop(), /^Error: hc read: timed out after 2000 ms$/);
@@ -732,9 +869,9 @@ test("an hc call timeout the chain swallows still fails when the lab stops", { t
   const { bin, home } = writeStubHc(t, "get t-host");
   const observer = await startStubHcFlowHost(t, bin);
 
-  // Host detection reads a failed `hc get` as "no hc here" and goes on.
+  // Multiplexer host detection reads a failed `hc get` as "no hc here" and goes on.
   const opened = await openStatusPlace({ spec: "164", deps: observer.deps });
-  assert.equal(opened.path, "none");
+  assert.equal(opened.kind, "none");
   await assert.rejects(observer.stop(), /^Error: hc get: timed out after 2000 ms$/);
   assert.equal(existsSync(home()), false);
 });

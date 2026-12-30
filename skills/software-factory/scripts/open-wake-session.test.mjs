@@ -1,12 +1,13 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync, mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { buildWakePrompt, main, parseOutcomeFlag, wakeLabel } from "./open-wake-session.mjs";
-import { AGENT_COMMANDS } from "./agent-commands.mjs";
+import { KEPLER_ADAPTERS, host as keplerHost } from "./host-kepler.mjs";
+import { failureLines } from "./host-shared.mjs";
 import { DEFAULTS } from "./env-defaults.mjs";
-import { CHAIN_OUTCOMES, GIVE_UP_ROUTES, failureLines } from "./launch-stage.mjs";
+import { CHAIN_OUTCOMES, GIVE_UP_ROUTES } from "./chain-wrapper.mjs";
 
 // A realistic pinned resume command, expressed from the defaults module (the
 // code-review-loop stage's resolved pin) — no pin literals.
@@ -87,41 +88,17 @@ test("the outcome flag rejects any outcome that is not a give-up, naming the val
   }
 });
 
-test("the wake-session helper delegates to the shared runSessionHelper and pins nothing", () => {
-  const source = readFileSync(new URL("./open-wake-session.mjs", import.meta.url), "utf8");
-  assert.match(source, /from\s+"\.\/launch-stage\.mjs"/);
-  assert.match(source, /\bparseIdFlags\b/);
-  assert.match(source, /\brunSessionHelper\b/); // the one shared route shell
-  assert.match(source, /\brunSessionCli\b/); // the one shared CLI boot
-  assert.match(source, /\bcreateLabeledSession\b/); // the route's create step
-  assert.match(source, /\bbuildWakePrompt\b/);
-  assert.match(source, /\bbuildWakeFallbackLines\b/);
-  assert.match(source, /import\s*{[^}]*\bstageKey\b[^}]*}\s*from\s*"\.\/env-defaults\.mjs"/); // the stage guard, from its real target
-  assert.match(source, /import\s*{[^}]*\brunSessionHelper\b[^}]*}\s*from\s*"\.\/launch-stage\.mjs"/); // the shared route shell stays shared
-  assert.doesNotMatch(source, /import\s*{[^}]*\bstageKey\b[^}]*}\s*from\s*"\.\/launch-stage\.mjs"/); // no pass-through route
-  assert.doesNotMatch(source, /\bresolveAgent\b/); // the wake resolves no agent (ADR-0019)
-  assert.doesNotMatch(source.replace(/\/\*[\s\S]*?\*\//g, ""), /DEV_ENV_AGENT_/); // and reads no per-stage agent variable
-  assert.match(source, /\bparseAgentFlag\b/); // the wrapper hands it the slot's Agent
-  assert.match(source, /\bparseOutcomeFlag\b/); // and the give-up route it took
-  assert.doesNotMatch(source, /\bresolve(?:Provider|Model|Effort|Key)\b/); // not model, effort, or provider
-  assert.doesNotMatch(source, /\bsession-config-option\b/); // the wake pins nothing, by decision
-  assert.doesNotMatch(source, /\breachApi\b/); // the shared shell owns the reach step now
-  assert.doesNotMatch(source, /\bisConnectionError\b/); // and the never-fallback guard
-  assert.doesNotMatch(source, /\bresolveIds\b/);
-  assert.doesNotMatch(source, /\breadKeplerApiBase\b/);
-});
-
 test("the full flow creates, renames, and sends the wake prompt verbatim", async () => {
   const { fetchImpl, calls } = mockAgentApi({ sessionId: "sess-wake" });
   const lines = [];
 
   const result = await main(
     ["code-review-loop", "55", RESUME_COMMAND, "--agent", "pi", "--outcome", SLOT_STEP, "--repo-id", "r", "--worktree-id", "w", "--task-id", "t"],
-    { apiBase: "http://api.test", fetchImpl, worktreePath: "/work/tree", write: (line) => lines.push(line) }
+    { host: keplerHost, apiBase: "http://api.test", fetchImpl, worktreePath: "/work/tree", write: (line) => lines.push(line) }
   );
 
-  assert.equal(result.path, "api");
-  assert.equal(result.sessionId, "sess-wake");
+  assert.equal(result.kind, "api");
+  assert.equal(result.placeId, "sess-wake");
   assert.equal(result.label, "chain #55: wake — code-review-loop");
   assert.deepEqual(lines, ["open-wake-session: woke chain #55: wake — code-review-loop as Kepler session sess-wake"]);
 
@@ -130,7 +107,7 @@ test("the full flow creates, renames, and sends the wake prompt verbatim", async
       url: "http://api.test/agent/sessions",
       method: "POST",
       body: {
-        adapterId: AGENT_COMMANDS.pi.adapterId,
+        adapterId: KEPLER_ADAPTERS.pi,
         worktreePath: "/work/tree",
         repoId: "r",
         worktreeId: "w",
@@ -162,7 +139,7 @@ test("the full flow sends the stayed sentence on a retries-exhausted wake", asyn
   const { fetchImpl, calls } = mockAgentApi({ sessionId: "sess-stayed" });
   await main(
     ["dev-flow", "55", RESUME_COMMAND, "--agent", "pi", "--outcome", RETRIES_EXHAUSTED, ...WAKE_IDS],
-    { apiBase: "http://api.test", fetchImpl, write: () => {} }
+    { host: keplerHost, apiBase: "http://api.test", fetchImpl, write: () => {} }
   );
   const send = calls.find((call) => call.url.endsWith("/agent/send-prompt"));
   assert.equal(
@@ -176,7 +153,7 @@ test("a missing --outcome is a hard usage error before any fetch", async () => {
   let fetched = false;
   await assert.rejects(
     main(["dev-flow", "55", RESUME_COMMAND, "--agent", "pi"], {
-      apiBase: "http://api.test",
+      host: keplerHost, apiBase: "http://api.test",
       fetchImpl: async () => {
         fetched = true;
       },
@@ -191,7 +168,7 @@ test("a missing --outcome value is a hard usage error before any fetch", async (
   let fetched = false;
   await assert.rejects(
     main(["dev-flow", "55", RESUME_COMMAND, "--agent", "pi", "--outcome"], {
-      apiBase: "http://api.test",
+      host: keplerHost, apiBase: "http://api.test",
       fetchImpl: async () => {
         fetched = true;
       },
@@ -207,7 +184,7 @@ test("an unknown or success outcome is a hard error naming the value before any 
     let fetched = false;
     await assert.rejects(
       main(["dev-flow", "55", RESUME_COMMAND, "--agent", "pi", "--outcome", outcome, ...WAKE_IDS], {
-        apiBase: "http://api.test",
+        host: keplerHost, apiBase: "http://api.test",
         fetchImpl: async () => {
           fetched = true;
         },
@@ -227,7 +204,7 @@ test("an unknown stage — including the grill stage — is a hard error before 
     let fetched = false;
     await assert.rejects(
       main([stage, "55", RESUME_COMMAND, "--agent", "pi", "--outcome", SLOT_STEP], {
-        apiBase: "http://api.test",
+        host: keplerHost, apiBase: "http://api.test",
         fetchImpl: async () => {
           fetched = true;
         },
@@ -243,7 +220,7 @@ test("an invalid spec argument is a hard error before any fetch", async () => {
   let fetched = false;
   await assert.rejects(
     main(["dev-flow", "spec-55", RESUME_COMMAND, "--agent", "pi", "--outcome", SLOT_STEP], {
-      apiBase: "http://api.test",
+      host: keplerHost, apiBase: "http://api.test",
       fetchImpl: async () => {
         fetched = true;
       },
@@ -258,7 +235,7 @@ test("a partial id set is a hard usage error before any fetch", async () => {
   let fetched = false;
   await assert.rejects(
     main(["dev-flow", "55", RESUME_COMMAND, "--agent", "pi", "--outcome", SLOT_STEP, "--repo-id", "r"], {
-      apiBase: "http://api.test",
+      host: keplerHost, apiBase: "http://api.test",
       fetchImpl: async () => {
         fetched = true;
       },
@@ -290,18 +267,18 @@ test("with no id flags the create body reuses the chain-labeled anchor terminal'
   const { fetchImpl, calls } = mockAgentApi({ terminals, sessionId: "sess-anchor" });
 
   const result = await main(["dev-flow", "55", RESUME_COMMAND, "--agent", "pi", "--outcome", SLOT_STEP], {
-    apiBase: "http://api.test",
+    host: keplerHost, apiBase: "http://api.test",
     fetchImpl,
     worktreePath,
     write: () => {},
   });
 
-  assert.equal(result.path, "api");
+  assert.equal(result.kind, "api");
   assert.equal(calls[0].url, "http://api.test/terminal/list");
   assert.equal(calls[0].method, "GET");
   const create = calls.find((call) => call.url.endsWith("/agent/sessions"));
   assert.deepEqual(create.body, {
-    adapterId: AGENT_COMMANDS.pi.adapterId,
+    adapterId: KEPLER_ADAPTERS.pi,
     worktreePath,
     repoId: "repo-chain",
     worktreeId: "worktree-chain",
@@ -315,13 +292,13 @@ test("the session create names the adapter of the --agent the wrapper hands the 
     ["dev-flow", "55", RESUME_COMMAND, "--agent", "pi", "--outcome", SLOT_STEP, "--repo-id", "r", "--worktree-id", "w", "--task-id", "t"],
     {
       env: {},
-      apiBase: "http://api.test",
+      host: keplerHost, apiBase: "http://api.test",
       fetchImpl,
       write: () => {},
     }
   );
   const create = calls.find((call) => call.url.endsWith("/agent/sessions"));
-  assert.equal(create.body.adapterId, AGENT_COMMANDS.pi.adapterId);
+  assert.equal(create.body.adapterId, KEPLER_ADAPTERS.pi);
   assert.equal(create.body.model, undefined);
   assert.equal(create.body.effort, undefined);
   assert.equal(calls.some((call) => call.url.endsWith("/agent/session-config-option")), false);
@@ -334,13 +311,13 @@ for (const agent of ["codex", "claude-code", "grok-build", "opencode", "copilot"
       ["dev-flow", "55", RESUME_COMMAND, "--agent", agent, "--outcome", SLOT_STEP, "--repo-id", "r", "--worktree-id", "w", "--task-id", "t"],
       {
         env: {},
-        apiBase: "http://api.test",
+        host: keplerHost, apiBase: "http://api.test",
         fetchImpl,
         write: () => {},
       }
     );
     const create = calls.find((call) => call.url.endsWith("/agent/sessions"));
-    assert.equal(create.body.adapterId, AGENT_COMMANDS[agent].adapterId);
+    assert.equal(create.body.adapterId, KEPLER_ADAPTERS[agent]);
     assert.equal(create.body.model, undefined);
     assert.equal(create.body.effort, undefined);
     assert.equal(calls.some((call) => call.url.endsWith("/agent/session-config-option")), false);
@@ -353,7 +330,7 @@ test("hermes has no Kepler adapter: the wake fails before any session, naming he
     main(
       ["dev-flow", "55", RESUME_COMMAND, "--agent", "hermes", "--outcome", SLOT_STEP, "--repo-id", "r", "--worktree-id", "w", "--task-id", "t"],
       {
-        apiBase: "http://api.test",
+        host: keplerHost, apiBase: "http://api.test",
         fetchImpl: async () => {
           fetched = true;
         },
@@ -371,7 +348,7 @@ test("an unknown agent fails before any fetch, naming the agent", async () => {
     main(
       ["dev-flow", "55", RESUME_COMMAND, "--agent", "gemini", "--outcome", SLOT_STEP, "--repo-id", "r", "--worktree-id", "w", "--task-id", "t"],
       {
-        apiBase: "http://api.test",
+        host: keplerHost, apiBase: "http://api.test",
         fetchImpl: async () => {
           fetched = true;
         },
@@ -387,7 +364,7 @@ test("a missing --agent is a hard usage error before any fetch", async () => {
   let fetched = false;
   await assert.rejects(
     main(["dev-flow", "55", RESUME_COMMAND, "--outcome", SLOT_STEP], {
-      apiBase: "http://api.test",
+      host: keplerHost, apiBase: "http://api.test",
       fetchImpl: async () => {
         fetched = true;
       },
@@ -408,7 +385,7 @@ test("explicit id flags bootstrap a fresh run with no terminal/list call", async
   });
 
   await main(["dev-flow", "55", RESUME_COMMAND, "--agent", "pi", "--outcome", SLOT_STEP, "--repo-id", "r", "--worktree-id", "w", "--task-id", "t"], {
-    apiBase: "http://api.test",
+    host: keplerHost, apiBase: "http://api.test",
     fetchImpl,
     write: () => {},
   });
@@ -426,10 +403,42 @@ test("explicit id flags bootstrap a fresh run with no terminal/list call", async
 test("a reachable API with no anchor and no flags is a hard error — no fallback", async () => {
   const { fetchImpl, calls } = mockAgentApi({ terminals: [] });
   await assert.rejects(
-    main(["dev-flow", "55", RESUME_COMMAND, "--agent", "pi", "--outcome", SLOT_STEP], { apiBase: "http://api.test", fetchImpl, worktreePath: "/work/tree", write: () => {} }),
+    main(["dev-flow", "55", RESUME_COMMAND, "--agent", "pi", "--outcome", SLOT_STEP], { host: keplerHost, apiBase: "http://api.test", fetchImpl, worktreePath: "/work/tree", write: () => {} }),
     /no terminal on/
   );
   assert.equal(calls.length, 1);
+});
+
+test("a fresh Kepler wake resolves ids from KEPLER_SESSION_ID with no anchor", async () => {
+  const { fetchImpl, calls } = mockAgentApi({
+    terminals: [],
+    sessionsList: [
+      {
+        id: "sess-fresh",
+        worktreePath: "/work/tree",
+        repoId: "r",
+        worktreeId: "w",
+        taskId: "t",
+      },
+    ],
+  });
+  const result = await main(
+    ["dev-flow", "55", RESUME_COMMAND, "--agent", "pi", "--outcome", SLOT_STEP],
+    {
+      env: { KEPLER_SESSION_ID: "sess-fresh" },
+      host: keplerHost, apiBase: "http://api.test",
+      fetchImpl,
+      worktreePath: "/work/tree",
+      write: () => {},
+    }
+  );
+  assert.equal(result.kind, "api");
+  assert.ok(calls.some((call) => call.method === "GET" && call.url.endsWith("/agent/sessions")));
+  const create = calls.find((call) => call.method === "POST" && call.url.endsWith("/agent/sessions"));
+  assert.deepEqual(
+    { repoId: create.body.repoId, worktreeId: create.body.worktreeId, taskId: create.body.taskId },
+    { repoId: "r", worktreeId: "w", taskId: "t" }
+  );
 });
 
 // --- non-connection failures are hard errors ---
@@ -440,7 +449,7 @@ test("an HTTP error creating the session is a hard error — no fallback", async
 
   await assert.rejects(
     main(["dev-flow", "55", RESUME_COMMAND, "--agent", "pi", "--outcome", SLOT_STEP, "--repo-id", "r", "--worktree-id", "w", "--task-id", "t"], {
-      apiBase: "http://api.test",
+      host: keplerHost, apiBase: "http://api.test",
       fetchImpl,
       write: (line) => lines.push(line),
     }),
@@ -456,7 +465,7 @@ test("a malformed create response is a hard error — no fallback", async () => 
 
   await assert.rejects(
     main(["dev-flow", "55", RESUME_COMMAND, "--agent", "pi", "--outcome", SLOT_STEP, "--repo-id", "r", "--worktree-id", "w", "--task-id", "t"], {
-      apiBase: "http://api.test",
+      host: keplerHost, apiBase: "http://api.test",
       fetchImpl,
       write: () => {},
     })
@@ -468,7 +477,7 @@ test("a create response without a sessionId is a hard error", async () => {
 
   await assert.rejects(
     main(["dev-flow", "55", RESUME_COMMAND, "--agent", "pi", "--outcome", SLOT_STEP, "--repo-id", "r", "--worktree-id", "w", "--task-id", "t"], {
-      apiBase: "http://api.test",
+      host: keplerHost, apiBase: "http://api.test",
       fetchImpl,
       write: () => {},
     }),
@@ -476,7 +485,7 @@ test("a create response without a sessionId is a hard error", async () => {
   );
 });
 
-test("a failure after the session exists is a hard error carrying the session id", async () => {
+test("a failure after the session exists is a hard error carrying the place id", async () => {
   const lines = [];
   const { fetchImpl } = mockAgentApi({
     sessionId: "sess-created",
@@ -485,20 +494,20 @@ test("a failure after the session exists is a hard error carrying the session id
 
   await assert.rejects(
     main(["dev-flow", "55", RESUME_COMMAND, "--agent", "pi", "--outcome", SLOT_STEP, "--repo-id", "r", "--worktree-id", "w", "--task-id", "t"], {
-      apiBase: "http://api.test",
+      host: keplerHost, apiBase: "http://api.test",
       fetchImpl,
       write: (line) => lines.push(line),
     }),
     (error) => {
       assert.match(error.message, /HTTP 500/);
-      assert.equal(error.sessionId, "sess-created");
+      assert.equal(error.placeId, "sess-created");
       return true;
     }
   );
   assert.deepEqual(lines, []);
-  assert.deepEqual(failureLines("open-wake-session", { message: "HTTP 500", sessionId: "sess-created" }), [
+  assert.deepEqual(failureLines("open-wake-session", { message: "HTTP 500", placeId: "sess-created" }), [
     "open-wake-session: HTTP 500",
-    "open-wake-session: session sess-created was already created — terminate it or reuse it",
+    "open-wake-session: place sess-created was already created — terminate it or reuse it",
   ]);
 });
 
@@ -515,21 +524,99 @@ test("a connection-level failure after the session exists is still a hard error 
 
   await assert.rejects(
     main(["dev-flow", "55", RESUME_COMMAND, "--agent", "pi", "--outcome", SLOT_STEP, "--repo-id", "r", "--worktree-id", "w", "--task-id", "t"], {
-      apiBase: "http://api.test",
+      host: keplerHost, apiBase: "http://api.test",
       fetchImpl,
       write: (line) => lines.push(line),
     }),
     (error) => {
       assert.match(error.message, /socket hang up/);
-      assert.equal(error.sessionId, "sess-created");
+      assert.equal(error.placeId, "sess-created");
       return true;
     }
   );
   assert.deepEqual(lines, []);
-  assert.deepEqual(failureLines("open-wake-session", { message: "fetch failed: socket hang up", sessionId: "sess-created" }), [
+  assert.deepEqual(failureLines("open-wake-session", { message: "fetch failed: socket hang up", placeId: "sess-created" }), [
     "open-wake-session: fetch failed: socket hang up",
-    "open-wake-session: session sess-created was already created — terminate it or reuse it",
+    "open-wake-session: place sess-created was already created — terminate it or reuse it",
   ]);
+});
+
+// --- person pause on multiplexer hosts whose place nobody may be attached to ---
+
+test("on the none multiplexer host the wake pause prints the failure, handoff path and exact resume command", async () => {
+  const resumeCommand = `opencode run --model ${CODE_REVIEW_PIN.model}#${CODE_REVIEW_PIN.effort} 'Re-run the code-review-loop stage for spec #55: Read the handoff doc at /tmp/handoff-wake-55.md and the review report at /r/review.md.'`;
+  const lines = [];
+  const result = await main(
+    ["code-review-loop", "55", resumeCommand, "--agent", "pi", "--outcome", SLOT_STEP],
+    { env: { SKILLBOOK_HOST: "none" }, worktreePath: "/work/tree", write: (line) => lines.push(line) }
+  );
+
+  assert.equal(result.kind, "fallback");
+  assert.equal(result.resumeCommand, resumeCommand);
+  assert.deepEqual(lines, [
+    "open-wake-session: no multiplexer is hosting this conversation",
+    "open-wake-session: paused chain #55: wake — code-review-loop for the person",
+    "open-wake-session: failure:",
+    "The chain parked: the code-review-loop stage gave up on spec #55 — the chain tried the filled Provider slots in order, and the last failure stopped it.",
+    "open-wake-session: handoff: /tmp/handoff-wake-55.md",
+    "open-wake-session: resume with this exact command:",
+    resumeCommand,
+  ]);
+});
+
+test("on the none multiplexer host a stayed give-up names the stayed failure sentence", async () => {
+  const lines = [];
+  await main(
+    ["dev-flow", "55", RESUME_COMMAND, "--agent", "pi", "--outcome", RETRIES_EXHAUSTED],
+    { env: { SKILLBOOK_HOST: "none" }, write: (line) => lines.push(line) }
+  );
+  assert.ok(
+    lines.includes(
+      "The chain parked: the dev-flow stage gave up on spec #55 — its work had begun on the Provider it launched with, and its retries stopped it."
+    )
+  );
+});
+
+test("on the none multiplexer host without a handoff doc the wake pause says so honestly", async () => {
+  const lines = [];
+  await main(
+    ["code-review-loop", "55", RESUME_COMMAND, "--agent", "pi", "--outcome", SLOT_STEP],
+    { env: { SKILLBOOK_HOST: "none" }, write: (line) => lines.push(line) }
+  );
+  assert.ok(lines.includes("open-wake-session: handoff: none named in the resume command"));
+});
+
+test("the wake pause accepts an explicit --handoff override", async () => {
+  const lines = [];
+  await main(
+    ["code-review-loop", "55", RESUME_COMMAND, "--agent", "pi", "--outcome", SLOT_STEP, "--handoff", "/tmp/explicit-handoff.md"],
+    { env: { SKILLBOOK_HOST: "none" }, write: (line) => lines.push(line) }
+  );
+  assert.ok(lines.includes("open-wake-session: handoff: /tmp/explicit-handoff.md"));
+});
+
+test("on hc the wake prints no new person pause and keeps its empty output", async () => {
+  const lines = [];
+  const hcRunner = async (argv) => {
+    if (argv[0] === "get" && argv[1] === "t-host") {
+      return { status: 0, stdout: JSON.stringify({ labels: { "herdr.space": "space-1" } }) };
+    }
+    if (argv[0] === "get") return { status: 3, stdout: "", stderr: "not_found" };
+    if (argv[0] === "ls") return { status: 0, stdout: JSON.stringify({ terminals: [] }) };
+    if (argv[0] === "run") return { status: 0, stdout: JSON.stringify({ address: "t-wake" }) };
+    return { status: 0, stdout: "{}" };
+  };
+  const result = await main(
+    ["code-review-loop", "55", RESUME_COMMAND, "--agent", "pi", "--outcome", SLOT_STEP],
+    {
+      env: { SKILLBOOK_HOST: "hc", HC_TERMINAL_ID: "t-host" },
+      hcRunner,
+      worktreePath: "/work/tree",
+      write: (line) => lines.push(line),
+    }
+  );
+  assert.equal(result.kind, "place");
+  assert.deepEqual(lines, []);
 });
 
 // --- connection-level fallback only ---
@@ -545,13 +632,13 @@ test("a connection-level failure resolving ids falls back and prints the resume 
   });
 
   const result = await main(["dev-flow", "55", RESUME_COMMAND, "--agent", "pi", "--outcome", SLOT_STEP], {
-    apiBase: "http://127.0.0.1:1",
+    host: keplerHost, apiBase: "http://127.0.0.1:1",
     fetchImpl,
     worktreePath: "/work/tree",
     write: (line) => lines.push(line),
   });
 
-  assert.equal(result.path, "fallback");
+  assert.equal(result.kind, "fallback");
   assert.equal(result.reason, "fetch failed: ECONNREFUSED");
   assert.equal(result.resumeCommand, RESUME_COMMAND);
   assert.deepEqual(lines, [
@@ -573,12 +660,12 @@ test("a connection-level failure creating the session falls back with the messag
   });
 
   const result = await main(["dev-flow", "55", RESUME_COMMAND, "--agent", "pi", "--outcome", SLOT_STEP, "--repo-id", "r", "--worktree-id", "w", "--task-id", "t"], {
-    apiBase: "http://api.test",
+    host: keplerHost, apiBase: "http://api.test",
     fetchImpl,
     write: (line) => lines.push(line),
   });
 
-  assert.equal(result.path, "fallback");
+  assert.equal(result.kind, "fallback");
   assert.equal(result.reason, "fetch failed: socket hang up");
   assert.deepEqual(lines, [
     "open-wake-session: fetch failed: socket hang up — wake session not opened",
@@ -592,11 +679,12 @@ test("a missing Kepler data dir falls back with the read error's message and the
   const lines = [];
   try {
     const result = await main(["dev-flow", "55", RESUME_COMMAND, "--agent", "pi", "--outcome", SLOT_STEP], {
+      host: keplerHost,
       dataDir,
       write: (line) => lines.push(line),
     });
 
-    assert.equal(result.path, "fallback");
+    assert.equal(result.kind, "fallback");
     assert.match(result.reason, /ENOENT/);
     assert.match(lines[0], /ENOENT/);
     assert.equal(lines[1], "open-wake-session: resume the chain with this exact command:");
@@ -606,7 +694,7 @@ test("a missing Kepler data dir falls back with the read error's message and the
   }
 });
 
-test("failureLines prints only the error when no session was created", () => {
+test("failureLines prints only the error when no place was created", () => {
   assert.deepEqual(failureLines("open-wake-session", { message: "fetch failed: ECONNREFUSED" }), [
     "open-wake-session: fetch failed: ECONNREFUSED",
   ]);
@@ -622,7 +710,7 @@ function errorResponse(status) {
   return { ok: false, status, text: async () => "" };
 }
 
-function mockAgentApi({ terminals = [], sessionId = "sess-wake", handlers = {} } = {}) {
+function mockAgentApi({ terminals = [], sessionsList = [], sessionId = "sess-wake", handlers = {} } = {}) {
   const calls = [];
   const fetchImpl = async (url, init = {}) => {
     const method = init.method ?? "GET";
@@ -630,6 +718,9 @@ function mockAgentApi({ terminals = [], sessionId = "sess-wake", handlers = {} }
     calls.push(call);
     if (method === "GET" && url.endsWith("/terminal/list")) {
       return handlers.list ? handlers.list(call) : okResponse(terminals);
+    }
+    if (method === "GET" && url.endsWith("/agent/sessions")) {
+      return handlers.sessionsList ? handlers.sessionsList(call) : okResponse(sessionsList);
     }
     if (method === "POST" && url.endsWith("/agent/sessions")) {
       return handlers.sessions ? handlers.sessions(call) : okResponse({ sessionId });

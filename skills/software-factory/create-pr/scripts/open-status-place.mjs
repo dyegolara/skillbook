@@ -1,45 +1,62 @@
 #!/usr/bin/env node
 /**
  * open-status-place.mjs — open the chain's status place through the host
- * that is already running this conversation.
+ * contract. No multiplexer host is named here.
  *
- * On Kepler, a fresh chain with no `KEPLER_SESSION_ID` stops before any id
- * flags are used. On hc, the place opens without that variable.
+ * On a multiplexer host with places the place runs the one status command in a
+ * loop every 30 seconds, reusing a live status place. A multiplexer host with
+ * no places prints that command and where its stage logs live instead.
  */
-import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import { stageLabel } from "./launch-stage.mjs";
-import { chooseHost } from "./host-place.mjs";
+import { shellEnvironmentAssignments, shellQuote, specNumber, stageLabel } from "./chain-wrapper.mjs";
+import { chooseHost } from "./host-registry.mjs";
+import { runCli } from "./host-shared.mjs";
+
+/** The one command that prints the status view once, runnable from the worktree. */
+export function buildStatusCommand({ spec, scriptPath = fileURLToPath(new URL("./status-view.mjs", import.meta.url)) }) {
+  return `node ${shellQuote(scriptPath)} ${specNumber(spec)}`;
+}
+
+/** The shell loop a status place runs: the view every 30 seconds, with the multiplexer host's environment. */
+export function buildStatusLoop({ command, worktreePath, env = {} }) {
+  const assignments = shellEnvironmentAssignments(env, { omitEmpty: true });
+  const invocation = assignments ? `env ${assignments} ${command}` : command;
+  return `cd ${shellQuote(worktreePath)} && while true; do clear 2>/dev/null || true; date; ${invocation}; sleep 30; done`;
+}
 
 export async function openStatusPlace({ spec, deps = {} }) {
-  const kind = await chooseHost(deps);
+  const host = await chooseHost(deps);
   const label = stageLabel(spec, "status");
   const write = deps.write ?? ((line) => process.stdout.write(`${line}\n`));
-  if (kind === "injected") return deps.host.openPlace({ label, worktreePath: deps.worktreePath });
-  if (kind === "hc") {
-    const { MISSING_SPACE_LINE, openHcPlace } = await import("./host-hc.mjs");
-    const place = await openHcPlace({ label, program: ["bash"], deps });
-    if (place.missingSpace) write(MISSING_SPACE_LINE);
-    return { path: "hc", label, ...place };
+  const worktreePath = deps.worktreePath ?? process.cwd();
+  const env = deps.env ?? process.env;
+  const contextDeps = { ...deps, env, worktreePath };
+  const command = buildStatusCommand({ spec });
+  const existing = await host.findPlaceByLabel({ label, worktreePath, deps: contextDeps });
+  let result;
+  if (existing) {
+    result = { ...existing, label, reused: true, command };
+  } else {
+    const place = await host.openPlace({
+      kind: "status",
+      spec,
+      label,
+      worktreePath,
+      env,
+      statusCommand: command,
+      deps: contextDeps,
+    });
+    if (place.kind === "place" || place.kind === "api") {
+      const placeEnv = host.placeEnv({ spec, label, worktreePath, env, deps: contextDeps });
+      const loop = buildStatusLoop({ command, worktreePath, env: placeEnv });
+      await host.sendText(place, `${loop}\n`, contextDeps);
+      result = { ...place, command };
+    } else {
+      result = place;
+    }
   }
-  if (kind === "none") {
-    write("open-status-place: no multiplexer is hosting this conversation");
-    return { path: "none", label };
-  }
-  const script = fileURLToPath(new URL("./kepler-status.sh", import.meta.url));
-  const run = deps.statusSpawn ?? spawnSync;
-  const result = await run("bash", [script], {
-    cwd: deps.worktreePath ?? process.cwd(),
-    env: { ...(deps.env ?? process.env), SPEC: String(spec) },
-    encoding: "utf8",
-    stdio: deps.statusSpawn ? "pipe" : "inherit",
-  });
-  if ((result.status ?? 1) !== 0) {
-    const error = new Error(`open-status-place: Kepler status place exited ${result.status ?? 1}`);
-    error.status = result.status ?? 1;
-    throw error;
-  }
-  return { path: "kepler", label };
+  for (const line of host.resultLine("open-status-place", result)) write(line);
+  return result;
 }
 
 export async function main(argv = process.argv.slice(2)) {
@@ -50,13 +67,4 @@ export async function main(argv = process.argv.slice(2)) {
   return openStatusPlace({ spec });
 }
 
-if (
-  process.argv[1] &&
-  (await import("node:fs")).realpathSync((await import("node:url")).fileURLToPath(import.meta.url)) ===
-    (await import("node:fs")).realpathSync(process.argv[1])
-) {
-  main().catch((error) => {
-    if (!error.status) console.error(error.message);
-    process.exitCode = error.status ?? 1;
-  });
-}
+runCli({ toolName: "open-status-place", moduleUrl: import.meta.url, main });

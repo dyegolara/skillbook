@@ -1,16 +1,17 @@
 #!/usr/bin/env node
 /**
- * chain-wrapper.mjs — the chain script every host injects.
+ * chain-wrapper.mjs — the chain script every multiplexer host injects.
  *
  * The retry wrapper, the slot commands, and the sentinel text live here.
- * Host modules open the place. They do not carry a second copy of this script.
+ * Multiplexer host modules open the place. They do not carry a second copy of
+ * this script.
  */
 import { execPath } from "node:process";
-import { mkdtempSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { buildAgentCommand } from "./agent-commands.mjs";
+import { chainFilesDir } from "./chain-files.mjs";
 import {
   DEFAULTS,
   PROVIDER_SLOTS,
@@ -176,8 +177,9 @@ export const VERIFY_MAX_RELAUNCHES = 1;
  * would scroll the start line away between two polls and be relaunched while
  * it runs. The hold outlasts one poll interval and the reads on either side of
  * it. Whole seconds, because POSIX `sleep` takes no fraction. The wrapper is
- * the same on every host, so the no-host log, which keeps the start line, gets
- * the hold too. `CHAIN_SLEEP` replaces the `sleep` command.
+ * the same on every multiplexer host, so the none multiplexer host's log,
+ * which keeps the start line, gets the hold too. `CHAIN_SLEEP` replaces the
+ * `sleep` command.
  */
 export const START_LINE_HOLD_SECONDS = 1;
 
@@ -244,10 +246,31 @@ export function runPinEnvironment(env = process.env) {
   );
 }
 
-function pinEnvironmentAssignments(env) {
-  return Object.entries(runPinEnvironment(env))
+/** Join `NAME='value'` shell assignments, optionally omitting empty values. */
+export function shellEnvironmentAssignments(values, { omitEmpty = false } = {}) {
+  return Object.entries(values ?? {})
+    .filter(([, value]) => !omitEmpty || (value !== undefined && value !== null && value !== ""))
     .map(([name, value]) => `${name}=${shellQuote(value)}`)
     .join(" ");
+}
+
+/** The allowlisted run pins as one `NAME='value'` assignment string. */
+export function pinEnvironmentAssignments(env = process.env) {
+  return shellEnvironmentAssignments(runPinEnvironment(env));
+}
+
+/** The resume-command prefix: worktree, run-pin exports and this helper. */
+export function resumeCommandPrefix({
+  worktreePath,
+  env = process.env,
+  scriptPath = launchHelperPath(),
+}) {
+  const assignments = pinEnvironmentAssignments(env);
+  return (
+    `cd ${shellQuote(worktreePath)} && ` +
+    `${assignments ? `export ${assignments} && ` : ""}` +
+    `node ${shellQuote(scriptPath)}`
+  );
 }
 
 /**
@@ -257,12 +280,7 @@ function pinEnvironmentAssignments(env) {
  * the bare pinned command.
  */
 export function buildResumeCommand({ stage, spec, pointers, worktreePath, env = process.env }) {
-  const assignments = pinEnvironmentAssignments(env);
-  return (
-    `cd ${shellQuote(worktreePath)} && ` +
-    `${assignments ? `export ${assignments} && ` : ""}` +
-    `node ${shellQuote(launchHelperPath())} ${stage} ${spec} ${shellQuote(pointers)}`
-  );
+  return `${resumeCommandPrefix({ worktreePath, env })} ${stage} ${spec} ${shellQuote(pointers)}`;
 }
 
 /**
@@ -386,7 +404,8 @@ export function buildRetryWrapper(
  * The terminal's per-line input budget. The input path drops bytes past its
  * per-line buffer (measured 2026-12-08: 5,593 bytes arrived whole, 9,157 lost
  * its tail mid-quote), so the wrapper never rides an input line: the helper
- * writes its byte-identical script to a temp file and injects `bash <file>`.
+ * writes its byte-identical script under the worktree's chain files and injects
+ * `bash <file>`.
  */
 export const INJECTED_LINE_LIMIT_BYTES = 4096;
 
@@ -403,9 +422,10 @@ export function buildLaunchScript(
 }
 
 /**
- * Write the launch script to a fresh temp directory and return its path. The
- * terminal runs the file, so the wrapper's 9 KB never reach a terminal input
- * line; the file stays in place while the running wrapper reads it.
+ * Write the launch script to a fresh folder under the shared worktree's chain
+ * files folder and return its path. The terminal runs the file, so the
+ * wrapper's 9 KB never reach a terminal input line; the file stays in place
+ * while the running wrapper reads it. `dir` overrides the folder for tests.
  */
 export function writeLaunchScript(
   stage,
@@ -413,9 +433,11 @@ export function writeLaunchScript(
   pointers,
   worktreePath,
   env = process.env,
-  { dir = tmpdir(), ...wrapperOptions } = {}
+  { dir, ...wrapperOptions } = {}
 ) {
-  const scriptDir = mkdtempSync(join(dir, "skillbook-chain-"));
+  const scriptRoot = dir ?? chainFilesDir(worktreePath);
+  mkdirSync(scriptRoot, { recursive: true });
+  const scriptDir = mkdtempSync(join(scriptRoot, "skillbook-chain-"));
   const scriptPath = join(scriptDir, "launch.sh");
   writeFileSync(scriptPath, buildLaunchScript(stage, spec, pointers, worktreePath, env, wrapperOptions), {
     mode: 0o700,

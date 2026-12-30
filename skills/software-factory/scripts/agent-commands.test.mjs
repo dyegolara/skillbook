@@ -6,6 +6,7 @@ import {
   buildAgentCommand,
   buildAgentCommandInteractive,
 } from "./agent-commands.mjs";
+import { KEPLER_ADAPTERS } from "./host-kepler.mjs";
 import {
   providerAgent,
   resolveEffort,
@@ -150,26 +151,35 @@ test("every AGENT_COMMANDS row declares its model-id format and applies it to th
   }
 });
 
-test("every AGENT_COMMANDS row carries a binary, a doc source and an args builder; only hermes has no adapter", () => {
+test("every AGENT_COMMANDS row carries a binary, a doc source and an args builder; adapters live in the Kepler multiplexer host", () => {
   assert.deepEqual([...Object.keys(AGENT_COMMANDS)].sort(), [...AGENTS].sort());
   const expected = {
-    pi: { binary: "pi", adapterId: "pi" },
-    opencode: { binary: "opencode", adapterId: "opencode" },
-    codex: { binary: "codex", adapterId: "codex" },
-    "claude-code": { binary: "claude", adapterId: "claude-code" },
-    "grok-build": { binary: "grok", adapterId: "grok" },
-    copilot: { binary: "copilot", adapterId: "copilot" },
+    pi: { binary: "pi" },
+    opencode: { binary: "opencode" },
+    codex: { binary: "codex" },
+    "claude-code": { binary: "claude" },
+    "grok-build": { binary: "grok" },
+    copilot: { binary: "copilot" },
     hermes: { binary: "hermes" },
   };
   for (const agent of AGENTS) {
     const row = AGENT_COMMANDS[agent];
     assert.equal(row.binary, expected[agent].binary, agent);
-    assert.equal(row.adapterId, expected[agent].adapterId, agent);
-    assert.equal(Object.hasOwn(row, "adapterId"), agent !== "hermes", `${agent}: adapterId presence`);
+    assert.equal(Object.hasOwn(row, "adapterId"), false, `${agent}: the Agent table carries no adapter id`);
     assert.ok(Array.isArray(row.docs) && row.docs.length > 0, `${agent} has no doc source`);
     assert.ok(row.docs.every((doc) => typeof doc === "string" && doc.length > 0), `${agent} doc sources must be strings`);
     assert.equal(typeof row.args, "function", `${agent} args must be a builder`);
   }
+  const expectedAdapters = {
+    pi: "pi",
+    opencode: "opencode",
+    codex: "codex",
+    "claude-code": "claude-code",
+    "grok-build": "grok",
+    copilot: "copilot",
+  };
+  assert.deepEqual(KEPLER_ADAPTERS, expectedAdapters);
+  assert.equal(Object.hasOwn(KEPLER_ADAPTERS, "hermes"), false);
 });
 
 test("each external row builds its documented headless command from the pins", () => {

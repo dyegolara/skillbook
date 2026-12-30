@@ -2,11 +2,12 @@
  * isolated_env.mjs — the one way the harness, the integration suite, and the
  * script tests build a child process's environment.
  *
- * A stage that fails runs the wake helper, and that helper finds its host from
- * the environment: `HC_TERMINAL_ID` names a live hc core, `HOME` the installed
- * Kepler's data directory (Node falls back to the login home when `HOME` is
- * unset). An environment that skips `isolateEnv` can open a place on the
- * operator's host and start a real agent there.
+ * A stage that fails runs the wake helper, and that helper finds its
+ * multiplexer host from the environment: `HC_TERMINAL_ID` names a live hc
+ * core, `HOME` the installed Kepler's data directory (Node falls back to the
+ * login home when `HOME` is unset). An environment that skips `isolateEnv` can
+ * open a place on the operator's multiplexer host and start a real agent
+ * there.
  */
 import { spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync } from "node:fs";
@@ -14,9 +15,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 /**
- * Inherited variables that would point hc at a core outside the throwaway
- * home: an explicit socket, the hosting terminal and its socket, a session,
- * and the runtime and bus dirs a systemd user start reads.
+ * Inherited variables that would point hc or tmux at a core/server outside the
+ * throwaway home: an explicit socket, the hosting terminal and its socket, a
+ * session, the tmux session and socket dir, and the runtime and bus dirs a
+ * systemd user start reads.
  */
 export const HC_OUTSIDE_VARS = Object.freeze([
   "HC_SOCKET",
@@ -24,21 +26,29 @@ export const HC_OUTSIDE_VARS = Object.freeze([
   "HC_SCOPE",
   "HC_TERMINAL_ID",
   "HC_TERMINAL_SOCKET",
+  "TMUX",
+  "TMUX_PANE",
+  "TMUX_TMPDIR",
   "XDG_RUNTIME_DIR",
   "DBUS_SESSION_BUS_ADDRESS",
 ]);
 
-/** Pids, other than this one, whose argv or environment names `root` (Linux /proc; empty elsewhere). */
-export function processesUnder(root) {
+/**
+ * Pids, other than this one, whose argv or environment names `root`: the Linux
+ * /proc scan, or `pgrep -f` only when `procDir` (default `/proc`) cannot be
+ * read.
+ */
+export function processesUnder(root, procDir = "/proc") {
   let entries;
   try {
-    entries = readdirSync("/proc").filter((name) => /^\d+$/.test(name) && Number(name) !== process.pid);
+    entries = readdirSync(procDir).filter((name) => /^\d+$/.test(name) && Number(name) !== process.pid);
   } catch {
-    return [];
+    const listed = spawnSync("pgrep", ["-f", root], { env: isolateEnv(process.env), encoding: "utf8" }).stdout ?? "";
+    return [...new Set(listed.split("\n"))].filter((pid) => pid && Number(pid) !== process.pid);
   }
   return entries.filter((pid) => {
     try {
-      return ["cmdline", "environ"].some((file) => readFileSync(`/proc/${pid}/${file}`, "latin1").includes(root));
+      return ["cmdline", "environ"].some((file) => readFileSync(join(procDir, pid, file), "latin1").includes(root));
     } catch {
       return false;
     }
@@ -47,14 +57,14 @@ export function processesUnder(root) {
 
 /**
  * Kill every process but this one that names the throwaway directory `root`,
- * until none is left. Synchronous, so an exit handler can run it. `pgrep` covers
- * a system with no /proc; `pkill` would also kill a parent that names `root`,
- * and this process is `pkill`'s parent.
+ * until none is left. Synchronous, so an exit handler can run it. Detection is
+ * `processesUnder`, which uses `pgrep -f` only when `procDir` (default `/proc`)
+ * cannot be read; `pkill` would also kill a parent that names `root`, and this
+ * process is `pkill`'s parent.
  */
-export function killProcessesUnder(root) {
+export function killProcessesUnder(root, procDir = "/proc") {
   for (let round = 0; round < 10; round += 1) {
-    const listed = spawnSync("pgrep", ["-f", root], { env: isolateEnv(process.env), encoding: "utf8" }).stdout ?? "";
-    const left = [...processesUnder(root), ...listed.split("\n")].filter((pid) => pid && Number(pid) !== process.pid);
+    const left = processesUnder(root, procDir);
     if (left.length === 0) break;
     for (const pid of left) {
       try {
@@ -66,12 +76,32 @@ export function killProcessesUnder(root) {
 }
 
 /**
+ * Wait until no process but this one names `root`, for at most `timeoutMs`.
+ * Detection is `processesUnder`, the same path as `killProcessesUnder`; it uses
+ * `pgrep -f` only when `procDir` (default `/proc`) cannot be read. A process
+ * still alive at the limit is killed with `killProcessesUnder`; the wait then
+ * polls for at most `Math.max(timeoutMs, 1_000)` ms. A process that survives
+ * that bound is left to the caller: this does not promise it is gone when it
+ * returns. Async, so a teardown awaits it before removing the directory.
+ * Processes that name another directory are left alone.
+ */
+export async function waitForProcessesUnder(root, { timeoutMs = 2_000, pollMs = 20, procDir = "/proc" } = {}) {
+  const pause = () => new Promise((resolve) => setTimeout(resolve, pollMs));
+  const deadline = Date.now() + timeoutMs;
+  while (processesUnder(root, procDir).length > 0 && Date.now() < deadline) await pause();
+  if (processesUnder(root, procDir).length === 0) return;
+  killProcessesUnder(root, procDir);
+  const killDeadline = Date.now() + Math.max(timeoutMs, 1_000);
+  while (processesUnder(root, procDir).length > 0 && Date.now() < killDeadline) await pause();
+}
+
+/**
  * Give this process, and every child it starts, a temp directory of its own.
  * When the process exits, passing, failing, on SIGINT or SIGTERM, or because
  * nobody reads its output any more, every process still running under that
- * directory is killed and the directory is removed. Launch scripts, logs, stub
- * roots, handoffs, and the labs' roots all land there, so nothing needs its own
- * cleanup.
+ * directory is killed and the directory is removed. The suite's worktrees,
+ * roots, stub roots, test handoffs, and the labs' roots all live under it, so
+ * nothing needs its own cleanup.
  * Call it before the first temp file is made. The name is short because the
  * labs' Unix socket paths sit below it.
  */
@@ -121,7 +151,8 @@ function processHome() {
  * `base` without `HC_OUTSIDE_VARS` and with a throwaway home laid over it. A
  * `base` that names no `TMPDIR` gets this process's.
  * Lay a child's own variables into `base` (`{ ...process.env, PATH }`); a
- * variable that names a fake or throwaway hc host goes on the result.
+ * variable that names a fake or throwaway hc multiplexer host goes on the
+ * result.
  *
  * @param {Object} base
  * @param {string} [home] a throwaway directory the caller owns; by default one shared by the process
