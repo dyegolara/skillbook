@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -17,7 +17,8 @@ import {
   tmuxWindowInfo,
 } from "./host-tmux.mjs";
 import { stalledMarkerPath } from "./stalled-marker.mjs";
-import { isolateEnv, ownTempRoot, waitForProcessesUnder } from "../harness/isolated_env.mjs";
+import { isolateEnv, ownTempRoot } from "../harness/isolated_env.mjs";
+import { stopTmuxServer } from "../harness/tmux-teardown.mjs";
 
 ownTempRoot();
 
@@ -93,9 +94,7 @@ function tmuxFixture(t, extraEnv = {}) {
   const env = { ...base, TMUX_TMPDIR: tmuxDir };
   const deps = { env, worktreePath, sleepImpl: sleep, keplerReadable: async () => false };
   t.after(async () => {
-    await tmuxExec(["kill-server"], { env }).catch(() => {});
-    await waitForProcessesUnder(root);
-    rmSync(root, { recursive: true, force: true });
+    await stopTmuxServer(root, env);
   });
   return { root, tmuxDir, worktreePath, env, deps };
 }
