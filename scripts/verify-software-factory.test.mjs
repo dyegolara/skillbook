@@ -3111,6 +3111,27 @@ test("scans a host name added by one registry import without editing a verifier 
   );
 });
 
+test("derives a host name from its registry import filename, not host module source", () => {
+  const registryText = `${REGISTRY_SOURCE}\nimport { host as extraHost } from "./host-extra.mjs";\n`;
+  for (const { decoy, decoyName } of [
+    { decoy: '// name: "commentExtra"', decoyName: "commentExtra" },
+    { decoy: 'export const other = { name: "objectExtra" };', decoyName: "objectExtra" },
+  ]) {
+    const hostModules = {
+      "host-extra.mjs": `${decoy}\nimport { id } from "./extra-ids.mjs";\nexport const host = { name: "extra", id };\n`,
+      "extra-ids.mjs": "export const id = 1;\n",
+    };
+    const problems = verify(
+      makeRepo({
+        registryText,
+        hostModules,
+        helperText: `${helper}\nexport const decoy = "${decoyName}";\n`,
+      })
+    );
+    assert.deepEqual(problems, [], decoyName);
+  }
+});
+
 test("checks a registry-added host module is packaged in every stage skill", () => {
   const registryText = `${REGISTRY_SOURCE}\nimport { host as extraHost } from "./host-extra.mjs";\n`;
   const pack = makeRepo({ registryText });

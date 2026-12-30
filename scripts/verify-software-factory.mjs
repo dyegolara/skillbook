@@ -1634,6 +1634,16 @@ function registryHostModulesFromText(text) {
   return [...files];
 }
 
+/** The host name a registry-imported host module filename gives. */
+function hostNameFromFile(file) {
+  return /^host-(.+)\.mjs$/i.exec(file)?.[1] ?? null;
+}
+
+/** The registry's host module files with the name each filename gives. */
+function registryHostEntries(packDir) {
+  return registryHostModuleFiles(packDir).map((file) => ({ file, name: hostNameFromFile(file) }));
+}
+
 /**
  * The host support modules (`<name>-*`) the registry's host modules import,
  * directly or through another support module. A new host's ids/vocabulary
@@ -1642,29 +1652,26 @@ function registryHostModulesFromText(text) {
 function registryHostSupportFiles(packDir) {
   const scriptsDir = join(packDir, "scripts");
   const pending = [];
-  for (const hostFile of registryHostModuleFiles(packDir)) {
+  for (const { file: hostFile, name } of registryHostEntries(packDir)) {
+    if (!name) continue;
     const path = join(scriptsDir, hostFile);
     if (!existsSync(path)) continue;
-    const text = readFileSync(path, "utf8");
-    const fromFile = /^host-(.+)\.mjs$/i.exec(hostFile)?.[1];
-    const declared = /\bname\s*:\s*["']([^"']+)["']/.exec(text)?.[1];
-    const names = [fromFile, declared].filter(Boolean);
-    pending.push({ file: hostFile, names, text });
+    pending.push({ file: hostFile, name, text: readFileSync(path, "utf8") });
   }
   const seen = new Set();
   const support = new Set();
   while (pending.length > 0) {
-    const { file, names, text } = pending.shift();
+    const { file, name, text } = pending.shift();
     if (seen.has(file)) continue;
     seen.add(file);
     for (const match of String(text).matchAll(/from\s+["']\.\/([a-z0-9-]+\.mjs)["']/gi)) {
       const imported = match[1];
-      if (!names.some((name) => imported.startsWith(`${name}-`))) continue;
+      if (!imported.startsWith(`${name}-`)) continue;
       if (support.has(imported)) continue;
       support.add(imported);
       const importedPath = join(scriptsDir, imported);
       if (existsSync(importedPath)) {
-        pending.push({ file: imported, names, text: readFileSync(importedPath, "utf8") });
+        pending.push({ file: imported, name, text: readFileSync(importedPath, "utf8") });
       }
     }
   }
@@ -1693,19 +1700,12 @@ function directHostImportPattern(packDir) {
  * no-multiplexer fallback module contributes no name to scan.
  */
 function multiplexerHostInfo(packDir) {
-  const files = registryHostModuleFiles(packDir);
-  const names = new Set();
+  const entries = registryHostEntries(packDir);
+  const names = new Set(
+    entries.map((entry) => entry.name).filter((name) => name && name !== "none")
+  );
   const scriptsDir = join(packDir, "scripts");
-  for (const file of files) {
-    const fromFile = file.replace(/^host-/, "").replace(/\.mjs$/, "");
-    if (fromFile && fromFile !== "none") names.add(fromFile);
-    const modulePath = join(scriptsDir, file);
-    if (existsSync(modulePath)) {
-      const match = /\bname\s*:\s*["']([^"']+)["']/.exec(readFileSync(modulePath, "utf8"));
-      if (match && match[1] && match[1] !== "none") names.add(match[1]);
-    }
-  }
-  const allowedFiles = new Set([...files, "host-registry.mjs"]);
+  const allowedFiles = new Set([...entries.map((entry) => entry.file), "host-registry.mjs"]);
   if (existsSync(scriptsDir)) {
     for (const entry of readdirSync(scriptsDir)) {
       if (!entry.endsWith(".mjs") || entry.endsWith(".test.mjs")) continue;
