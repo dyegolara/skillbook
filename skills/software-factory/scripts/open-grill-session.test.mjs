@@ -641,7 +641,7 @@ test("a failure after the session exists is a hard error carrying the session id
   assert.deepEqual(lines, []);
   assert.deepEqual(failureLines("open-grill-session", { message: "HTTP 500", sessionId: "sess-created" }), [
     "open-grill-session: HTTP 500",
-    "open-grill-session: session sess-created was already created — terminate it or reuse it",
+    "open-grill-session: place sess-created was already created — terminate it or reuse it",
   ]);
 });
 
@@ -672,11 +672,11 @@ test("a connection-level failure after the session exists is still a hard error 
   assert.deepEqual(lines, []);
   assert.deepEqual(failureLines("open-grill-session", { message: "fetch failed: socket hang up", sessionId: "sess-created" }), [
     "open-grill-session: fetch failed: socket hang up",
-    "open-grill-session: session sess-created was already created — terminate it or reuse it",
+    "open-grill-session: place sess-created was already created — terminate it or reuse it",
   ]);
 });
 
-test("failureLines prints only the error when no session was created", () => {
+test("failureLines prints only the error when no place was created", () => {
   assert.deepEqual(failureLines("open-grill-session", { message: "fetch failed: ECONNREFUSED" }), [
     "open-grill-session: fetch failed: ECONNREFUSED",
   ]);

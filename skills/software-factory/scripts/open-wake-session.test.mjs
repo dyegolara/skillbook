@@ -507,7 +507,7 @@ test("a failure after the session exists is a hard error carrying the session id
   assert.deepEqual(lines, []);
   assert.deepEqual(failureLines("open-wake-session", { message: "HTTP 500", sessionId: "sess-created" }), [
     "open-wake-session: HTTP 500",
-    "open-wake-session: session sess-created was already created — terminate it or reuse it",
+    "open-wake-session: place sess-created was already created — terminate it or reuse it",
   ]);
 });
 
@@ -537,7 +537,7 @@ test("a connection-level failure after the session exists is still a hard error 
   assert.deepEqual(lines, []);
   assert.deepEqual(failureLines("open-wake-session", { message: "fetch failed: socket hang up", sessionId: "sess-created" }), [
     "open-wake-session: fetch failed: socket hang up",
-    "open-wake-session: session sess-created was already created — terminate it or reuse it",
+    "open-wake-session: place sess-created was already created — terminate it or reuse it",
   ]);
 });
 
@@ -694,7 +694,7 @@ test("a missing Kepler data dir falls back with the read error's message and the
   }
 });
 
-test("failureLines prints only the error when no session was created", () => {
+test("failureLines prints only the error when no place was created", () => {
   assert.deepEqual(failureLines("open-wake-session", { message: "fetch failed: ECONNREFUSED" }), [
     "open-wake-session: fetch failed: ECONNREFUSED",
   ]);

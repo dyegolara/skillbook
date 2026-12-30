@@ -78,14 +78,14 @@ export function personPauseLines({ kind, label, finding, failure, handoffPath, r
 }
 
 /**
- * The shared hard-error report for the session routes: the route's tool name
- * and the error's message, plus the created session's id when the failure
- * happened after the session existed — so nothing is lost silently.
+ * The shared hard-error report for the grill and wake routes: the route's tool
+ * name and the error's message, plus the created place's id when the failure
+ * happened after the place existed — so nothing is lost silently.
  */
 export function failureLines(toolName, error) {
   const lines = [`${toolName}: ${error.message}`];
   if (error.sessionId) {
-    lines.push(`${toolName}: session ${error.sessionId} was already created — terminate it or reuse it`);
+    lines.push(`${toolName}: place ${error.sessionId} was already created — terminate it or reuse it`);
   }
   return lines;
 }
