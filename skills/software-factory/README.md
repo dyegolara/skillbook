@@ -137,6 +137,10 @@ that slot and names the model and the Provider.
 - An actuated grill re-entry carries the allowlisted, non-secret run-pin
   environment in its prompt. Its first launch applies that exact configuration;
   later stages and resumes preserve it without carrying credentials.
+- Sub-agents run in the foreground inside their stage's terminal, on the Agent
+  of the slot their stage launched with and carrying that slot's pin — one
+  terminal per stage, none per sub-agent. The coordinator's turn does not end
+  while a sub-agent is running.
 - Each launch stage starts on the first filled Provider slot and launches
   through the pack helper from the shared worktree:
   `node "<skill-dir>/scripts/launch-stage.mjs" <stage> <spec> '<pointers>'`.

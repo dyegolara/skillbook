@@ -250,8 +250,13 @@ context is not independent.
   alternatives). The `opencode` row has no effort flag either, but its
   emitted model id is a surface: the effort rides
   `--model provider/model#variant` (ADR-0011, amended with #269). Sub-agents
-  run headless inside their stage's terminal — one terminal per stage, none
-  per sub-agent — carrying the launching slot's pins.
+  run in the foreground inside their stage's terminal — one terminal per
+  stage, none per sub-agent — carrying the launching slot's pins; the
+  coordinator's turn does not end while a sub-agent is running. Amended
+  2026-12-30, spec #492 (ticket #494): the launch of a Claude Code slot sets
+  `CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS=0` in the stage program's environment
+  so print mode does not stop background tasks after ten minutes; launches on
+  other Agents are unchanged.
 - The pause path needs no MCP (pi has none configured): on a
   decision-forcing finding the terminal chain stops with a durable review
   report and handoff doc, and the pausing stage opens the grilling session

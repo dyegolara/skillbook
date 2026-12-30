@@ -115,6 +115,19 @@ export function buildStageCommand(stage, pointers, env = process.env) {
 }
 
 /**
+ * The extra environment a stage program needs for its Agent. Claude Code's
+ * print mode stops background tasks after ten minutes unless
+ * CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS is zero, so a Claude Code slot's
+ * program gets it set to zero. Other Agents carry no extra variables and
+ * their launches stay unchanged. The retry wrapper applies this to the slot's
+ * command and the detached fallback passes it in the spawned child's
+ * environment.
+ */
+export function stageProgramEnvironment(agent) {
+  return agent === "claude-code" ? { CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS: "0" } : {};
+}
+
+/**
  * The retry wrapper's parameters: five attempts with a doubling backoff whose
  * four sleeps sum to 600 seconds — a ten-minute give-up window. Explicit, not
  * jittered, so a stage launch is deterministic. The retry loop runs on one
@@ -353,9 +366,13 @@ export function buildRetryWrapper(
     .map((slot, index) => {
       const command = slot.problem ? "" : buildSlotCommand(slot, pointers);
       const noticeCommand = slot.problem ? "" : buildSlotCommand(slot, noticePointers);
+      const environment = slot.problem
+        ? ""
+        : shellEnvironmentAssignments(stageProgramEnvironment(slot.agent), { omitEmpty: true });
       return (
         `${index + 1}) chain_provider=${shellQuote(slot.provider)}; ` +
         `chain_agent=${shellQuote(slot.agent)}; ` +
+        `chain_env=${shellQuote(environment ? `${environment} ` : "")}; ` +
         `chain_command=${shellQuote(command)}; ` +
         `chain_problem=${shellQuote(slot.problem ?? "")}; ` +
         `chain_command_notice=${shellQuote(noticeCommand)};;`
@@ -415,7 +432,7 @@ export function buildRetryWrapper(
     'chain_mix=$(mktemp "${TMPDIR:-/tmp}/skillbook-chain.XXXXXX"); ' +
     'chain_attempt_id="${chain_mix##*/}-$chain_slot-$chain_attempt-wrap"; ' +
     attemptExport("$chain_attempt_id") +
-    'set -o pipefail; eval "$chain_command_notice" 2>&1 | tee "$chain_mix"; chain_status=${PIPESTATUS[0]}; ' +
+    'set -o pipefail; eval "$chain_env$chain_command_notice" 2>&1 | tee "$chain_mix"; chain_status=${PIPESTATUS[0]}; ' +
     unsetIdentity +
     'if [ "$chain_status" -eq 0 ]; then ' +
     'rm -f "$chain_mix"; ' +
@@ -438,7 +455,7 @@ export function buildRetryWrapper(
     'chain_mix=$(mktemp "${TMPDIR:-/tmp}/skillbook-chain.XXXXXX"); ' +
     'chain_attempt_id="${chain_mix##*/}-$chain_slot-$chain_attempt"; ' +
     attemptExport("$chain_attempt_id") +
-    'set -o pipefail; eval "$chain_command" 2>&1 | tee "$chain_mix"; chain_status=${PIPESTATUS[0]}; ' +
+    'set -o pipefail; eval "$chain_env$chain_command" 2>&1 | tee "$chain_mix"; chain_status=${PIPESTATUS[0]}; ' +
     unsetIdentity +
     'if [ "$chain_status" -eq 0 ]; then chain_after_zero; chain_zero_rc=$?; if [ "$chain_zero_rc" -eq 2 ]; then :; else break; fi; fi; ' +
     `chain_limit=$(${nodeBin} ${usageLimitCli} classify --agent "$chain_agent" <"$chain_mix"); rm -f "$chain_mix"; ` +
@@ -454,7 +471,7 @@ export function buildRetryWrapper(
     'chain_mix=$(mktemp "${TMPDIR:-/tmp}/skillbook-chain.XXXXXX"); ' +
     'chain_attempt_id="${chain_mix##*/}-$chain_slot-$chain_attempt-wait"; ' +
     attemptExport("$chain_attempt_id") +
-    'set -o pipefail; eval "$chain_command" 2>&1 | tee "$chain_mix"; chain_status=${PIPESTATUS[0]}; ' +
+    'set -o pipefail; eval "$chain_env$chain_command" 2>&1 | tee "$chain_mix"; chain_status=${PIPESTATUS[0]}; ' +
     unsetIdentity +
     'if [ "$chain_status" -eq 0 ]; then chain_after_zero; chain_zero_rc=$?; if [ "$chain_zero_rc" -eq 2 ]; then :; else break 2; fi; fi; ' +
     `chain_limit=$(${nodeBin} ${usageLimitCli} classify --agent "$chain_agent" <"$chain_mix"); rm -f "$chain_mix"; ` +
