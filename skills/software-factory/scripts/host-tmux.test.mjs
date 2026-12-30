@@ -23,6 +23,45 @@ ownTempRoot();
 
 const HAS_TMUX = tmuxOnPath(process.env);
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+const PS_MISSING = async () => {
+  const error = new Error("spawn ps ENOENT");
+  error.code = "ENOENT";
+  throw error;
+};
+const PS_FAILING = async () => ({ status: 1, stdout: "", stderr: "ps: cannot read process table" });
+const UNCONFIRMED_PS = [
+  ["ps missing", PS_MISSING],
+  ["ps failing", PS_FAILING],
+];
+
+function fakeTmuxRow({
+  label = "chain #55: dev-flow",
+  worktreePath,
+  windowName = "chain-55-dev-flow",
+  sessionName = tmuxSessionName("55"),
+  paneCommand = "bash",
+  paneTty = "",
+}) {
+  return `@1|${sessionName}|${windowName}|${encodeURIComponent(label)}|${encodeURIComponent(worktreePath)}|%1|100|${paneCommand}|${paneTty}`;
+}
+
+function fakeTmuxWindowRunner(row) {
+  const calls = [];
+  const state = { alive: true };
+  const runner = async (argv) => {
+    calls.push([...argv]);
+    if (argv[0] === "list-windows") {
+      return { status: 0, stdout: state.alive ? `${row}\n` : "", stderr: "" };
+    }
+    if (argv[0] === "send-keys" || argv[0] === "kill-window") {
+      state.alive = false;
+      return { status: 0, stdout: "", stderr: "" };
+    }
+    if (argv[0] === "list-sessions") return { status: 0, stdout: `${tmuxSessionName("55")}\n`, stderr: "" };
+    return { status: 1, stdout: "", stderr: `unexpected tmux ${argv[0]}` };
+  };
+  return { calls, state, runner };
+}
 
 function requireTmux(t) {
   if (HAS_TMUX) return true;
@@ -299,6 +338,198 @@ test("a finished tmux bare-shell window frees its name; an agent or running laun
       }),
     /name_taken/
   );
+});
+
+test("unconfirmed ps on a tmux window blocks it instead of classifying a bare shell, and a confirmed bare shell still frees its name", async (t) => {
+  if (!requireTmux(t)) return;
+  const fx = tmuxFixture(t);
+  const label = "chain #55: dev-flow";
+  const place = await host.openPlace({
+    kind: "launch",
+    label,
+    spec: "55",
+    stage: "dev-flow",
+    worktreePath: fx.worktreePath,
+    deps: fx.deps,
+  });
+  await eventually(
+    async () => (await tmuxWindowInfo(place.placeId, fx.deps))?.foregroundKind === "bare-shell",
+    "the place is a confirmed bare shell"
+  );
+  // A keeper window keeps the detached session and its window-id counter.
+  const keeper = await tmuxExec(
+    ["new-window", "-d", "-t", `=${tmuxSessionName("55")}`, "-n", "keeper", "-c", fx.worktreePath, "-P", "-F", "#{window_id}", "--", "bash"],
+    fx.deps
+  );
+  assert.equal(keeper.status, 0, keeper.stderr);
+  const markerPath = stalledMarkerPath(fx.worktreePath, "55");
+  for (const [what, psRunner] of UNCONFIRMED_PS) {
+    const unconfirmed = { ...fx.deps, psRunner };
+    const info = await tmuxWindowInfo(place.placeId, unconfirmed);
+    assert.equal(info?.foregroundKind, "blocked", `${what}: an unconfirmed window is blocked, not a bare shell`);
+    await assert.rejects(
+      () =>
+        host.openPlace({
+          kind: "launch",
+          label,
+          spec: "55",
+          stage: "dev-flow",
+          worktreePath: fx.worktreePath,
+          deps: { ...unconfirmed, stallResumeCommand: "resume the chain" },
+        }),
+      /name_taken/,
+      `${what}: the window must not be freed`
+    );
+    const marker = JSON.parse(readFileSync(markerPath, "utf8"));
+    assert.equal(marker.stage, "dev-flow");
+    assert.equal(marker.reason, "name_taken: a live tmux window is already named \"chain-55-dev-flow\"");
+    assert.equal(marker.resumeCommand, "resume the chain");
+    assert.ok(await tmuxWindowInfo(place.placeId, fx.deps), `${what}: the window is untouched`);
+  }
+
+  const freed = await host.openPlace({
+    kind: "launch",
+    label,
+    spec: "55",
+    stage: "dev-flow",
+    worktreePath: fx.worktreePath,
+    deps: fx.deps,
+  });
+  assert.notEqual(freed.placeId, place.placeId, "a confirmed bare shell opens a fresh window");
+  assert.equal(await tmuxWindowInfo(place.placeId, fx.deps), null, "the confirmed bare shell was freed");
+  await host.close(freed, fx.deps);
+});
+
+test("a tmux pane with no tty is unconfirmed, blocked, and never freed", async (t) => {
+  if (!requireTmux(t)) return;
+  const fx = tmuxFixture(t);
+  const label = "chain #55: dev-flow";
+  const fake = fakeTmuxWindowRunner(fakeTmuxRow({ label, worktreePath: fx.worktreePath, paneTty: "" }));
+  const deps = {
+    env: fx.env,
+    worktreePath: fx.worktreePath,
+    tmuxRunner: fake.runner,
+    psRunner: async () => assert.fail("ps must not run without a pane tty"),
+    sleepImpl: async () => {},
+    stallResumeCommand: "resume the chain",
+  };
+  const info = await tmuxWindowInfo("@1", deps);
+  assert.equal(info?.foregroundKind, "blocked");
+  await assert.rejects(
+    () =>
+      host.openPlace({
+        kind: "launch",
+        label,
+        spec: "55",
+        stage: "dev-flow",
+        worktreePath: fx.worktreePath,
+        deps,
+      }),
+    /name_taken/
+  );
+  assert.equal(fake.state.alive, true, "the window stays open");
+  assert.equal(fake.calls.some((call) => call[0] === "send-keys" || call[0] === "kill-window"), false);
+  const marker = JSON.parse(readFileSync(stalledMarkerPath(fx.worktreePath, "55"), "utf8"));
+  assert.equal(marker.reason, "name_taken: a live tmux window is already named \"chain-55-dev-flow\"");
+});
+
+test("a shell running a launch script in an unconfirmed tmux window is not freed and gets the hard error and stalled marker", async (t) => {
+  if (!requireTmux(t)) return;
+  const fx = tmuxFixture(t);
+  const label = "chain #55: dev-flow";
+  const place = await host.openPlace({
+    kind: "launch",
+    label,
+    spec: "55",
+    stage: "dev-flow",
+    worktreePath: fx.worktreePath,
+    deps: fx.deps,
+  });
+  await eventually(
+    async () => (await tmuxWindowInfo(place.placeId, fx.deps))?.foregroundKind === "bare-shell",
+    "the place is a bare shell"
+  );
+  const script = join(fx.root, "launch.sh");
+  writeFileSync(script, "read line\nexit 0\n");
+  await host.sendText(place, `exec bash '${script}'\n`, fx.deps);
+  await eventually(
+    async () => (await tmuxWindowInfo(place.placeId, fx.deps))?.foregroundKind === "launch",
+    "the running launch script foreground"
+  );
+
+  for (const [what, psRunner] of UNCONFIRMED_PS) {
+    const unconfirmed = { ...fx.deps, psRunner };
+    const info = await tmuxWindowInfo(place.placeId, unconfirmed);
+    assert.equal(info?.foregroundKind, "blocked", `${what}: the running script is not a bare shell`);
+    await assert.rejects(
+      () =>
+        host.openPlace({
+          kind: "launch",
+          label,
+          spec: "55",
+          stage: "dev-flow",
+          worktreePath: fx.worktreePath,
+          deps: { ...unconfirmed, stallResumeCommand: "resume the chain" },
+        }),
+      /name_taken/,
+      `${what}: the running launch script window must not be freed`
+    );
+    const marker = JSON.parse(readFileSync(stalledMarkerPath(fx.worktreePath, "55"), "utf8"));
+    assert.equal(marker.reason, "name_taken: a live tmux window is already named \"chain-55-dev-flow\"");
+    assert.equal(marker.resumeCommand, "resume the chain");
+    const still = await tmuxWindowInfo(place.placeId, fx.deps);
+    assert.ok(still, `${what}: the window is untouched`);
+    assert.equal(still.foregroundKind, "launch", `${what}: the launch script still runs`);
+  }
+});
+
+test("an unconfirmed tmux window whose pane command names an agent is blocked and the grill route does not deliver into it", async (t) => {
+  if (!requireTmux(t)) return;
+  const fx = tmuxFixture(t);
+  const label = "chain #55: grill-with-spec";
+  const fake = fakeTmuxWindowRunner(
+    fakeTmuxRow({
+      label,
+      worktreePath: fx.worktreePath,
+      windowName: "chain-55-grill-with-spec",
+      paneCommand: "grok",
+      paneTty: "/dev/pts/9",
+    })
+  );
+  const env = {
+    ...fx.env,
+    DEV_ENV_PROVIDER: "xai",
+    DEV_ENV_MODEL_GRILL: "xai/grok-4.7",
+    DEV_ENV_EFFORT_GRILL: DEFAULTS.stages.GRILL.effort,
+  };
+  const deps = {
+    env,
+    worktreePath: fx.worktreePath,
+    tmuxRunner: fake.runner,
+    psRunner: PS_FAILING,
+    sleepImpl: async () => {},
+    stallResumeCommand: "resume the chain",
+  };
+  const info = await tmuxWindowInfo("@1", deps);
+  assert.equal(info?.foregroundKind, "blocked");
+  await assert.rejects(
+    () =>
+      host.openAgent({
+        kind: "grill",
+        spec: "55",
+        stage: "grill-with-spec",
+        label,
+        prompt: "re-enter grill",
+        env,
+        worktreePath: fx.worktreePath,
+        deps,
+      }),
+    /name_taken/
+  );
+  assert.equal(fake.state.alive, true, "the window stays open");
+  assert.equal(fake.calls.some((call) => call[0] === "send-keys"), false, "nothing was delivered into the unconfirmed window");
+  const marker = JSON.parse(readFileSync(stalledMarkerPath(fx.worktreePath, "55"), "utf8"));
+  assert.equal(marker.reason, "name_taken: a live tmux window is already named \"chain-55-grill-with-spec\"");
 });
 
 test("a live agent grill receives the re-entry prompt through the tmux multiplexer host", async (t) => {

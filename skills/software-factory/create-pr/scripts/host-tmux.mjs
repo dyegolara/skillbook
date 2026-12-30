@@ -159,11 +159,14 @@ async function tmuxWindowForeground(row, deps = {}) {
         if (foreground) return { argv: foreground.args.split(/\s+/) };
       }
     } catch {
-      // Fall through to tmux's own command name when ps is unavailable.
+      // ps unavailable: the foreground cannot be confirmed.
     }
   }
+  // pane_current_command alone cannot tell a bare shell from a shell running
+  // a launch script (ADR-0025): mark the pane command unconfirmed so it
+  // classifies as blocked and the window is never freed.
   const command = String(row.paneCurrentCommand ?? "").trim();
-  return { argv: command ? [command] : [] };
+  return { argv: command ? [command] : [], confirmed: false };
 }
 
 /** The current view of one window by id, or null when it is gone. */
