@@ -61,6 +61,32 @@ hosting this one. Skillbook does not name that place after the program that
 opened it (ADR-0022).
 _Avoid_: session, terminal, tab
 
+**Multiplexer host**:
+The program that opens places for a chain, or none when the stage runs
+detached with a log. A multiplexer host is one module behind the host
+contract, and the helpers name none of them (ADR-0032). `SKILLBOOK_HOST`
+picks one; unset, the registry detects it. The environment guide covers each
+environment.
+_Avoid_: backend, driver; bare "host" (copilot-review-smart uses it for a
+different thing).
+
+**Host contract**:
+The operations every multiplexer host fills, listed in
+`HOST_CONTRACT_OPERATIONS` (ADR-0032): `detect`, `detectReason`,
+`installedReason`, `usable`, `validateArgs`, `openPlace`, `sendText`,
+`readPlaceText`, `close`, `findPlaceByLabel`, `listPlaces`, `failedStages`,
+`freeFinishedPlaceName`, `openAgent`, `reachPlace`, `reachGuidance`,
+`operateGuidance`, `placeEnv`, `resultLine`, and `pauseLines`. A multiplexer
+host may add extension operations; adding a multiplexer host is one module
+that fills the listed operations plus one registry entry. Every place record
+and place result carries the multiplexer host's id for the place in `placeId`,
+with no second id field.
+
+**Environment**:
+Where an agent that runs the chain lives: which multiplexer host it has,
+whether a person can see its places, and which tools it may call. The
+environment guide and the preflight describe each one.
+
 **Stub agent**:
 A local program the suite launches in place of a model. It writes a handoff
 file and exits 0. The start line comes from the wrapper, not from the stub.
@@ -105,7 +131,7 @@ _Avoid_: model vendor, engine.
 The API key that authenticates one provider for one docker. The variable
 name lives in `PROVIDER_KEY_VARS` in
 `skills/software-factory/scripts/env-defaults.mjs`. The chain never sends
-the key to kepler-server or to a launched agent.
+the key to the multiplexer host or to a launched agent.
 _Avoid_: api secret, key file.
 
 **Model id**:
@@ -169,8 +195,9 @@ An own skill a chain stage names in order to run one user-invoked referenced ski
 _Avoid_: clone, wrapper, copy, proxy, stage
 
 **Handoff doc**:
-The compacted-conversation document the `handoff` skill writes to the OS
-temp directory; the next chain stage's session reads it by pointer.
+The compacted-conversation document the `handoff` skill writes under
+`.scratch/software-factory/` of the shared worktree; the next chain stage's
+conversation reads it by pointer.
 _Avoid_: handoff file, handoff note.
 
 **Review report**:
@@ -212,40 +239,48 @@ _Avoid_: blocking finding, critical finding.
 
 **Loop pause**:
 The state of a chain while `grill-with-spec` waits on the user over
-decision-forcing findings. On hc, a decision-forcing route delivers the
-re-entry prompt into a live Agent grill place as a new turn, or frees a
-bare-shell grill holder and opens a new interactive grill with the same
-name. The chain resumes when grill-with-spec hands off to dev-flow.
+decision-forcing findings. A multiplexer host that keeps places by name may
+deliver the re-entry prompt into a live Agent grill place as a new turn, or
+free a bare-shell grill holder and open a new interactive grill with the same
+name; on multiplexer hosts where nobody may be attached, the pause also prints
+in the launching conversation with the finding, the handoff path and the exact
+resume command (ADR-0032). The chain resumes when grill-with-spec hands off to
+dev-flow.
 _Avoid_: loop stop, halt.
 
 **Fresh start**:
 `grill-with-spec`'s from-scratch entry: grill the design, `to-spec` and
-publish the spec, then hand off to `dev-flow`. It bootstraps the
-repo/worktree/task ids, so its stage launch passes all three as explicit
-`--repo-id/--worktree-id/--task-id` flags.
+publish the spec, then hand off to `dev-flow`. Its stage launch uses the same
+command as every other launch, with no id flags; the multiplexer host resolves
+what it needs.
 _Avoid_: new chain.
 
 **Re-entry**:
 `grill-with-spec`'s decision-forcing entry, entered from `code-review-loop`:
 grill the decision, write new ADRs, refine the original spec's scope in
 comments — no `to-spec`, no new spec — then hand off to `dev-flow`. Its
-stage launch anchors like every mid-chain launch: no id flags.
+stage launch uses the same command as every other launch, with no id flags;
+the multiplexer host resolves what it needs.
 _Avoid_: resume, decision form.
 
 **Wake**:
-An unread session on the task, opened on the Agent of the Provider slot the
-stage was on when it gave up, carrying that stage's exact resume command. A
-notice on the task, not a stage: it pins no model or effort. The retry wrapper
-actuates it. On hc the wake starts that Agent interactively with the wake prompt
-on the argv (never print mode with an empty prompt) and stays open as a visible
-notice.
-_Avoid_: alert, notification (the wake is a session on the task, not a ping).
+A notice the retry wrapper actuates when a stage gives up: it opens on the
+Agent of the Provider slot the stage was on, carrying that stage's exact
+resume command. It is not a stage and pins no model or effort. On a
+multiplexer host with interactive places, the wake starts that Agent
+interactively with the wake prompt on the argv (never print mode with an empty
+prompt) and stays open as a visible notice; on multiplexer hosts where nobody
+may be attached, it also prints in the launching conversation with the resume
+command (ADR-0032). How each multiplexer host shows the wake is in the
+environment guide and the multiplexer host's own notes.
+_Avoid_: alert, notification (the wake is a notice, not a ping).
 
 **Finished place**:
-An hc terminal whose stage has ended and whose foreground is a bare shell with
-no agent and no running launch script. The hc host may send `exit`, wait until
-the terminal is finished, and reuse its name for the next launch of that stage
-(ADR-0025). An agent or running launch script is not a finished place.
+A place whose stage has ended and whose foreground is a bare shell with
+no agent and no running launch script. A multiplexer host that keeps places
+by name may send `exit`, wait until the place is finished, and reuse its name
+for the next launch of that stage (ADR-0025, ADR-0032). An agent or running
+launch script is not a finished place.
 _Avoid_: stale tab, empty session.
 
 **Usage-limit wait**:

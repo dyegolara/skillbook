@@ -12,6 +12,10 @@ import {
   verifySoftwareFactoryPack,
 } from "./verify-software-factory.mjs";
 import { DEFAULTS, LAUNCH_STAGES } from "../skills/software-factory/scripts/env-defaults.mjs";
+import {
+  renderClaudeCodeSettings,
+  renderPermissionsTable,
+} from "../skills/software-factory/scripts/permissions.mjs";
 
 // The five chain skills and the env-defaults stage key each one documents. The
 // fixture's pin values are read from the defaults module — no pin literals.
@@ -67,8 +71,23 @@ const helper = [
 ].join("\n");
 
 const grillHelper = [
-  'import { keplerAdapterId } from "./launch-stage.mjs";',
-  'import { resolveEffort, resolveModel, resolveProviderSlots } from "./env-defaults.mjs";',
+  'import { chooseHost } from "./host-registry.mjs";',
+  "",
+  "export async function openGrillSession({ spec, prompt, flags, deps = {} }) {",
+  "  const host = await chooseHost(deps);",
+  '  return host.openAgent({ kind: "grill", spec, prompt, flags, deps });',
+  "}",
+  "",
+].join("\n");
+
+const keplerHostHelper = [
+  "export const KEPLER_ADAPTERS = { pi: \"pi\" };",
+  "",
+  "export function keplerAdapterId(agent, consequence) {",
+  "  const adapterId = KEPLER_ADAPTERS[agent];",
+  "  if (adapterId === undefined) throw new Error(`${agent} has no Kepler adapter — ${consequence}`);",
+  "  return adapterId;",
+  "}",
   "",
   "export function grillPin(env = process.env) {",
   '  const slot = resolveProviderSlots("GRILL", env)[0];',
@@ -147,6 +166,92 @@ const DRIFTED_HANDOFF_RULES = HANDOFF_RULES.replace(
   "Every stage shares one worktree."
 );
 
+const WHERE_YOU_RUN_SECTION = [
+  "## Where you run",
+  "",
+  "This stage runs in whatever environment the chain was started in, and the installed pack carries only this skill text and its scripts. Before the first launch, run the preflight from the shared worktree; it prints the detected environment and multiplexer host, why it was chosen, how a person reaches the stage there, the filled Provider slots and Agent binaries, the packs the chain calls, the chain files folder, the issue tracker check, and the permissions table plus the Claude Code settings block:",
+  "",
+  "```bash",
+  'node "<skill-dir>/scripts/preflight.mjs" [spec]',
+  "```",
+  "",
+  "The long form — one section per environment, the pack install commands, the minimum variables and the permissions table — is the environment guide in the skillbook repo at `skills/software-factory/docs/environments.md`.",
+].join("\n");
+
+const ENVIRONMENT_HEADINGS = [
+  "hc on a dev-server",
+  "Kepler",
+  "tmux only",
+  "No multiplexer (CI or a cloud container)",
+];
+
+function environmentSection(title) {
+  return [
+    `## ${title}`,
+    "",
+    "### Starting the chain",
+    "",
+    "Start from the shared worktree.",
+    "",
+    "### Seeing the stages",
+    "",
+    "Run `node status-view.mjs <spec>` or open the status place.",
+    "",
+    "### Answering a pause",
+    "",
+    "The pause prints in the launching conversation or opens a place.",
+    "",
+    "### What does not exist there",
+    "",
+    "Not every operation exists in every environment.",
+    "",
+  ].join("\n");
+}
+
+function environmentGuideText() {
+  return [
+    "# Environments",
+    "",
+    ...ENVIRONMENT_HEADINGS.map(environmentSection),
+    "## Adding a multiplexer host",
+    "",
+    "Adding a multiplexer host is one module behind the host contract plus one registry entry, and the conformance test runs against every registered multiplexer host.",
+    "",
+    "## Packs and variables",
+    "",
+    "Install the three packs:",
+    "",
+    "```bash",
+    "npx skills@latest add dyegolara/skillbook -g -a <agent> -s '*' -y",
+    "npx skills@latest add mattpocock/skills -g -a <agent> -s '*' -y",
+    "npx skills@latest add caldoai/skills -g -a <agent> -s '*' -y",
+    "```",
+    "",
+    "Replace `<agent>` with the skills CLI agent id.",
+    "",
+    "Minimum variables: `DEV_ENV_PROVIDER`, `DEV_ENV_MODEL_<STAGE>`, plus `DEV_ENV_PROVIDER_FALLBACK_1` and `DEV_ENV_PROVIDER_FALLBACK_2`. There is no default Provider.",
+    "",
+    "## Preflight and multiplexer hosts",
+    "",
+    'Run `node "<skill-dir>/scripts/preflight.mjs" [spec]` before the first launch.',
+    "",
+    "`SKILLBOOK_HOST` forces a multiplexer host. Detection order: hc when its terminal variable names a live terminal; tmux when the process runs inside a tmux session; Kepler when its data directory is readable; tmux when only the binary is on PATH; none.",
+    "",
+    "Chain files live under `.scratch/software-factory/`. An ephemeral container loses the shared worktree as well unless the worktree or branch is pushed. tmux sessions are named `skillbook-chain-<spec>`; attach with `tmux attach -t skillbook-chain-<spec>`.",
+    "",
+    "## Permissions",
+    "",
+    "Generated from `skills/software-factory/scripts/permissions.mjs` with `renderPermissionsTable()` and `renderClaudeCodeSettings()`.",
+    "",
+    renderPermissionsTable(),
+    "",
+    "```json",
+    renderClaudeCodeSettings(),
+    "```",
+    "",
+  ].join("\n");
+}
+
 // ADR-0006's documented pin rows and the pack README's chain-map rows share
 // one stage set: the defaults module's LAUNCH_STAGES map plus the grill stage
 // (not a launch stage). Only the row spellings differ — ADR-0006 says
@@ -201,26 +306,38 @@ const CHAIN_MAP_ROWS = {
   "grill-with-spec": {
     label: "Grill and spec",
     skill: "`grill-with-spec`",
-    harness: "Kepler (interactive)",
+    harness: "Provider's Agent (interactive place)",
   },
   "untangle-with-spec": {
     label: "Untangle and first Block",
     skill: "`untangle-with-spec`",
-    harness: "Kepler (interactive)",
+    harness: "Provider's Agent (interactive place)",
   },
-  "dev-flow": { label: "Tickets", skill: "`dev-flow`", harness: "pi (Kepler terminal)" },
+  "dev-flow": {
+    label: "Tickets",
+    skill: "`dev-flow`",
+    harness: "Provider's Agent (place opened by the multiplexer host)",
+  },
   "implement-spec": {
     label: "Implement",
     skill: "`implement-spec` (referenced)",
-    harness: "pi (Kepler terminal)",
+    harness: "Provider's Agent (place opened by the multiplexer host)",
   },
   "code-review-loop": {
     label: "Review",
     skill: "`code-review-loop`",
-    harness: "pi (Kepler terminal)",
+    harness: "Provider's Agent (place opened by the multiplexer host)",
   },
-  "create-pr": { label: "PR", skill: "`create-pr`", harness: "pi (Kepler terminal)" },
-  "babysit-pr": { label: "Babysit PR", skill: "`babysit-pr`", harness: "pi (Kepler terminal)" },
+  "create-pr": {
+    label: "PR",
+    skill: "`create-pr`",
+    harness: "Provider's Agent (place opened by the multiplexer host)",
+  },
+  "babysit-pr": {
+    label: "Babysit PR",
+    skill: "`babysit-pr`",
+    harness: "Provider's Agent (place opened by the multiplexer host)",
+  },
 };
 
 function chainMapRows() {
@@ -243,7 +360,7 @@ const packReadme = [
   "",
   "Later code-review-loop rounds reuse the existing reviewer coordinator",
   "([ADR-0024](../../docs/adr/0024-reuse-one-reviewer-conversation-across-review-rounds.md)).",
-  "The helper delivers into the existing reviewer terminal or hc place on those rounds.",
+  "The helper delivers into the existing reviewer place on those rounds.",
   "Round 1 reviews the whole branch; later rounds check open findings and the",
   "delta since the last reviewed HEAD. Follow-up findings use the follow-up label;",
   "three consecutive rounds with no progress report the stall.",
@@ -277,6 +394,18 @@ const AGENT_COMMANDS_SOURCE = readFileSync(
   new URL("../skills/software-factory/scripts/agent-commands.mjs", import.meta.url),
   "utf8"
 );
+const REGISTRY_SOURCE = readFileSync(
+  new URL("../skills/software-factory/scripts/host-registry.mjs", import.meta.url),
+  "utf8"
+);
+
+function registryHostModulesFromText(text) {
+  const files = new Set();
+  for (const match of String(text).matchAll(/from\s+["']\.\/(host-[a-z0-9-]+\.mjs)["']/gi)) {
+    files.add(match[1]);
+  }
+  return [...files];
+}
 
 const SKILL_LAUNCHES = {
   "grill-with-spec": ["dev-flow"],
@@ -344,7 +473,7 @@ function reviewReuseProse(name) {
     "open, fixed, and dropped",
     "reviewer conversation is gone",
     "review-*.md",
-    "host-none.mjs",
+    "no-multiplexer host",
     "last reviewed HEAD",
     "labelled `follow-up`",
     "Round 1",
@@ -397,9 +526,9 @@ function ponytailProse(name) {
   return "";
 }
 
-// The Fresh start's decided launch shape: the triple the status snippet echoed
-// rides the three explicit id flags (the fifth decision, item 2).
-const FRESH_START_FLAGS = "--repo-id <repoId> --worktree-id <worktreeId> --task-id <taskId>";
+// The Fresh start's decided launch shape: one three-positional command with no
+// id flags. The old flags remain accepted by the helpers on the command line.
+const LEGACY_ID_FLAGS = "--repo-id <repoId> --worktree-id <worktreeId> --task-id <taskId>";
 
 const readme = [
   "# Skillbook",
@@ -481,11 +610,12 @@ function skillFrontmatter(name, overrides = {}) {
 }
 
 function skillContent(name, overrides = {}) {
-  const { body, omitHandoffRules, ...frontmatterOverrides } = overrides;
+  const { body, omitHandoffRules, omitWhereYouRun, whereYouRun, ...frontmatterOverrides } = overrides;
   const content = body ?? defaultSkillBody(name);
   const carriesHandoff = ["dev-flow", "code-review-loop", "babysit-pr", "create-pr"].includes(name) && !omitHandoffRules;
   const handoff = carriesHandoff ? `\n${HANDOFF_RULES}` : "";
-  return `${skillFrontmatter(name, frontmatterOverrides)}\n${content}${handoff}`;
+  const whereYouRunSection = omitWhereYouRun ? "" : `${whereYouRun ?? WHERE_YOU_RUN_SECTION}\n\n`;
+  return `${skillFrontmatter(name, frontmatterOverrides)}\n${whereYouRunSection}${whereYouRunSection ? "## Stage\n\n" : ""}${content}${handoff}`;
 }
 
 function defaultSkillBody(name, { includeGrillRoute = true } = {}) {
@@ -499,17 +629,13 @@ function defaultSkillBody(name, { includeGrillRoute = true } = {}) {
       ? "The terminal stage launches nothing.\n"
       : stages
           .map((stage) => {
-            const flags =
-              (name === "grill-with-spec" || name === "untangle-with-spec") && stage === "dev-flow"
-                ? ` ${FRESH_START_FLAGS}`
-                : "";
             const ponytailLaunch =
               stage === "implement-spec" ? IMPLEMENT_SPEC_PONYTAIL_LAUNCH : "";
             return [
               `Launch ${stage}:`,
               "",
               "```bash",
-              `node "<skill-dir>/scripts/launch-stage.mjs" ${stage} <spec> 'Run the ${stage} skill: read ${stage}/SKILL.md and follow it.${ponytailLaunch}'${flags}`,
+              `node "<skill-dir>/scripts/launch-stage.mjs" ${stage} <spec> 'Run the ${stage} skill: read ${stage}/SKILL.md and follow it.${ponytailLaunch}'`,
               "```",
               "",
             ].join("\n");
@@ -573,6 +699,9 @@ function makeRepo({
   defaultsText = DEFAULTS_SOURCE,
   omitAgentCommands = false,
   agentCommandsText = AGENT_COMMANDS_SOURCE,
+  registryText = REGISTRY_SOURCE,
+  hostModules = {},
+  hostKeplerText = keplerHostHelper,
   omitGrillHelper = false,
   grillHelperText = grillHelper,
   omitWakeHelper = false,
@@ -582,6 +711,9 @@ function makeRepo({
   adrText = adr,
   packReadmeText = packReadme,
   omitHandoffRules = null,
+  omitGuide = false,
+  guideText = environmentGuideText(),
+  glossaryText = "# Glossary\n\nA multiplexer host is one module behind the host contract.\n",
 } = {}) {
   const root = mkdtempSync(join(tmpdir(), "software-factory-verify-"));
   roots.push(root);
@@ -621,6 +753,8 @@ function makeRepo({
     write(root, "docs/adr/0024-reuse-one-reviewer-conversation-across-review-rounds.md", ADR_0024_REVIEW_REUSE);
   }
   if (!skipPackReadme) write(root, "skills/software-factory/README.md", packReadmeText);
+  if (!omitGuide) write(root, "skills/software-factory/docs/environments.md", guideText);
+  write(root, "GLOSSARY.md", glossaryText);
   write(
     root,
     ".claude-plugin/plugin.json",
@@ -639,12 +773,19 @@ function makeRepo({
 
   function writePackagedHelpers(repoRoot, dir, { prStatus = false, listShortcuts = false } = {}) {
     const bytes = {
+      ...hostModules,
       "launch-stage.mjs": omitHelper ? null : helperText,
       "open-wake-session.mjs": omitWakeHelper ? null : wakeHelperText,
+      "host-registry.mjs": registryText,
+      "host-kepler.mjs": hostKeplerText,
       "env-defaults.mjs": omitDefaults ? null : defaultsText,
       "agent-commands.mjs": omitAgentCommands ? null : agentCommandsText,
     };
-    for (const name of PACKAGED_HELPERS) {
+    for (const name of new Set([
+      ...PACKAGED_HELPERS,
+      ...registryHostModulesFromText(registryText),
+      ...Object.keys(hostModules),
+    ])) {
       if (Object.hasOwn(bytes, name)) {
         if (bytes[name] === null) continue;
         write(repoRoot, `${dir}/${name}`, bytes[name]);
@@ -803,7 +944,7 @@ test("rejects a packaged /ws place-text reader that drifts from its shared sourc
   ]);
 });
 
-test("rejects a skill packaging the Kepler host module without its /ws place-text reader", () => {
+test("rejects a skill packaging the Kepler multiplexer host module without its /ws place-text reader", () => {
   const pack = makeRepo();
   rmSync(join(pack, "dev-flow/scripts/kepler-ws-place-text.mjs"), { force: true });
   assert.ok(
@@ -1285,26 +1426,36 @@ test("rejects a grill helper that still carries the GRILL_PIN literal table", ()
   );
 });
 
-test("rejects a grill helper that does not import env-defaults", () => {
-  const importLine =
-    'import { resolveEffort, resolveModel, resolveProviderSlots } from "./env-defaults.mjs";\n\n';
+test("rejects a grill helper that does not import the multiplexer host registry", () => {
+  const importLine = 'import { chooseHost } from "./host-registry.mjs";\n';
   const problems = verify(makeRepo({ grillHelperText: grillHelper.replace(importLine, "") }));
   assert.ok(
     problems.some((problem) =>
+      problem.includes("skills/software-factory/scripts/open-grill-session.mjs: does not import the multiplexer host registry")
+    )
+  );
+});
+
+test("rejects a grill helper that does not delegate to the host contract", () => {
+  const problems = verify(
+    makeRepo({ grillHelperText: grillHelper.replace("host.openAgent", "host.open") })
+  );
+  assert.ok(
+    problems.some((problem) =>
       problem.includes(
-        "skills/software-factory/scripts/open-grill-session.mjs: does not import skills/software-factory/scripts/env-defaults.mjs"
+        "skills/software-factory/scripts/open-grill-session.mjs: does not delegate the grill to the host contract"
       )
     )
   );
 });
 
-test("rejects a grill helper that does not import the launch helper's adapter check", () => {
-  const importLine = 'import { keplerAdapterId } from "./launch-stage.mjs";\n';
-  const problems = verify(makeRepo({ grillHelperText: grillHelper.replace(importLine, "") }));
+test("rejects a grill helper that names a multiplexer host module directly", () => {
+  const direct = `import { deliver } from "./host-hc.mjs";\n${grillHelper}`;
+  const problems = verify(makeRepo({ grillHelperText: direct }));
   assert.ok(
     problems.some((problem) =>
       problem.includes(
-        "skills/software-factory/scripts/open-grill-session.mjs: does not import the launch helper's keplerAdapterId check"
+        "skills/software-factory/scripts/open-grill-session.mjs: names a multiplexer host module directly instead of the registry"
       )
     )
   );
@@ -1351,36 +1502,44 @@ test("rejects a wake helper that does not parse the give-up outcome", () => {
   ]);
 });
 
-test("rejects a grill helper whose grillPin resolver cannot be read", () => {
-  const problems = verify(makeRepo({ grillHelperText: "export function nothing() {}\n" }));
+test("rejects a multiplexer host module whose grillPin resolver cannot be read", () => {
+  const problems = verify(
+    makeRepo({
+      hostKeplerText: keplerHostHelper.replace(/export function grillPin[\s\S]*$/, "export function nothing() {}\n"),
+    })
+  );
   assert.ok(
     problems.some((problem) =>
-      problem.includes("skills/software-factory/scripts/open-grill-session.mjs: missing the grillPin resolver")
+      problem.includes("skills/software-factory/scripts/host-kepler.mjs: missing the grillPin resolver")
     )
   );
 });
 
-test("rejects a grillPin resolver that does not hand the launch helper's check the slot's Agent", () => {
+test("rejects a multiplexer host grillPin resolver that does not hand the adapter check the slot's Agent", () => {
   const problems = verify(
-    makeRepo({ grillHelperText: grillHelper.replace("keplerAdapterId(slot.agent,", 'keplerAdapterId("pi",') })
+    makeRepo({
+      hostKeplerText: keplerHostHelper.replace("keplerAdapterId(slot.agent,", 'keplerAdapterId("pi",'),
+    })
   );
   assert.ok(
     problems.some((problem) =>
       problem.includes(
-        "skills/software-factory/scripts/open-grill-session.mjs: grillPin does not hand the adapter check the slot's Agent"
+        "skills/software-factory/scripts/host-kepler.mjs: grillPin does not hand the adapter check the slot's Agent"
       )
     )
   );
 });
 
-test("rejects a grillPin resolver that carries a literal adapter table", () => {
-  const literal = '"the grill cannot open a session on the " + slot.provider + " Provider"';
+test("rejects a multiplexer host grillPin resolver that carries a literal adapter table", () => {
+  const literal = 'keplerAdapterId(slot.agent, "the grill cannot open a session on the " + slot.provider + " Provider")';
   const problems = verify(
-    makeRepo({ grillHelperText: grillHelper.replace(`keplerAdapterId(slot.agent, ${literal})`, '"opencode"') })
+    makeRepo({
+      hostKeplerText: keplerHostHelper.replace(literal, '"opencode"'),
+    })
   );
   assert.ok(
     problems.some((problem) =>
-      problem.includes("skills/software-factory/scripts/open-grill-session.mjs: grillPin carries a literal adapter table")
+      problem.includes("skills/software-factory/scripts/host-kepler.mjs: grillPin carries a literal adapter table")
     )
   );
 });
@@ -1536,25 +1695,11 @@ test("accepts the three-position form followed by id flags", () => {
   assert.deepEqual(problems, []);
 });
 
-test("accepts the decided Fresh start launch shape with the echoed id triple", () => {
+test("accepts the Fresh start launch shape without id flags", () => {
   const decided = [
     "Launch dev-flow:",
     "",
     "```bash",
-    `node "<skill-dir>/scripts/launch-stage.mjs" dev-flow <spec> 'Run the dev-flow skill.' ${FRESH_START_FLAGS}`,
-    "```",
-    "",
-  ].join("\n");
-  const body = `${ponytailProse("grill-with-spec")}${decided}\n## Handoff rules\n\nThe chain's rules apply:\n\n${RUNNING_CONVERSATION_RULES}\n`;
-  assert.deepEqual(verify(makeRepo({ skillOverrides: { "grill-with-spec": { body } } })), []);
-});
-
-test("accepts a Fresh start fence when any dev-flow launch carries the id flags", () => {
-  const decided = [
-    "When the status step echoes CHAIN-IDS, run the flagged command. When it prints no triple, run the three-positional command.",
-    "",
-    "```bash",
-    `node "<skill-dir>/scripts/launch-stage.mjs" dev-flow <spec> 'Run the dev-flow skill.' ${FRESH_START_FLAGS}`,
     `node "<skill-dir>/scripts/launch-stage.mjs" dev-flow <spec> 'Run the dev-flow skill.'`,
     "```",
     "",
@@ -1563,93 +1708,15 @@ test("accepts a Fresh start fence when any dev-flow launch carries the id flags"
   assert.deepEqual(verify(makeRepo({ skillOverrides: { "grill-with-spec": { body } } })), []);
 });
 
-test("rejects a Fresh start launch snippet missing the repo-id flag", () => {
-  const problems = verify(
-    makeRepo({
-      skillOverrides: {
-        "grill-with-spec": {
-          body: defaultSkillBody("grill-with-spec").replace("--repo-id <repoId> ", ""),
-        },
-      },
-    })
-  );
-  assert.ok(
-    problems.some((problem) => problem.includes("Fresh start launch snippet lacks the explicit --repo-id"))
-  );
-});
-
-test("rejects a Fresh start launch snippet missing the worktree-id flag", () => {
-  const problems = verify(
-    makeRepo({
-      skillOverrides: {
-        "grill-with-spec": {
-          body: defaultSkillBody("grill-with-spec").replace("--worktree-id <worktreeId> ", ""),
-        },
-      },
-    })
-  );
-  assert.ok(
-    problems.some((problem) =>
-      problem.includes("Fresh start launch snippet lacks the explicit --worktree-id")
-    )
-  );
-});
-
-test("rejects a Fresh start launch snippet missing the task-id flag", () => {
-  const problems = verify(
-    makeRepo({
-      skillOverrides: {
-        "grill-with-spec": {
-          body: defaultSkillBody("grill-with-spec").replace(" --task-id <taskId>", ""),
-        },
-      },
-    })
-  );
-  assert.ok(
-    problems.some((problem) => problem.includes("Fresh start launch snippet lacks the explicit --task-id"))
-  );
-});
-
-test("does not count Fresh start id flags that appear only in comments", () => {
-  const body = [
-    '# node "<skill-dir>/scripts/launch-stage.mjs" dev-flow <spec> \'Run the dev-flow skill.\' --repo-id <repoId> --worktree-id <worktreeId> --task-id <taskId>',
-    "Launch dev-flow:",
-    "",
+test("accepts legacy id flags on a launch command without requiring them", () => {
+  const decided = [
     "```bash",
-    'node "<skill-dir>/scripts/launch-stage.mjs" dev-flow <spec> \'Run the dev-flow skill.\'',
+    `node "<skill-dir>/scripts/launch-stage.mjs" dev-flow <spec> 'Run the dev-flow skill.' ${LEGACY_ID_FLAGS}`,
     "```",
     "",
   ].join("\n");
-  const problems = verify(makeRepo({ skillOverrides: { "grill-with-spec": { body } } }));
-  for (const flag of ["--repo-id", "--worktree-id", "--task-id"]) {
-    assert.ok(problems.some((problem) => problem.includes(`lacks the explicit ${flag} or its value`)));
-  }
-});
-
-test("rejects a Fresh start id flag with no following value", () => {
-  const body = [
-    "Launch dev-flow:",
-    "",
-    "```bash",
-    'node "<skill-dir>/scripts/launch-stage.mjs" dev-flow <spec> \'Run the dev-flow skill.\' --repo-id --worktree-id w --task-id t',
-    "```",
-    "",
-  ].join("\n");
-  const problems = verify(makeRepo({ skillOverrides: { "grill-with-spec": { body } } }));
-  assert.ok(problems.some((problem) => problem.includes("lacks the explicit --repo-id or its value")));
-});
-
-test("rejects an empty Fresh start id flag value", () => {
-  const body = [
-    "Launch dev-flow:",
-    "",
-    "```bash",
-    'node "<skill-dir>/scripts/launch-stage.mjs" dev-flow <spec> \'Run the dev-flow skill.\' --repo-id "" --worktree-id w --task-id t',
-    "```",
-    "",
-  ].join("\n");
-  const problems = verify(makeRepo({ skillOverrides: { "grill-with-spec": { body } } }));
-  assert.ok(problems.some((problem) => problem.includes("lacks the explicit --repo-id or its value")));
+  const body = `${ponytailProse("grill-with-spec")}${decided}\n## Handoff rules\n\nThe chain's rules apply:\n\n${RUNNING_CONVERSATION_RULES}\n`;
+  assert.deepEqual(verify(makeRepo({ skillOverrides: { "grill-with-spec": { body } } })), []);
 });
 
 test("accepts a mid-chain launch in grill-with-spec without the id flags", () => {
@@ -1955,18 +2022,25 @@ test("names the next conversation a conversation in the stage instructions", () 
   const reviewLoop = read("code-review-loop");
   assert.match(reviewLoop, /end of the implement-spec\s+(conversation|place)\b/);
   assert.doesNotMatch(reviewLoop, /implement-spec session\b/);
-  assert.match(reviewLoop, /opens the grilling\s+(conversation|place)\s+on the task/);
-  assert.doesNotMatch(reviewLoop, /opens the grilling session\b/);
+  assert.match(reviewLoop, /opens the grilling\s+(conversation|place)\b/);
+  assert.doesNotMatch(reviewLoop, /opens the grilling\s+(conversation|place)\s+on the task/);
+  assert.doesNotMatch(reviewLoop, /lands `unread` on the maintainer's/);
+  assert.doesNotMatch(reviewLoop, /cannot reach the API/);
+  assert.doesNotMatch(read("grill-with-spec"), /anchors on the live/);
 
   const createPr = read("create-pr");
   assert.match(createPr, /The babysit-pr\s+(conversation|place)\s+owns the PR/);
   assert.doesNotMatch(createPr, /The babysit-pr session\b/);
 
   // The wake mechanic and the stages' own-run sentences keep the session word.
-  assert.match(reviewLoop, /fresh grilling session lands `unread` on the maintainer's/);
   assert.match(devFlow, /runs headless as a\s+session on the Agent of the\s+Provider slot/);
   assert.match(reviewLoop, /runs headless as a\s+session on the Agent of the\s+Provider slot/);
   assert.match(createPr, /runs headless as a\s+session on the Agent of the\s+Provider slot/);
+
+  const glossary = readFileSync(join(packDir, "../../GLOSSARY.md"), "utf8");
+  const wakeEntry = /\*\*Wake\*\*:([\s\S]*?)(?=\n\*\*)/.exec(glossary)?.[1] ?? "";
+  assert.ok(wakeEntry.length > 0, "the glossary has a Wake entry");
+  assert.doesNotMatch(wakeEntry, /unread|on the task/i);
 });
 
 test("dev-flow's implement-spec launch prompt points at the spec's fix tickets", () => {
@@ -2408,9 +2482,9 @@ test("rejects a worktree agent-session listing for standalone id resolution", ()
 
 test("rejects a fresh-spelling worktree conversation listing", () => {
   for (const sentence of [
-    "Enumerate the conversations in this worktree through the host CLI before launching the next stage.",
+    "Enumerate the conversations in this worktree through the multiplexer host CLI before launching the next stage.",
     "In this worktree, list the conversations before launching the next stage.",
-    "The worktree conversations are listed by the host before the next stage starts.",
+    "The worktree conversations are listed by the multiplexer host before the next stage starts.",
   ]) {
     const problems = verify(
       makeRepo({
@@ -2457,7 +2531,7 @@ test("rejects taking the first listed conversation in a fresh spelling", () => {
   for (const sentence of [
     "Take the first listed conversation on the worktree as the next stage.",
     "Of the conversations in the folder, pick the earliest one as the next stage.",
-    "Choose the earliest session returned by the host.",
+    "Choose the earliest session returned by the multiplexer host.",
     "Use the first agent session on the worktree to continue.",
     "Take the first one of the listed conversations.",
     "Select the oldest conversation in the folder.",
@@ -2837,8 +2911,8 @@ test("accepts wake and own-run prose that uses session and terminal words", () =
     defaultSkillBody("dev-flow"),
     "The helper creates, on the task, a session on that Provider slot's Agent, labels it `chain #<spec>: grill-with-spec`, pins its model and effort, and sends the re-entry prompt — so a fresh grilling session lands `unread` on the maintainer's task.",
     "The re-entry prompt tells that session to read grill-with-spec/SKILL.md and follow the Re-entry section.",
-    "It runs headless as a session on the Agent of the Provider slot it launches with — the first filled slot — launched by the pack helper into a visible Kepler terminal from the shared worktree; if an early failure steps to a later filled slot, it runs as that slot's Agent.",
-    "Run this stage as a Kepler session — rich input and output are the point.",
+    "It runs headless as a session on the Agent of the Provider slot it launches with — the first filled slot — launched by the pack helper into a visible place the multiplexer host opens from the shared worktree; if an early failure steps to a later filled slot, it runs as that slot's Agent.",
+    "Run this stage interactively in a place the multiplexer host opens — rich input and output are the point.",
     "Sub-agents run headless inside their stage's terminal, on the Agent of the slot their stage launched with and carrying that slot's pin — one terminal per stage, none per sub-agent.",
   ].join("\n");
   assert.deepEqual(
@@ -3158,6 +3232,376 @@ test("rejects a babysit-pr whose launch prompt drops a stage SKILL.md read even 
       `${missing} was not reported alone`
     );
   }
+});
+
+test("rejects a multiplexer name in a helper outside its multiplexer host module", () => {
+  const problems = verify(
+    makeRepo({ helperText: `${helper}\nexport const hostName = "tmux";\n` })
+  );
+  assert.ok(
+    problems.some(
+      (problem) =>
+        problem.includes("skills/software-factory/scripts/launch-stage.mjs: names a multiplexer host") &&
+        problem.includes("tmux")
+    ),
+    problems.join("\n")
+  );
+});
+
+test("rejects a multiplexer name in a stage skill", () => {
+  const problems = verify(
+    makeRepo({
+      skillOverrides: {
+        "dev-flow": {
+          body: [defaultSkillBody("dev-flow"), "The stage can also run under Kepler."].join("\n"),
+        },
+      },
+    })
+  );
+  assert.ok(
+    problems.some(
+      (problem) =>
+        problem.includes("skills/software-factory/dev-flow/SKILL.md: names a multiplexer host") &&
+        problem.includes("Kepler")
+    ),
+    problems.join("\n")
+  );
+});
+
+test("rejects the no-multiplexer host module filename in a stage skill", () => {
+  const problems = verify(
+    makeRepo({
+      skillOverrides: {
+        "dev-flow": {
+          body: [
+            defaultSkillBody("dev-flow"),
+            "The `host-none.mjs` module still starts a new conversation each launch.",
+          ].join("\n"),
+        },
+      },
+    })
+  );
+  assert.ok(
+    problems.some(
+      (problem) =>
+        problem.includes(
+          'skills/software-factory/dev-flow/SKILL.md: names the no-multiplexer host module ("host-none.mjs")'
+        )
+    ),
+    problems.join("\n")
+  );
+});
+
+test("rejects the no-multiplexer host module filename in a helper outside its module and registry", () => {
+  const problems = verify(
+    makeRepo({ helperText: `${helper}\nexport const noneModule = "host-none.mjs";\n` })
+  );
+  assert.ok(
+    problems.some(
+      (problem) =>
+        problem.includes(
+          'skills/software-factory/scripts/launch-stage.mjs: names the no-multiplexer host module ("host-none.mjs")'
+        )
+    ),
+    problems.join("\n")
+  );
+});
+
+test("allows the no-multiplexer host module filename in its module, the registry, the guide and the tests", () => {
+  const pack = makeRepo({
+    guideText: `${environmentGuideText()}\nThe \`host-none.mjs\` module is the no-multiplexer host.\n`,
+    hostModules: {
+      "host-none.mjs": "// host-none.mjs — the no-multiplexer host\nexport const host = {};\n",
+    },
+  });
+  writeFileSync(join(pack, "scripts", "host-none.test.mjs"), '// host-none.mjs\n');
+  assert.deepEqual(verify(pack), []);
+});
+
+test("allows the bare word none in a stage skill without treating it as a multiplexer host name", () => {
+  const problems = verify(
+    makeRepo({
+      skillOverrides: {
+        "dev-flow": {
+          body: [
+            defaultSkillBody("dev-flow"),
+            "One terminal per stage, none per sub-agent.",
+          ].join("\n"),
+        },
+      },
+    })
+  );
+  assert.deepEqual(problems, []);
+});
+
+test("scans a multiplexer host name added by one registry import without editing a verifier list", () => {
+  const registryText = `${REGISTRY_SOURCE}\nimport { host as extraHost } from "./host-extra.mjs";\n`;
+  const problems = verify(
+    makeRepo({
+      registryText,
+      helperText: `${helper}\nexport const hostName = "extra";\n`,
+    })
+  );
+  assert.ok(
+    problems.some(
+      (problem) =>
+        problem.includes("skills/software-factory/scripts/launch-stage.mjs: names a multiplexer host") &&
+        problem.includes("extra")
+    ),
+    problems.join("\n")
+  );
+});
+
+test("detects a registry-added multiplexer host imported with a default and named bindings", () => {
+  const registryText = `${REGISTRY_SOURCE}\nimport extraDefault, { host as extraHost } from "./host-extra.mjs";\n`;
+  const problems = verify(
+    makeRepo({
+      registryText,
+      helperText: `${helper}\nexport const hostName = "extra";\n`,
+    })
+  );
+  assert.ok(
+    problems.some(
+      (problem) =>
+        problem.includes("skills/software-factory/scripts/launch-stage.mjs: names a multiplexer host") &&
+        problem.includes("extra")
+    ),
+    problems.join("\n")
+  );
+});
+
+test("derives a multiplexer host name from its registry import filename, not multiplexer host module source", () => {
+  const registryText = `${REGISTRY_SOURCE}\nimport { host as extraHost } from "./host-extra.mjs";\n`;
+  for (const { decoy, decoyName } of [
+    { decoy: '// name: "commentExtra"', decoyName: "commentExtra" },
+    { decoy: 'export const other = { name: "objectExtra" };', decoyName: "objectExtra" },
+  ]) {
+    const hostModules = {
+      "host-extra.mjs": `${decoy}\nimport { id } from "./extra-ids.mjs";\nexport const host = { name: "extra", id };\n`,
+      "extra-ids.mjs": "export const id = 1;\n",
+    };
+    const problems = verify(
+      makeRepo({
+        registryText,
+        hostModules,
+        helperText: `${helper}\nexport const decoy = "${decoyName}";\n`,
+      })
+    );
+    assert.deepEqual(problems, [], decoyName);
+  }
+});
+
+test("checks a registry-added multiplexer host module is packaged in every stage skill", () => {
+  const registryText = `${REGISTRY_SOURCE}\nimport { host as extraHost } from "./host-extra.mjs";\n`;
+  const pack = makeRepo({ registryText });
+  rmSync(join(pack, "dev-flow/scripts/host-extra.mjs"), { force: true });
+  assert.ok(
+    verify(pack).includes("skills/software-factory/dev-flow/scripts/host-extra.mjs: missing packaged helper")
+  );
+});
+
+test("size-checks a multiplexer host module added by one registry import without editing a verifier list", () => {
+  const registryText = `${REGISTRY_SOURCE}\nimport { host as extraHost } from "./host-extra.mjs";\n`;
+  const pack = makeRepo({ registryText });
+  writeFileSync(join(pack, "scripts", "host-extra.mjs"), "export const extra = 1;\n".repeat(501));
+  assert.ok(
+    verify(pack).includes(
+      "skills/software-factory/scripts/host-extra.mjs: 501 lines of logic exceeds ADR-0002's 500"
+    )
+  );
+});
+
+test("packages and size-checks a registry-added multiplexer host's support module", () => {
+  const registryText = `${REGISTRY_SOURCE}\nimport { host as extraHost } from "./host-extra.mjs";\n`;
+  const hostModules = {
+    "host-extra.mjs": 'import { id } from "./extra-ids.mjs";\nexport const host = { name: "extra", id };\n',
+    "extra-ids.mjs": "export const id = 1;\n",
+  };
+  const pack = makeRepo({ registryText, hostModules });
+  assert.deepEqual(verify(pack), []);
+  rmSync(join(pack, "dev-flow/scripts/extra-ids.mjs"), { force: true });
+  assert.ok(
+    verify(pack).includes("skills/software-factory/dev-flow/scripts/extra-ids.mjs: missing packaged helper")
+  );
+  const sizePack = makeRepo({ registryText, hostModules });
+  writeFileSync(join(sizePack, "scripts", "extra-ids.mjs"), "export const id = 1;\n".repeat(501));
+  assert.ok(
+    verify(sizePack).includes(
+      "skills/software-factory/scripts/extra-ids.mjs: 501 lines of logic exceeds ADR-0002's 500"
+    )
+  );
+});
+
+test("rejects a multiplexer name in the pack README or GLOSSARY", () => {
+  const readmeProblems = verify(
+    makeRepo({ packReadmeText: `${packReadme}\nThe helper uses hc.\n` })
+  );
+  assert.ok(
+    readmeProblems.some((problem) =>
+      problem.includes("skills/software-factory/README.md: names a multiplexer host")
+    ),
+    readmeProblems.join("\n")
+  );
+  const glossaryProblems = verify(
+    makeRepo({ glossaryText: "# Glossary\n\nThe wake opens on Kepler.\n" })
+  );
+  assert.ok(
+    glossaryProblems.some((problem) =>
+      problem.includes("GLOSSARY.md: names a multiplexer host")
+    ),
+    glossaryProblems.join("\n")
+  );
+});
+
+test("rejects a stage skill missing the Where you run section", () => {
+  const problems = verify(
+    makeRepo({ skillOverrides: { "dev-flow": { omitWhereYouRun: true } } })
+  );
+  assert.ok(
+    problems.some((problem) =>
+      problem.includes('skills/software-factory/dev-flow/SKILL.md: missing the "## Where you run" section')
+    ),
+    problems.join("\n")
+  );
+});
+
+test("rejects a Where you run section that drifts between stages", () => {
+  const problems = verify(
+    makeRepo({
+      skillOverrides: {
+        "dev-flow": { whereYouRun: `${WHERE_YOU_RUN_SECTION}\n\nExtra stage sentence.` },
+      },
+    })
+  );
+  assert.ok(
+    problems.some((problem) => problem.includes('"## Where you run" section differs from')),
+    problems.join("\n")
+  );
+});
+
+test("rejects a Where you run section that does not point to the preflight", () => {
+  const problems = verify(
+    makeRepo({
+      skillOverrides: {
+        "dev-flow": {
+          whereYouRun: WHERE_YOU_RUN_SECTION.replace("preflight.mjs", "check.mjs"),
+        },
+      },
+    })
+  );
+  assert.ok(
+    problems.some((problem) =>
+      problem.includes('"## Where you run" section omits "preflight.mjs"')
+    ),
+    problems.join("\n")
+  );
+});
+
+test("rejects a missing environment guide", () => {
+  const problems = verify(makeRepo({ omitGuide: true }));
+  assert.ok(
+    problems.some((problem) =>
+      problem.includes("skills/software-factory/docs/environments.md: missing")
+    ),
+    problems.join("\n")
+  );
+});
+
+test("rejects an environment guide that omits an environment section or its parts", () => {
+  const problems = verify(
+    makeRepo({ guideText: environmentGuideText().replace("## Kepler\n", "## Other\n") })
+  );
+  assert.ok(
+    problems.some((problem) =>
+      problem.includes(
+        'skills/software-factory/docs/environments.md: environment guide omits the "Kepler" section'
+      )
+    ),
+    problems.join("\n")
+  );
+  const partProblems = verify(
+    makeRepo({
+      guideText: environmentGuideText().replace(
+        "## tmux only\n\n### Starting the chain\n",
+        "## tmux only\n\n"
+      ),
+    })
+  );
+  assert.ok(
+    partProblems.some((problem) =>
+      problem.includes(
+        'skills/software-factory/docs/environments.md: "tmux only" section omits "### Starting the chain"'
+      )
+    ),
+    partProblems.join("\n")
+  );
+});
+
+test("rejects an environment guide that omits the packs, variables or ephemeral-container statement", () => {
+  const base = environmentGuideText();
+  const missingInstall = verify(
+    makeRepo({
+      guideText: base.replace(
+        "npx skills@latest add caldoai/skills -g -a <agent> -s '*' -y\n",
+        ""
+      ),
+    })
+  );
+  assert.ok(
+    missingInstall.some((problem) =>
+      problem.includes("environment guide omits the install command")
+    ),
+    missingInstall.join("\n")
+  );
+  const missingVars = verify(
+    makeRepo({ guideText: base.replaceAll("DEV_ENV_MODEL_<STAGE>", "STAGE_MODEL") })
+  );
+  assert.ok(
+    missingVars.some((problem) =>
+      problem.includes('environment guide omits "DEV_ENV_MODEL_<STAGE>"')
+    ),
+    missingVars.join("\n")
+  );
+  const missingContainer = verify(
+    makeRepo({ guideText: base.replace("ephemeral container", "short-lived box") })
+  );
+  assert.ok(
+    missingContainer.some((problem) =>
+      problem.includes("environment guide omits the ephemeral-container statement")
+    ),
+    missingContainer.join("\n")
+  );
+});
+
+test("rejects an environment guide whose permissions table or Claude Code settings drift from permissions.mjs", () => {
+  const base = environmentGuideText();
+  const tableDrift = verify(
+    makeRepo({
+      guideText: base.replace(renderPermissionsTable(), renderPermissionsTable().replace("GRILL", "GRILL-CHANGED")),
+    })
+  );
+  assert.ok(
+    tableDrift.some((problem) =>
+      problem.includes("environment guide permissions table does not match renderPermissionsTable()")
+    ),
+    tableDrift.join("\n")
+  );
+  const settingsDrift = verify(
+    makeRepo({
+      guideText: base.replace(
+        renderClaudeCodeSettings(),
+        renderClaudeCodeSettings().replace('"Bash(gh pr merge:*)"', '"Bash(gh pr merge:*)" , "Bash(rm:*)"')
+      ),
+    })
+  );
+  assert.ok(
+    settingsDrift.some((problem) =>
+      problem.includes(
+        "environment guide Claude Code settings block does not match renderClaudeCodeSettings()"
+      )
+    ),
+    settingsDrift.join("\n")
+  );
 });
 
 test("the CLI reports the real pack as OK", () => {

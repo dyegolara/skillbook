@@ -17,14 +17,24 @@ The software-factory chain starts and resumes here. It is the only interactive
 stage: every other stage runs headless and comes back when a finding cannot be
 resolved from the code, the task or the spec.
 
-**Model pin**: `opencode-go/glm-5.3`, effort max. Run this stage as a Kepler
-session — rich input and output are the point.
+**Model pin**: `opencode-go/glm-5.3`, effort max. Run this stage interactively
+in a place the multiplexer host opens — rich input and output are the point.
 
 **Chain position**: `grill-with-spec → dev-flow → implement-spec →
 code-review-loop → (dev-flow | create-pr → babysit-pr | this skill)`. The full map is in
 [`../README.md`](../README.md).
 
 **Ponytail**: Ponytail is not used in this stage.
+
+## Where you run
+
+This stage runs in whatever environment the chain was started in, and the installed pack carries only this skill text and its scripts. Before the first launch, run the preflight from the shared worktree; it prints the detected environment and multiplexer host, why it was chosen, how a person reaches the stage there, the filled Provider slots and Agent binaries, the packs the chain calls, the chain files folder, the issue tracker check, and the permissions table plus the Claude Code settings block:
+
+```bash
+node "<skill-dir>/scripts/preflight.mjs" [spec]
+```
+
+The long form — one section per environment, the pack install commands, the minimum variables and the permissions table — is the environment guide in the skillbook repo at `skills/software-factory/docs/environments.md`.
 
 ## Status place
 
@@ -36,14 +46,8 @@ Fresh start opens the place once the spec is published. Re-entry checks that
 the place is alive when the chain resumes. A live place on the worktree is
 reused.
 
-The repo, worktree, and task id triple has one resolution point, this helper.
-On a resume it reads the triple from the live status place. On a fresh chain
-that has the triple, it prints `CHAIN-IDS <repoId> <worktreeId> <taskId>`
-before it opens the place, so Fresh start step 4 can pass those values as
-`--repo-id`, `--worktree-id`, and `--task-id`. An empty resolution on that
-path exits non-zero before the echo, so empty values never reach the flags.
-A chain with no id triple opens the status place and prints no `CHAIN-IDS`
-line. With the spec issue number as `<spec>`, run:
+The helper opens the live status place on the worktree and reuses a live one.
+With the spec issue number as `<spec>`, run:
 
 ```bash
 node "<skill-dir>/scripts/open-status-place.mjs" <spec>
@@ -89,13 +93,10 @@ This conversation starts the Agent of the first filled Provider slot there,
 says here whether the start happened, and passes pointers only. Launch through
 the pack helper from the shared worktree. The launch starts on that slot; a
 program that fails before the stage has begun its work steps to the next filled
-slot, and the stage then runs as that slot's Agent. When step 3 prints
-`CHAIN-IDS <repoId> <worktreeId> <taskId>`, substitute those values and run
-the flagged command. When step 3 prints no triple, run the command with three
-positionals and no id flags. Run one of the two commands.
+slot, and the stage then runs as that slot's Agent. Run the launch command with
+three positionals and no id flags:
 
 ```bash
-node "<skill-dir>/scripts/launch-stage.mjs" dev-flow <spec> 'Run the dev-flow skill on spec issue #<spec> in this worktree: read ~/.claude/skills/dev-flow/SKILL.md or ~/.agents/skills/dev-flow/SKILL.md and follow it. Do not call the Skill tool for dev-flow. Read the handoff doc at <path> first.' --repo-id <repoId> --worktree-id <worktreeId> --task-id <taskId>
 node "<skill-dir>/scripts/launch-stage.mjs" dev-flow <spec> 'Run the dev-flow skill on spec issue #<spec> in this worktree: read ~/.claude/skills/dev-flow/SKILL.md or ~/.agents/skills/dev-flow/SKILL.md and follow it. Do not call the Skill tool for dev-flow. Read the handoff doc at <path> first.'
 ```
 
@@ -142,8 +143,7 @@ not run `to-spec` and do not write a new spec.
 
 Call the Skill tool for `handoff-step` for a fresh dev-flow conversation, then
 launch dev-flow through the pack helper from the shared worktree like every
-mid-chain launch, with no id flags. The stage launch anchors on the live
-`chain #<spec>: status` place that step 1 guarantees. Use the same
+mid-chain launch, with no id flags. Use the same
 `launch-stage.mjs` dev-flow prompt as Fresh start step 4 — read
 `~/.claude/skills/dev-flow/SKILL.md` or `~/.agents/skills/dev-flow/SKILL.md`
 and do not call the Skill tool for dev-flow — with the handoff doc path
@@ -154,8 +154,9 @@ filled in. The loop pause ends when this hands off to dev-flow.
 Both entries follow the same rules, and so does every later stage:
 
 - Run `handoff-step` before launching the next stage. It follows the installed
-  `handoff` skill, which writes the compacted doc to the OS temp directory;
-  the next conversation reads it by pointer.
+  `handoff` skill, which writes the compacted doc under
+  `.scratch/software-factory/` of the shared worktree; the next conversation
+  reads it by pointer.
 - Context travels as pointers to durable artifacts — the spec issue, tickets,
   ADRs, `GLOSSARY.md`, the review report — never as conversation.
 - Opening the next stage: this conversation opens it as a new conversation in

@@ -10,14 +10,19 @@ import { writeExitStub, writeStubGrok } from "../harness/stub-grok.mjs";
 
 export const INTEGRATION_SPEC = "359";
 
-/** Each host and the variable that puts its flows on the real one (ADR-0029). No host has no lab. */
-export const MUX_LAB_VARS = Object.freeze({ hc: "HC_LAB_BIN", kepler: "KEPLER_SERVER_ROOT", none: null });
+/** Each multiplexer host and the variable that puts its flows on the real one (ADR-0029). The none multiplexer host has no lab. */
+export const MUX_LAB_VARS = Object.freeze({
+  hc: "HC_LAB_BIN",
+  kepler: "KEPLER_SERVER_ROOT",
+  tmux: null,
+  none: null,
+});
 
 export const ALL_MUX_HOSTS = Object.keys(MUX_LAB_VARS);
 
 /**
- * The hosts a run covers: MUX_HOSTS as a comma list, any subset
- * of ALL_MUX_HOSTS. Unset or blank means all three.
+ * The multiplexer hosts a run covers: MUX_HOSTS as a comma list, any subset
+ * of ALL_MUX_HOSTS. Unset or blank means all four.
  * @returns {string[]}
  */
 export function parseMuxHosts(env = process.env) {
@@ -27,7 +32,7 @@ export function parseMuxHosts(env = process.env) {
     .filter(Boolean);
   for (const host of hosts) {
     if (!ALL_MUX_HOSTS.includes(host)) {
-      throw new Error(`unknown mux host "${host}"; pick from ${ALL_MUX_HOSTS.join(", ")}`);
+      throw new Error(`unknown multiplexer host "${host}"; pick from ${ALL_MUX_HOSTS.join(", ")}`);
     }
   }
   return hosts.length ? hosts : [...ALL_MUX_HOSTS];
@@ -73,7 +78,7 @@ function writeStubGh(bin) {
 
 /**
  * xai-only slot env plus stub agents and a stub `gh` in `bin`, first on PATH, isolated from
- * the operator's hosts (`isolateEnv`). Removing `root` is the caller's: nothing here does it.
+ * the operator's multiplexer hosts (`isolateEnv`). Removing `root` is the caller's: nothing here does it.
  */
 export function buildStubChainEnv({ handoffPath } = {}) {
   const root = mkdtempSync(join(tmpdir(), "skillbook-mux-stub-"));

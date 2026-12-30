@@ -17,7 +17,9 @@ and follow the map. The chain mechanism is
 recorded in
 [`docs/adr/0006`](../../docs/adr/0006-chain-skills-cross-model-handoffs.md);
 the pins and their defaults live in
-[`scripts/env-defaults.mjs`](scripts/env-defaults.mjs).
+[`scripts/env-defaults.mjs`](scripts/env-defaults.mjs). The environment guide
+([`docs/environments.md`](docs/environments.md)) covers each environment, the
+pack install commands, the minimum variables and the per-stage permissions.
 
 ## Chain map
 
@@ -33,13 +35,13 @@ untangle-with-spec ─────┘              │
 
 | Stage | Skill | Runtime | Model pin (default) | Effort (default) |
 |---|---|---|---|---|
-| Grill and spec | `grill-with-spec` | Provider's Agent (Kepler session) | `opencode-go/glm-5.3` | max |
-| Untangle and first Block | `untangle-with-spec` | Provider's Agent (Kepler session) | `opencode-go/glm-5.3` | max |
-| Tickets | `dev-flow` | Provider's Agent (Kepler terminal) | `opencode-go/glm-5.3` | max |
-| Implement | `implement-spec` (referenced) | Provider's Agent (Kepler terminal) | `opencode-go/deepseek-v4.1-flash` | max |
-| Review | `code-review-loop` | Provider's Agent (Kepler terminal) | `opencode-go/mimo-v2.6-pro` | high |
-| PR | `create-pr` | Provider's Agent (Kepler terminal) | `opencode-go/muse-spark-1.3-contributor` | xhigh |
-| Babysit PR | `babysit-pr` | Provider's Agent (Kepler terminal) | `opencode-go/glm-5.3` | max |
+| Grill and spec | `grill-with-spec` | Provider's Agent (interactive place) | `opencode-go/glm-5.3` | max |
+| Untangle and first Block | `untangle-with-spec` | Provider's Agent (interactive place) | `opencode-go/glm-5.3` | max |
+| Tickets | `dev-flow` | Provider's Agent (place opened by the multiplexer host) | `opencode-go/glm-5.3` | max |
+| Implement | `implement-spec` (referenced) | Provider's Agent (place opened by the multiplexer host) | `opencode-go/deepseek-v4.1-flash` | max |
+| Review | `code-review-loop` | Provider's Agent (place opened by the multiplexer host) | `opencode-go/mimo-v2.6-pro` | high |
+| PR | `create-pr` | Provider's Agent (place opened by the multiplexer host) | `opencode-go/muse-spark-1.3-contributor` | xhigh |
+| Babysit PR | `babysit-pr` | Provider's Agent (place opened by the multiplexer host) | `opencode-go/glm-5.3` | max |
 
 The definition pairs one Agent with each Provider: `openrouter` runs as `pi`,
 `opencode-go` as `opencode`, `openai` as `codex`, `xai` as `grok-build`,
@@ -107,9 +109,9 @@ Authentication is user-managed: log in to each provider for its Agent before
 running the chain. The launch does not check a key and does not check that a
 login exists — a missing account shows up as the program failing or asking you
 to sign in, and a login prompt stays on screen. The launch helper does not
-transmit API keys to Kepler or the launched agent, and the detached fallback
-removes the known provider API-key and credential-like variables from the
-child environment. The repo root's [`.env.example`](../../.env.example) lists
+transmit API keys to the multiplexer host or the launched agent, and the
+detached fallback removes the known provider API-key and credential-like
+variables from the child environment. The repo root's [`.env.example`](../../.env.example) lists
 pin variables only and remains commented and source-safe.
 
 An off-list provider is a hard error naming the variable and listing the
@@ -121,8 +123,8 @@ that slot and names the model and the Provider.
 ## How context travels between stages
 
 - Each stage runs the `handoff` skill before starting the next one. The
-  compacted doc goes to the OS temp directory; the next conversation reads it
-  by pointer.
+  compacted doc goes under `.scratch/software-factory/` of the shared worktree;
+  the next conversation reads it by pointer.
 - Context never travels as conversation. The durable artifacts are the spec
   issue, the tickets (sub-issues of the spec), the ADRs, `GLOSSARY.md`, the
   untracked review report, and the git worktree the whole chain shares.
@@ -141,50 +143,54 @@ that slot and names the model and the Provider.
   `<skill-dir>` is the absolute directory of the loaded skill, not the shared
   worktree. Each launching skill ships its own standalone helper; the copies
   match the shared sources in `scripts/`, enforced by the pack verifier.
-  The helper starts a visible `chain #<spec>: <stage>` Kepler terminal on the
-  first round of a stage, injects the slot's command under a retry wrapper, and
-  prints the terminal id. A later `code-review-loop` round on the same spec and
-  branch delivers into the existing reviewer terminal or hc place instead of
-  starting a second one (ADR-0024).
+  The helper opens a `chain #<spec>: <stage>` place on the first round of a
+  stage, injects the slot's command under a retry wrapper, and prints the
+  multiplexer host's result line. A later `code-review-loop` round on the same
+  spec and branch delivers into the existing reviewer place instead of starting
+  a second one (ADR-0024).
   The wrapper is Agent-agnostic — no binary is load-bearing — and walks the
   filled slots in order, so the stage runs as the Agent of the slot it ends
   on. A program that fails before the stage has begun its
   work (its first minute) steps to the next filled slot; a program that fails
   after that stays on its Provider for 5 attempts with exponential backoff (a
   ~10-minute window). On the last failure it leaves a loud FAILED marker in
-  the terminal buffer (Provider, launch error, stage, spec, the exact resume
-  command) and actuates a wake on that slot's Agent — an unread session on the
-  task carrying that resume command. A launch that never executes is caught by
-  the helper's post-injection check, which confirms the wrapper started after
-  injection and recovers. The detached `nohup` fallback fires only on a
-  connection-level failure to the terminal API and never after
-  `POST /terminal/start` succeeded — a reachable API never silently degrades —
-  and it preserves `error.message` while reporting which path it took.
-  `grill-with-spec` is the one interactive stage; it opens as a Kepler session
-  on the first filled Provider slot's Agent.
+  the place text (Provider, launch error, stage, spec, the exact resume
+  command) and actuates a wake on that slot's Agent — an interactive notice
+  place on a multiplexer host that has one, or a printed pause in the launching
+  conversation carrying that resume command where a person cannot reach the
+  place. A launch that never
+  executes is caught by the helper's post-injection check, which confirms the
+  wrapper started after injection and recovers. A connection-level failure
+  before a place exists takes the multiplexer host's own fallback and reports
+  which path it took, preserving `error.message`.
+  `grill-with-spec` is the one interactive stage; it opens as an interactive
+  place on the first filled Provider slot's Agent.
   [ADR-0006](../../docs/adr/0006-chain-skills-cross-model-handoffs.md) is the
   canonical record of the shared chain rules and the pins they carry; this copy
   stays for self-containment.
-- The local Kepler API behind the helpers — every verified endpoint of the
-  terminal and agent APIs, its request/response shape, and the probe recipe
-  that settles a new endpoint — is documented in
-  [`docs/kepler-api.md`](docs/kepler-api.md); reach it before building a new
-  chain capability on Kepler's surface.
+- API notes for a multiplexer host live in the pack's `docs/` folder; the
+  environment guide ([`docs/environments.md`](docs/environments.md)) covers
+  each environment and how to add a multiplexer host.
 
 ## Where to watch a chain run
 
 A headless stage prints nothing until it finishes, so a running chain is
-watched in three places:
+watched through:
 
-- **The terminal buffer.** A stage terminal stays open after the stage exits:
-  its buffer holds the launch command plus the stage's final response.
+- **The place text.** On a multiplexer host with places, a stage place keeps
+  its text after the stage exits: it holds the launch command plus the stage's
+  final response. On the none multiplexer host, read the stage logs under
+  `.scratch/software-factory/stage-logs/`.
 - **The transcripts.** Each stage's full transcript lives in its Agent's own
   session store — for `pi`, `~/.pi/agent/sessions/<worktree>`.
 - **The live view.** Live progress is the artifacts — commits on the shared
-  worktree and the spec's tickets — plus a status terminal
-  `chain #<spec>: status`. `grill-with-spec` launches it once the spec is
-  published in the Fresh start and makes sure it is alive when the chain
-  resumes; the status terminal refreshes every 30 seconds.
+  worktree and the spec's tickets — plus the status place
+  `chain #<spec>: status` on a multiplexer host with places.
+  `grill-with-spec` checks it once the spec is published in the Fresh start
+  and when the chain resumes;
+  the status place runs the status view every 30 seconds. The status view
+  command, `node "<skill-dir>/scripts/status-view.mjs" <spec>`, prints one pass
+  in every environment.
 
 ## Runtime availability
 

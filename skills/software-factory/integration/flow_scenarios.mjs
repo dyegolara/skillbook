@@ -1,32 +1,37 @@
 /**
  * flow_scenarios.mjs — observable chain paths for mux integration (#364, #392, #393).
  *
- * Every flow asserts what an observer sees, read back through the host's own
- * read (Kepler `/ws` place text, `hc read`/`hc get`, the no-host log): the
- * start line, the handoff file the stub agent writes, and the place label.
- * With no host there is no place, so no label to read. The `close` flow also
- * asserts the closed place.
+ * Every flow asserts what an observer sees, read back through the multiplexer
+ * host's own read (Kepler `/ws` place text, `hc read`/`hc get`, the none
+ * multiplexer host log): the start line, the handoff file the stub agent
+ * writes, and the place label. With no multiplexer host there is no place, so
+ * no label to read. The `close` flow also asserts the closed place.
  * Nothing here reads a fake's internals, so the same witnesses hold on a real
- * host.
+ * multiplexer host.
  */
 import assert from "node:assert/strict";
 import { spawn as nodeSpawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { delimiter, join } from "node:path";
-import { buildResumeCommand, launchStage, stageLabel, stageSentinel } from "../scripts/launch-stage.mjs";
+import { basename, delimiter, join } from "node:path";
+import { buildResumeCommand, stageLabel, stageSentinel } from "../scripts/chain-wrapper.mjs";
+import { launchStage } from "../scripts/launch-stage.mjs";
 import { openGrillSession } from "../scripts/open-grill-session.mjs";
 import { openStatusPlace } from "../scripts/open-status-place.mjs";
 import { openWakeSession, wakeLabel } from "../scripts/open-wake-session.mjs";
 import { providerAgent } from "../scripts/env-defaults.mjs";
-import { injectedScriptPath, runInjectedScript, startFakeKeplerApi, statusSpawnOn } from "../harness/fake_kepler_api.mjs";
+import { injectedScriptPath, runInjectedScript, startFakeKeplerApi } from "../harness/fake_kepler_api.mjs";
 import { isolateEnv, killProcessesUnder } from "../harness/isolated_env.mjs";
+import { stopTmuxServer } from "../harness/tmux-teardown.mjs";
 import { writeStubGrok } from "../harness/stub-grok.mjs";
-import { sentinelSeen, sleep, stripAnsi } from "../scripts/host-place.mjs";
-import { classifyHcForeground, hcExec, hcGetTerminal, hcRead } from "../scripts/host-hc.mjs";
-import { readKeplerApiBase, requestJson } from "../scripts/host-kepler.mjs";
+import { placeName, sentinelSeen, sleep, stripAnsi } from "../scripts/host-place.mjs";
+import { hcExec, hcGetTerminal, hcRead } from "../scripts/host-hc.mjs";
+import { host as keplerHost } from "../scripts/host-kepler.mjs";
+import { readKeplerApiBase, requestJson } from "../scripts/kepler-ids.mjs";
+import { host as tmuxHost, tmuxExec, tmuxWindowInfo } from "../scripts/host-tmux.mjs";
 import { readTerminalPlaceText } from "../scripts/kepler-ws-place-text.mjs";
+import { FLOW_HOLD_ENV, isHandoffForFlow } from "./flow_hold.mjs";
 import { INTEGRATION_SPEC, MUX_LAB_VARS, STUB_TICKET_LINE, buildStubChainEnv, firstMinuteSlotEnv } from "./mux_hosts.mjs";
 import { startThrowawayHc } from "./hc_lab.mjs";
 import { createKeplerRepoTask, startThrowawayKepler } from "./kepler_lab.mjs";
@@ -57,6 +62,27 @@ export async function eventually(probe, what, timeoutMs = OBSERVE_TIMEOUT_MS) {
     if (Date.now() >= deadline) assert.fail(`${what} not observed within ${timeoutMs}ms`);
     await sleep(OBSERVE_POLL_MS);
   }
+}
+
+/** Make `path` a git worktree with one commit, so the status view's branch log is real. */
+function initWorkspaceGit(path) {
+  const env = isolateEnv(process.env);
+  for (const args of [
+    ["init", "-q"],
+    ["-c", "user.name=flow", "-c", "user.email=flow@example.com", "commit", "-q", "--allow-empty", "-m", "fixture"],
+  ]) {
+    const ran = spawnSync("git", args, { cwd: path, env, encoding: "utf8" });
+    assert.equal(ran.status, 0, ran.stderr);
+  }
+}
+
+/** A throwaway git worktree for the flow's status view. */
+function makeWorkspace() {
+  const root = mkdtempSync(join(tmpdir(), "flow-worktree-"));
+  const path = join(root, "worktree");
+  mkdirSync(path);
+  initWorkspaceGit(path);
+  return { root, path, cleanup: () => rmSync(root, { recursive: true, force: true }) };
 }
 
 const HANDOFF_TEXT = /stub agent handoff/;
@@ -188,27 +214,34 @@ export function fakeHcRunner({ env }) {
   };
 }
 
-/** `fake`, `lab` (the real host from its lab env, ADR-0029), or `none`. */
+/** `fake`, `lab` (the real multiplexer host from its lab env, ADR-0029), `real` (tmux), or `none`. */
 export function flowHostKind(host, env = process.env) {
+  if (host === "tmux") return "real";
   const labVar = MUX_LAB_VARS[host];
   if (!labVar) return "none";
   return env[labVar] ? "lab" : "fake";
 }
 
 /**
- * The host a flow runs on: the deps the chain helpers take there, the task
- * flags and worktree they act on, plus the reads an outside observer makes —
- * the place text, the place label, and the close result. The fakes answer
- * those reads the way the real host does — a fake lists what it opened and
- * runs what a place would run — so every witness is the same on fake and lab.
- * `stop` tears the host down. `hcTimeoutMs` is the limit for each `hc` call on
- * the hc lab.
+ * The multiplexer host a flow runs on: the deps the chain helpers take there,
+ * the task flags and worktree they act on, plus the reads an outside observer
+ * makes — the place text, the place label, and the close result. The fakes
+ * answer those reads the way the real multiplexer host does — a fake lists
+ * what it opened and runs what a place would run — so every witness is the
+ * same on fake and lab. `stop` tears the multiplexer host down. `hcTimeoutMs`
+ * is the limit for each `hc` call on the hc lab.
  */
 export async function startFlowHost(host, { env, hcTimeoutMs }) {
   const kind = flowHostKind(host);
   const lines = [];
   const write = (line) => lines.push(line);
-  const base = { env, worktreePath: FIXTURE.worktreePath, sleepImpl: sleep, write };
+  const workspace = kind === "lab" || host === "tmux" ? null : makeWorkspace();
+  const base = {
+    env,
+    worktreePath: workspace?.path ?? FIXTURE.worktreePath,
+    sleepImpl: sleep,
+    write,
+  };
   const noSpawn = () => ({ unref() {} });
 
   if (host === "kepler") {
@@ -217,9 +250,11 @@ export async function startFlowHost(host, { env, hcTimeoutMs }) {
     let flags = FIXTURE.ids;
     let deps;
     let fake = null;
+    // Helpers inside a fake/lab place must not auto-detect tmux on PATH.
+    const placeEnv = { ...env, SKILLBOOK_HOST: "none" };
     if (kind === "lab") {
-      // A throwaway server; the places it opens inherit `env` (the stub agent on PATH).
-      lab = await startThrowawayKepler(process.env.KEPLER_SERVER_ROOT, { env });
+      // A throwaway server; the places it opens inherit `placeEnv` (the stub agent on PATH).
+      lab = await startThrowawayKepler(process.env.KEPLER_SERVER_ROOT, { env: placeEnv });
       try {
         apiBase = readKeplerApiBase({ dataDir: lab.dataDir });
         const task = await createKeplerRepoTask(apiBase, `skillbook flow #${INTEGRATION_SPEC}`, join(lab.root, "repo"));
@@ -233,15 +268,18 @@ export async function startFlowHost(host, { env, hcTimeoutMs }) {
     } else {
       // The fake runs what a place would: the injected script and the prompted agent.
       fake = await startFakeKeplerApi({
-        terminalEnv: env,
+        terminalEnv: placeEnv,
         execute: true,
-        anchor: { ...FIXTURE.ids, label: stageLabel(INTEGRATION_SPEC, "dev-flow") },
+        anchor: {
+          ...FIXTURE.ids,
+          worktreePath: base.worktreePath,
+          label: stageLabel(INTEGRATION_SPEC, "dev-flow"),
+        },
       });
       apiBase = fake.apiBase;
       deps = { ...base, apiBase };
     }
-    const statusSpawn = statusSpawnOn({ apiBase, ids: flags, worktreePath: deps.worktreePath });
-    deps = { ...deps, statusSpawn, spawnImpl: noSpawn };
+    deps = { ...deps, host: keplerHost, spawnImpl: noSpawn };
     const getJson = (path) => requestJson(fetch, `${apiBase}${path}`);
     return {
       kind,
@@ -250,15 +288,14 @@ export async function startFlowHost(host, { env, hcTimeoutMs }) {
       worktreePath: deps.worktreePath,
       lines,
       startLine: (result, sentinel) =>
-        keplerStartLine({ apiBase, terminalId: result.terminalId, sentinel }),
+        keplerStartLine({ apiBase, terminalId: result.placeId, sentinel }),
       placesLabelled: async (label) =>
         (await getJson("/terminal/list")).filter((entry) => entry.label === label && !entry.exited),
-      placeText: (result) => readTerminalPlaceText({ apiBase, terminalId: result.terminalId }),
+      placeText: (result) => readTerminalPlaceText({ apiBase, terminalId: result.placeId }),
       async placeLabel(result) {
-        if (result.sessionId) {
-          return (await getJson("/agent/sessions")).find((entry) => entry.id === result.sessionId)?.label;
-        }
-        return (await getJson("/terminal/list")).find((entry) => entry.id === result.terminalId)?.label;
+        const terminal = (await getJson("/terminal/list")).find((entry) => entry.id === result.placeId);
+        if (terminal) return terminal.label;
+        return (await getJson("/agent/sessions")).find((entry) => entry.id === result.placeId)?.label;
       },
       // The first place never gets its input, so the chain closes it and opens another.
       stallFirstLaunch() {
@@ -280,15 +317,19 @@ export async function startFlowHost(host, { env, hcTimeoutMs }) {
           deps: { ...deps, fetchImpl, sleepImpl: (ms) => sleep(relaunched ? ms : 0) },
           async assertClosed(result) {
             assert.ok(relaunched, "the chain relaunched after the stall");
-            assert.notEqual(result.terminalId, stalledId);
+            assert.notEqual(result.placeId, stalledId);
             assert.equal(await isOpen(stalledId), false, "the chain closed the stalled place");
-            assert.equal(await isOpen(result.terminalId), true, "the relaunched place stays open");
+            assert.equal(await isOpen(result.placeId), true, "the relaunched place stays open");
           },
         };
       },
       stop: async () => {
-        await fake?.close();
-        await lab?.stop();
+        try {
+          await fake?.close();
+          await lab?.stop();
+        } finally {
+          workspace?.cleanup();
+        }
       },
     };
   }
@@ -296,14 +337,18 @@ export async function startFlowHost(host, { env, hcTimeoutMs }) {
   if (host === "hc") {
     let deps;
     let lab = null;
+    const placeEnv = { ...env, SKILLBOOK_HOST: "none" };
     if (kind === "lab") {
-      // A throwaway core; the places it opens inherit `env` (the stub agent on PATH).
-      lab = startThrowawayHc(process.env.HC_LAB_BIN, { env, timeoutMs: hcTimeoutMs });
-      deps = { ...base, ...lab.deps };
+      // A throwaway core; the places it opens inherit `placeEnv` (the stub agent on PATH).
+      lab = startThrowawayHc(process.env.HC_LAB_BIN, { env: placeEnv, timeoutMs: hcTimeoutMs });
+      initWorkspaceGit(lab.deps.worktreePath);
+      // The observer itself detects hc from the live terminal, not the place-env force.
+      const { SKILLBOOK_HOST: _none, ...observerEnv } = lab.deps.env;
+      deps = { ...base, ...lab.deps, env: observerEnv };
     } else {
-      deps = { ...base, env: { ...env, HC_TERMINAL_ID: "t-host" }, hcRunner: fakeHcRunner({ env }) };
+      deps = { ...base, env: { ...env, HC_TERMINAL_ID: "t-host" }, hcRunner: fakeHcRunner({ env: placeEnv }) };
     }
-    deps = { ...deps, keplerReadable: async () => false, spawnImpl: noSpawn };
+    deps = { ...deps, keplerReadable: async () => false, tmuxOnPath: () => false, spawnImpl: noSpawn };
     return {
       kind,
       deps,
@@ -312,11 +357,11 @@ export async function startFlowHost(host, { env, hcTimeoutMs }) {
       lines,
       startLine: (result, sentinel) =>
         eventually(async () => {
-          const text = stripAnsi(await hcRead(result.terminalId, deps));
+          const text = stripAnsi(await hcRead(result.placeId, deps));
           return sentinelSeen(text, sentinel) && text;
-        }, `start line "${sentinel}" in hc place ${result.terminalId}`),
-      placeText: async (result) => stripAnsi(await hcRead(result.terminalId, deps)),
-      placeLabel: async (result) => (await hcGetTerminal(result.terminalId ?? result.placeId, deps)).terminal?.labels?.title,
+        }, `start line "${sentinel}" in hc place ${result.placeId}`),
+      placeText: async (result) => stripAnsi(await hcRead(result.placeId, deps)),
+      placeLabel: async (result) => (await hcGetTerminal(result.placeId, deps)).terminal?.labels?.title,
       // The first place never gets its input, so the chain closes it and opens another.
       stallFirstLaunch() {
         let stalledId = null;
@@ -337,18 +382,98 @@ export async function startFlowHost(host, { env, hcTimeoutMs }) {
           deps: { ...deps, hcRunner, sleepImpl: (ms) => sleep(relaunched ? ms : 0) },
           async assertClosed(result) {
             assert.ok(relaunched, "the chain relaunched after the stall");
-            assert.notEqual(result.terminalId, stalledId);
+            assert.notEqual(result.placeId, stalledId);
             // A close removes the place. One that only finished is still listed.
             assert.equal(await stateOf(stalledId), undefined, "the chain closed the stalled place");
-            assert.equal(await stateOf(result.terminalId), "live", "the relaunched place stays open");
+            assert.equal(await stateOf(result.placeId), "live", "the relaunched place stays open");
           },
         };
       },
-      stop: async () => lab?.stop(),
+      stop: async () => {
+        try {
+          await lab?.stop();
+        } finally {
+          workspace?.cleanup();
+        }
+      },
     };
   }
 
-  // No host: the stage runs detached with its output in a log file.
+  if (host === "tmux") {
+    const tmuxRoot = mkdtempSync(join(tmpdir(), "tmux-"));
+    const tmuxDir = join(tmuxRoot, "tmp");
+    const worktreePath = join(tmuxRoot, "worktree");
+    for (const dir of [tmuxDir, worktreePath]) mkdirSync(dir);
+    initWorkspaceGit(worktreePath);
+    const tmuxEnv = { ...env, TMUX_TMPDIR: tmuxDir };
+    delete tmuxEnv.TMUX;
+    delete tmuxEnv.TMUX_PANE;
+    const deps = {
+      ...base,
+      env: tmuxEnv,
+      worktreePath,
+      keplerReadable: async () => false,
+      spawnImpl: noSpawn,
+    };
+    // A keeper session keeps the throwaway server alive when a flow closes its
+    // last chain window, so window ids never repeat inside one flow.
+    const keeper = await tmuxExec(
+      ["new-session", "-d", "-s", "keeper", "-n", "keeper", "-c", worktreePath, "--", "bash"],
+      { env: tmuxEnv }
+    );
+    if (keeper.status !== 0) {
+      rmSync(tmuxRoot, { recursive: true, force: true });
+      throw new Error(`tmux could not start the throwaway server: ${keeper.stderr.trim()}`);
+    }
+    return {
+      kind,
+      deps,
+      flags: FIXTURE.ids,
+      worktreePath,
+      lines,
+      startLine: (result, sentinel) =>
+        eventually(async () => {
+          const text = stripAnsi(await tmuxHost.readPlaceText(result, deps));
+          return sentinelSeen(text, sentinel) && text;
+        }, `start line "${sentinel}" in tmux window ${result.placeId}`),
+      placeText: async (result) => stripAnsi(await tmuxHost.readPlaceText(result, deps)),
+      placeLabel: async (result) =>
+        (await tmuxWindowInfo(result.placeId, deps))?.label,
+      // The first place never gets its input, so the chain closes it and opens another.
+      stallFirstLaunch() {
+        let stalledId = null;
+        let relaunched = false;
+        const proxy = {
+          ...tmuxHost,
+          async sendText(place, text, sendDeps) {
+            const id = place.placeId;
+            if (stalledId === null) {
+              stalledId = id;
+              assert.ok(await tmuxWindowInfo(id, deps), "the stalled place is open before the chain closes it");
+              return;
+            }
+            if (id !== stalledId) relaunched = true;
+            return tmuxHost.sendText(place, text, sendDeps);
+          },
+        };
+        return {
+          deps: { ...deps, host: proxy, sleepImpl: (ms) => sleep(relaunched ? ms : 0) },
+          async assertClosed(result) {
+            assert.ok(relaunched, "the chain relaunched after the stall");
+            assert.notEqual(result.placeId, stalledId);
+            assert.equal(await tmuxWindowInfo(stalledId, deps), null, "the chain closed the stalled place");
+            assert.ok(await tmuxWindowInfo(result.placeId, deps), "the relaunched place stays open");
+          },
+        };
+      },
+      /** End the throwaway tmux server and remove its socket and worktree. */
+      async stop() {
+        await stopTmuxServer(tmuxRoot, tmuxEnv);
+      },
+    };
+  }
+
+  // No multiplexer host: the stage runs detached with its output in a log file.
   const exits = new Map();
   const children = [];
   const spawnImpl = (command, args, options) => {
@@ -361,12 +486,18 @@ export async function startFlowHost(host, { env, hcTimeoutMs }) {
     return child;
   };
   // The log keeps the start line, so the flows skip the wrapper's hold here.
-  const deps = { ...base, env: { ...env, CHAIN_SLEEP: ":" }, keplerReadable: async () => false, spawnImpl };
+  const deps = {
+    ...base,
+    env: { ...env, CHAIN_SLEEP: ":", SKILLBOOK_HOST: "none" },
+    keplerReadable: async () => false,
+    tmuxOnPath: () => false,
+    spawnImpl,
+  };
   return {
     kind,
     deps,
     flags: FIXTURE.ids,
-    worktreePath: FIXTURE.worktreePath,
+    worktreePath: deps.worktreePath,
     lines,
     startLine: (result, sentinel) =>
       eventually(() => {
@@ -396,45 +527,70 @@ export async function startFlowHost(host, { env, hcTimeoutMs }) {
         },
         async assertClosed(result) {
           assert.ok(relaunched, "the chain relaunched after the stall");
-          assert.equal(result.log, stalledLog);
-          const text = stripAnsi(readFileSync(stalledLog, "utf8"));
-          assert.ok(text.includes(stalledLine), "close left the log in place");
-          assert.ok(sentinelSeen(text, stageSentinel(INTEGRATION_SPEC, "dev-flow")), "the log holds the start line");
+          const stalledText = stripAnsi(readFileSync(stalledLog, "utf8"));
+          assert.ok(stalledText.includes(stalledLine), "close left the stalled log in place");
+          const launchedText = stripAnsi(readFileSync(result.log, "utf8"));
+          assert.ok(
+            sentinelSeen(launchedText, stageSentinel(INTEGRATION_SPEC, "dev-flow")),
+            "the relaunched log holds the start line"
+          );
         },
       };
     },
     /** Wait for the detached stage to finish; resolves its exit code. */
     async stageExit(result) {
       const exited = exits.get(result.log);
-      assert.ok(exited, "the no-host launch spawned the stage");
+      assert.ok(exited, "the none multiplexer host launch spawned the stage");
       // The timer also keeps the loop alive: the detached child is unref'd.
       let timer;
       return Promise.race([
         exited,
         new Promise((_, reject) => {
-          timer = setTimeout(() => reject(new Error("the no-host stage did not finish")), OBSERVE_TIMEOUT_MS);
+          timer = setTimeout(() => reject(new Error("the none multiplexer host stage did not finish")), OBSERVE_TIMEOUT_MS);
         }),
       ]).finally(() => clearTimeout(timer));
     },
     /** End a stage still running, so it writes no temp file after the run's cleanup. */
     async stop() {
-      for (const child of children) {
-        if (child.pid === undefined || child.exitCode !== null || child.signalCode !== null) continue;
-        child.ref();
-        const exited = once(child, "exit");
-        try {
-          process.kill(-child.pid, "SIGKILL");
-        } catch {}
-        await exited;
+      try {
+        for (const child of children) {
+          if (child.pid === undefined || child.exitCode !== null || child.signalCode !== null) continue;
+          child.ref();
+          const exited = once(child, "exit");
+          try {
+            process.kill(-child.pid, "SIGKILL");
+          } catch {}
+          await exited;
+        }
+      } finally {
+        workspace?.cleanup();
       }
     },
   };
 }
 
 /**
- * Launch one stage on the host and assert its witness: the start line in the
- * host's own read of the place, the handoff file from the stub agent, and the
- * place label where there is a place.
+ * Wait for the flow a test names in the file MUX_FLOW_HOLD points to be
+ * released: that flow stays open until the test removes the file, so it cannot
+ * end unseen. Returns at once when MUX_FLOW_HOLD is unset or the handoff no
+ * longer matches; otherwise polls until the flow is released.
+ */
+async function waitForFlowRelease(handoffPath) {
+  const file = process.env[FLOW_HOLD_ENV];
+  const held = () => {
+    try {
+      return isHandoffForFlow(basename(handoffPath), readFileSync(file, "utf8"));
+    } catch {
+      return false;
+    }
+  };
+  while (file && held()) await sleep(5);
+}
+
+/**
+ * Launch one stage on the multiplexer host and assert its witness: the start
+ * line in the multiplexer host's own read of the place, the handoff file from
+ * the stub agent, and the place label where there is a place.
  */
 async function launchAndWitness(observer, stage, handoffPath) {
   const spec = INTEGRATION_SPEC;
@@ -450,6 +606,7 @@ async function launchAndWitness(observer, stage, handoffPath) {
   const label = stageLabel(spec, stage);
   assert.ok(sentinelSeen(stripAnsi(await observer.startLine(result, sentinel)), sentinel), "start line");
   await handoffWritten(handoffPath);
+  await waitForFlowRelease(handoffPath);
   assert.equal(result.label, label);
   if (observer.placeLabel) assert.equal(await observer.placeLabel(result), label);
   return result;
@@ -470,10 +627,11 @@ export function deliveredResumeCommand(text) {
  * outside the worktree, and assert that the stage starts again there with
  * `FIXTURE.pointers`.
  *
- * The shell has a temp directory and home of its own, no host, no pins but the
- * command's, and a PATH whose only agent is the stub. The log must be in that
- * temp directory, and the stub's handoff path is relative, so it lands in the
- * directory the command changed to: no earlier launch can supply either.
+ * The shell has a temp directory and home of its own, no multiplexer host, no
+ * pins but the command's, and a PATH whose only agent is the stub. The log must be under
+ * the worktree's chain files folder, not in that temp directory, and the
+ * stub's handoff path is relative, so it lands in the directory the command
+ * changed to: no earlier launch can supply either.
  */
 export async function assertResumes(command, worktreePath) {
   const root = mkdtempSync(join(tmpdir(), "resume-"));
@@ -499,8 +657,16 @@ export async function assertResumes(command, worktreePath) {
     const output = `${ran.stdout}${ran.stderr}`;
     assert.equal(ran.status, 0, `the resume command failed: ${output}`);
 
+    const chainFiles = join(worktreePath, ".scratch", "software-factory");
     const log = /; log (\S+)\n/.exec(ran.stdout)?.[1];
-    assert.ok(log?.startsWith(temp), `the resumed run names its own log: ${output}`);
+    assert.ok(
+      log?.startsWith(join(chainFiles, "stage-logs")),
+      `the resumed run names its log under the worktree's chain files, not temp: ${output}`
+    );
+    assert.ok(
+      readdirSync(chainFiles).some((name) => name.startsWith("skillbook-chain-")),
+      `the resumed launch script lives under the worktree's chain files: ${output}`
+    );
     assert.ok(sentinelSeen(readFileSync(log, "utf8"), stageSentinel(INTEGRATION_SPEC, "dev-flow")), "resumed start line");
     const received = await handoffWritten(handoffPath);
     assert.ok(received.split("\n").includes(FIXTURE.pointers), `the resumed agent lacks the pointers: ${received}`);
@@ -511,10 +677,39 @@ export async function assertResumes(command, worktreePath) {
   }
 }
 
+/** One pass of the shared status view, as the observer reads it from a place. */
+function assertStatusViewPass(text, spec, { withPlaces = true, failedStages = [] } = {}) {
+  assert.ok(text.includes(`== chain #${spec} (software-factory) ==`), text);
+  assert.match(text, /-- branch:\n[0-9a-f]{7,} /);
+  assert.match(text, new RegExp(`-- fix tickets:\n${STUB_TICKET_LINE}`));
+  if (withPlaces) {
+    assert.ok(text.includes(`  chain #${spec}: dev-flow`), text);
+    assert.ok(text.includes(`  chain #${spec}: status`), text);
+  } else {
+    assert.match(text, /-- chain places:\n {2}\(none\)/);
+  }
+  if (failedStages.length > 0) {
+    for (const stage of failedStages) {
+      assert.ok(text.includes(`  chain #${spec}: ${stage}`), text);
+    }
+  } else {
+    assert.match(text, /-- failed stages:\n {2}\(none\)/);
+  }
+}
+
+async function waitForStatusView(observer, place, spec, what) {
+  return eventually(async () => {
+    const text = stripAnsi(await observer.placeText(place)).replaceAll("\r", "");
+    return text.includes(`== chain #${spec} (software-factory) ==`) &&
+      text.includes("-- failed stages:\n  (none)") &&
+      text;
+  }, what);
+}
+
 /**
  * The Kepler status place as an observer sees it: one open place with the
- * label and the chain's ids, whose screen shows a pass of the status loop. The
- * loop lists the same label, the stage's place, and the stub `gh`'s ticket.
+ * label and the chain's ids, whose screen shows a pass of the shared status
+ * view listing the stage's place, the stub `gh`'s ticket and no failed stage.
  * Opening it again reuses the place.
  */
 async function assertKeplerStatusPlace(observer, label) {
@@ -524,36 +719,57 @@ async function assertKeplerStatusPlace(observer, label) {
   const [{ id, repoId, worktreeId, taskId, worktreePath }] = places;
   assert.deepEqual({ repoId, worktreeId, taskId, worktreePath }, { ...observer.flags, worktreePath: observer.worktreePath });
 
-  // The typed loop is on the screen too, with its variables unexpanded.
-  const pass = new RegExp(`== chain #${spec} \\(software-factory\\) ==\\n[\\s\\S]*-- failed stages:\\n +\\S.*`);
-  const screen = await eventually(async () => {
-    const text = stripAnsi(await observer.placeText({ terminalId: id })).replaceAll("\r", "");
-    return pass.exec(text)?.[0];
-  }, "a pass of the status loop in the place text");
-  assert.match(screen, new RegExp(`-- fix tickets:\\n${STUB_TICKET_LINE}\\n`));
-  for (const listed of [label, stageLabel(spec, "dev-flow")]) assert.ok(screen.includes(`"label":"${listed}"`), screen);
-  assert.match(screen, /-- failed stages:\n {2}\(none\)$/);
+  const screen = await waitForStatusView(observer, { placeId: id }, spec, "a pass of the status view in the Kepler status place");
+  assertStatusViewPass(screen, spec);
 
-  await openStatusPlace({ spec, deps: observer.deps });
+  const again = await openStatusPlace({ spec, deps: observer.deps });
+  assert.equal(again.reused, true);
   assert.deepEqual((await observer.placesLabelled(label)).map((place) => place.id), [id], "the status place is reused");
 }
 
 /**
- * The hc status place as an observer sees it: its label, and a live place on a
- * bare shell. Until the shell has started, hc may report another foreground.
+ * The hc status place as an observer sees it: its label, a live place on a
+ * bare shell, and the typed 30 second loop. On the real multiplexer host the
+ * loop also prints a pass of the status view.
  */
 async function assertHcStatusPlace(observer, place, label) {
+  const spec = INTEGRATION_SPEC;
   assert.equal(await observer.placeLabel(place), label);
   await eventually(async () => {
     const { terminal } = await hcGetTerminal(place.placeId, observer.deps);
-    return terminal?.state === "live" && classifyHcForeground(terminal.foreground) === "bare-shell";
-  }, `a live bare shell in hc status place ${place.placeId}`);
+    return terminal?.state === "live";
+  }, `a live hc status place ${place.placeId}`);
+  const typed = await eventually(async () => {
+    const text = stripAnsi(await observer.placeText(place)).replaceAll("\r", "");
+    return text.includes("status-view.mjs") && text.includes("sleep 30") && text;
+  }, "the typed status loop in the hc status place");
+  if (observer.kind === "lab") assertStatusViewPass(await waitForStatusView(observer, place, spec, "a pass of the status view in the hc status place"), spec);
+  else assert.ok(typed.includes("sleep 30"));
+  const again = await openStatusPlace({ spec, deps: observer.deps });
+  assert.equal(again.reused, true);
+  assert.equal(again.placeId, place.placeId);
+}
+
+/** The tmux status place: a window named after the label running the status view. */
+async function assertTmuxStatusPlace(observer, place, label) {
+  const spec = INTEGRATION_SPEC;
+  assert.equal(place.kind, "place");
+  const info = await tmuxWindowInfo(place.placeId, observer.deps);
+  assert.ok(info, `the tmux status window is open: ${place.placeId}`);
+  assert.equal(info.label, label);
+  assert.equal(info.windowName, placeName(label));
+  const screen = await waitForStatusView(observer, place, spec, "a pass of the status view in the tmux status place");
+  assertStatusViewPass(screen, spec);
+  const again = await openStatusPlace({ spec, deps: observer.deps });
+  assert.equal(again.reused, true);
+  assert.equal(again.placeId, place.placeId);
 }
 
 /**
- * Run one named flow on a host (`kepler` | `hc` | `none`): on the real host
- * when its lab env is set (`KEPLER_SERVER_ROOT`, `HC_LAB_BIN`), on the fake
- * otherwise (ADR-0027, ADR-0029). Returns the host kind it ran on.
+ * Run one named flow on a multiplexer host (`kepler` | `hc` | `none`): on the
+ * real multiplexer host when its lab env is set (`KEPLER_SERVER_ROOT`,
+ * `HC_LAB_BIN`), on the fake otherwise (ADR-0027, ADR-0029). Returns the
+ * multiplexer host kind it ran on.
  */
 export async function runFlow(host, flowName, handoffPath) {
   assert.ok(FLOW_NAMES.includes(flowName), `unknown flow ${flowName}`);
@@ -564,8 +780,8 @@ export async function runFlow(host, flowName, handoffPath) {
   /**
    * A wake or grill that runs the stub agent: the prompt reaches the agent,
    * which writes it into the handoff, and it holds each of `carries`. With no
-   * host there is no place to run it in, and the observer sees the printed
-   * fallback instead.
+   * multiplexer host there is no place to run it in, and the observer sees the
+   * printed fallback instead.
    */
   const agentWitness = async (carries, open) => {
     writeFileSync(handoffPath, "");
@@ -597,12 +813,12 @@ export async function runFlow(host, flowName, handoffPath) {
         await launchAndWitness(observer, "implement-spec", handoffPath);
         break;
       case "resume": {
-        // A later review round goes back into the reviewer's place; with no host there is no place to reuse.
+        // A later review round goes back into the reviewer's place; with no multiplexer host there is no place to reuse.
         const first = await launchAndWitness(observer, "code-review-loop", handoffPath);
         const again = await launchAndWitness(observer, "code-review-loop", handoffPath);
         if (host !== "none") {
           assert.equal(again.reused, true);
-          assert.equal(again.terminalId, first.terminalId);
+          assert.equal(again.placeId, first.placeId);
         }
         break;
       }
@@ -613,9 +829,30 @@ export async function runFlow(host, flowName, handoffPath) {
         assert.equal(place.label, label);
         if (host === "hc") await assertHcStatusPlace(observer, place, label);
         if (host === "kepler") await assertKeplerStatusPlace(observer, label);
+        if (host === "tmux") await assertTmuxStatusPlace(observer, place, label);
         if (host === "none") {
-          assert.equal(place.path, "none");
-          assert.ok(observer.lines.includes("open-status-place: no multiplexer is hosting this conversation"));
+          assert.equal(place.kind, "none");
+          assert.match(place.command, /^node '.*\/status-view\.mjs' 359$/);
+          assert.ok(
+            place.stageLogs.startsWith(join(observer.worktreePath, ".scratch", "software-factory")),
+            `the stage logs live under the worktree's chain files: ${place.stageLogs}`
+          );
+          assert.ok(existsSync(place.stageLogs), `the stage logs folder exists: ${place.stageLogs}`);
+          const failedDir = join(place.stageLogs, "failed-fixture");
+          mkdirSync(failedDir, { recursive: true });
+          writeFileSync(
+            join(failedDir, "stage.log"),
+            `${stageSentinel(spec, "dev-flow")}\nFAILED: chain #${spec} dev-flow gave up on provider 'x'\n`
+          );
+          assert.ok(observer.lines.includes(`open-status-place: status view: ${place.command}`));
+          assert.ok(observer.lines.includes(`open-status-place: stage logs: ${place.stageLogs}`));
+          const ran = spawnSync("bash", ["-c", place.command], {
+            cwd: observer.worktreePath,
+            env: observer.deps.env,
+            encoding: "utf8",
+          });
+          assert.equal(ran.status, 0, ran.stderr);
+          assertStatusViewPass(ran.stdout, spec, { withPlaces: false, failedStages: ["dev-flow"] });
         }
         break;
       }
@@ -637,13 +874,36 @@ export async function runFlow(host, flowName, handoffPath) {
             deps: observer.deps,
           })
         );
+        const wakeText = observer.lines.join("\n");
+        if (host === "tmux" || host === "none") {
+          const failure =
+            "The chain parked: the dev-flow stage gave up on spec #359 — the chain tried the filled Provider slots in order, and the last failure stopped it.";
+          assert.ok(observer.lines.includes(failure), "the wake pause carries the failure");
+          assert.ok(observer.lines.includes("open-wake-session: handoff: none named in the resume command"));
+          assert.ok(observer.lines.includes("open-wake-session: resume with this exact command:"));
+          assert.ok(observer.lines.includes(resumeCommand), "the wake pause carries the exact resume command");
+        } else {
+          assert.ok(!wakeText.includes("resume with this exact command:"), `${host} gains no new wake pause`);
+        }
         if (host === "none") {
-          // No place to label: the observer sees the resume command printed.
-          assert.equal(wake.path, "fallback");
-          assert.ok(observer.lines.includes(resumeCommand));
+          // No place to label: the observer sees the pause with the reason and resume command printed.
+          assert.equal(wake.kind, "fallback");
+          assert.ok(observer.lines.includes("open-wake-session: no multiplexer is hosting this conversation"));
         } else {
           assert.equal(await observer.placeLabel(wake), wakeLabel(spec, "dev-flow"));
-          if (host === "kepler") assert.ok(wake.sessionId);
+          if (host === "kepler") {
+            assert.ok(wake.placeId);
+            assert.deepEqual(observer.lines, [
+              `open-wake-session: woke ${wakeLabel(spec, "dev-flow")} as Kepler session ${wake.placeId}`,
+            ]);
+          }
+          if (host === "hc") assert.deepEqual(observer.lines, []);
+          if (host === "tmux") {
+            assert.equal(wake.kind, "place");
+            assert.match(wakeText, /open-wake-session: woke chain #\d+: wake — dev-flow in tmux window /);
+            assert.match(wakeText, /attach with tmux attach -t /);
+            assert.ok(observer.lines.includes(resumeCommand), "the tmux wake place still opens with the pause");
+          }
         }
         // Run what the wake delivered, not the string it was given.
         const notice = host === "none" ? observer.lines.join("\n") : readFileSync(handoffPath, "utf8");
@@ -661,10 +921,36 @@ export async function runFlow(host, flowName, handoffPath) {
           })
         );
         if (observer.placeLabel) assert.equal(await observer.placeLabel(grill), stageLabel(spec, "grill-with-spec"));
-        if (host === "kepler") assert.ok(grill.sessionId);
+        if (host === "kepler") assert.ok(grill.placeId);
+        if (host === "tmux") assert.equal(grill.kind, "place");
         if (host === "none") {
-          assert.equal(grill.path, "pause");
-          assert.ok(observer.lines.some((line) => line.includes(FIXTURE.reEntryPrompt)));
+          assert.equal(grill.kind, "pause");
+          assert.ok(observer.lines.includes("open-grill-session: no multiplexer is hosting this conversation"));
+        }
+        const grillText = observer.lines.join("\n");
+        if (host === "tmux" || host === "none") {
+          assert.ok(observer.lines.includes(FIXTURE.reEntryPrompt), "the grill pause carries the finding");
+          assert.ok(observer.lines.includes("open-grill-session: handoff: none named in the re-entry prompt"));
+          assert.ok(observer.lines.includes("open-grill-session: resume with this exact command:"));
+          const resume = observer.lines[observer.lines.indexOf("open-grill-session: resume with this exact command:") + 1];
+          assert.ok(resume.includes("open-grill-session.mjs"), resume);
+          assert.ok(resume.includes(` ${spec} `), resume);
+          assert.ok(resume.includes(FIXTURE.reEntryPrompt), resume);
+        } else {
+          assert.ok(!grillText.includes("resume with this exact command:"), `${host} gains no new grill pause`);
+        }
+        if (host === "kepler") {
+          assert.deepEqual(observer.lines, [
+            `open-grill-session: opened ${stageLabel(spec, "grill-with-spec")} as Kepler session ${grill.placeId}`,
+          ]);
+        }
+        if (host === "hc") {
+          assert.equal(observer.lines.length, 1, "hc keeps its single result line");
+          assert.match(observer.lines[0], /^open-grill-session: opened chain #\d+: grill-with-spec in hc terminal /);
+        }
+        if (host === "tmux") {
+          assert.match(grillText, /open-grill-session: opened chain #\d+: grill-with-spec in tmux window /);
+          assert.match(grillText, /attach with tmux attach -t /);
         }
         break;
       }

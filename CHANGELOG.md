@@ -18,6 +18,87 @@
   miss comment and the `create-pr` report, and still refuses ponytail in the
   stages where it is off.
 
+## 3.7.0
+
+- **Host contract and registry** (#445): hc, Kepler, tmux and none are peers
+  behind one host contract and registry (ADR-0032), in detection order. The
+  launch, status, grill and wake helpers call the contract only and name no
+  multiplexer. `SKILLBOOK_HOST` (`hc`, `tmux`, `kepler`, `none`) picks the
+  multiplexer host and wins; an unknown value or a multiplexer host not usable
+  in this process is a hard error before any launch path. With
+  `SKILLBOOK_HOST` unset, detection is: hc when its terminal variable names a
+  live terminal, tmux when inside a tmux session, Kepler when its data
+  directory is readable, tmux when only its binary is on `PATH`, then none.
+  Kepler resolves its ids inside its own
+  module; the Agent table drops its Kepler adapter column and the contract
+  artifact keeps its shape and `agentAdapters` values. Stage instructions carry
+  one launch command with no `CHAIN-IDS` step or id flags, while the old id
+  flags stay accepted and pass through to the multiplexer host unchanged. A
+  conformance test runs against every registered multiplexer host, and the
+  packaged copies in every stage folder stay byte-identical with the shared
+  scripts.
+- **tmux multiplexer host** (#446): tmux fills the same contract as hc. A
+  place is a tmux window named from the chain label, not a pane or one session
+  per stage. Inside a tmux session the window opens in that session; outside
+  one the multiplexer host creates the detached session
+  `skillbook-chain-<spec>` if it is missing and prints the attach command
+  `tmux attach -t skillbook-chain-<spec>`. It works with no TTY and talks to
+  tmux only through its command line. It keeps the
+  start-line check with one relaunch, reviewer-place reuse across
+  `code-review-loop` rounds, the status, grill and wake places, and the
+  finished-place rule of ADR-0025 (a bare-shell window frees its name; an agent
+  or a running launch script is a hard error). The integration suite runs the
+  real tmux program on a throwaway socket for its flows, skips tmux cases with a
+  note when the binary is missing, and CI installs tmux.
+- **Status view and status place** (#447): `status-view.mjs <spec>` prints the
+  view once: branch log, fix tickets, chain places and failed stages.
+  Multiplexer hosts with places run that one command in a loop every 30
+  seconds in the `chain #<spec>: status` place and reuse a live place. On none
+  the status place prints the status command and the stage-log path instead.
+  The Kepler-only `kepler-status.sh` script is removed; every packaged copy
+  matches the shared script.
+- **Pause on the person** (#448): on tmux and none, a decision-forcing grill
+  route and a wake also print the pause in the conversation that launched: the
+  finding or failure, the handoff path and the exact resume command (ADR-0032).
+  On tmux the interactive grill or wake place still opens; hc and Kepler keep
+  their existing behavior.
+- **Chain files in the shared worktree** (#449): the chain's own files live
+  under `.scratch/software-factory/` of the shared worktree instead of the OS
+  temp directory: launch scripts, none multiplexer host stage logs, stalled
+  markers, the Kepler `nohup` fallback log, and the handoff docs written by
+  handoff-step. The environment guide states plainly that an ephemeral
+  container loses the worktree and those files as well unless the worktree or
+  its branch is pushed.
+- **Preflight** (#450): `node "<skill-dir>/scripts/preflight.mjs" [spec]` ships
+  in every stage pack. It prints the detected multiplexer host and reason, how
+  a person reaches a place there and how to operate the chain, each stage's
+  filled Provider slots with each Agent binary on `PATH`, the three packs the
+  chain
+  calls with their non-interactive install commands (`-g -a <agent> -s '*' -y`),
+  whether the chain files folder is writable, the `gh issue list` tracker check,
+  the per-stage permissions table and the ready Claude Code settings block from
+  the single source `permissions.mjs`. It lists every missing item and exits
+  non-zero, reports a missing Provider order first, makes no model call and
+  starts no Agent; launch still hard-errors naming the missing Provider variable.
+- **Environment guide and Where you run** (#451): one guide at
+  `skills/software-factory/docs/environments.md` covers hc on a dev-server,
+  Kepler, tmux only, no multiplexer (CI or a cloud container) and adding a
+  multiplexer host, with the pack install steps, the minimum `DEV_ENV_PROVIDER`
+  and `DEV_ENV_MODEL_<STAGE>` variables, multiplexer host selection, chain
+  files and the permissions table. Every stage skill carries the same short
+  "Where you run" section pointing to the preflight.
+- **Multiplexer-neutral docs and multiplexer-name verifier** (#451): the stage
+  skills, pack README and glossary stop naming a multiplexer where they
+  describe the chain; text specific to a multiplexer host lives in the guide
+  and that multiplexer host's notes. ADR-0022 and ADR-0025 are amended for
+  every multiplexer host, and ADR-0032 records the filled gaps
+  (preflight command, detached tmux session, guide path, permissions source).
+  The verifier fails when a multiplexer name appears in a helper outside its
+  multiplexer host module or registry, in a stage skill, the pack README or the
+  glossary, and checks the guide, the identical "Where you run" sections and
+  that the permissions table and Claude Code settings cannot drift from
+  `permissions.mjs`.
+
 ## 3.6.0
 
 - **untangle-with-spec** (#429): second software-factory chain entry beside
@@ -52,14 +133,14 @@
 ## 3.4.0
 
 - **Mux integration suite** (#359–#365, ADR-0026–0030): `npm run test:integration`
-  runs chain place operations across hc, Kepler, and no host with a mux filter
+  runs chain place operations across hc, Kepler, and no multiplexer host with a mux filter
   (`MUX_HOSTS`: any subset of `hc`, `kepler`, `none`; default all three). GitHub
   runs it on the fakes for every pull request. The Kepler adapter reads place
   text over `/ws`; lab probes use throwaway servers and skip when env is unset.
   The xai stub agent (`grok` on `PATH`) and nine flow scenarios run unattended.
   `npm run smoke:grok` launches one real Grok Build invocation by hand, outside
   CI and the suite.
-- **Stage start check** (#359): on every host, each stage now waits one second
+- **Stage start check** (#359): on every multiplexer host, each stage now waits one second
   after its start line before the agent starts, so the launch check can read the
   line before the agent's output scrolls it away. When a later review round
   reuses its reviewer place on hc or Kepler, a start line counts only below the
@@ -114,7 +195,7 @@
   trust-boundary validation, data-loss handling, security, or accessibility.
 - **Persistent reviewer** (#349, #346, ADR-0024): a later `code-review-loop`
   round on the same spec and integration branch reuses the existing reviewer
-  conversation through the host adapters; axis sub-agents still start fresh each
+  conversation through the multiplexer host's adapters; axis sub-agents still start fresh each
   round. Routes to `dev-flow`, `create-pr`, and `grill-with-spec` still open a
   new conversation. When the reviewer conversation is gone, the next round
   starts a fresh coordinator that reads earlier review reports.
@@ -222,7 +303,7 @@
   the handoff doc, the review report, the spec issue and the decision-forcing
   finding. Its Model pin is `opencode-go/glm-5.3` at max Effort
   (#290, #292, #297, #298, #299, #303).
-- Add the deterministic `pr-status.mjs` signal check any host can poll for
+- Add the deterministic `pr-status.mjs` signal check any multiplexer host can poll for
   one PR: it emits JSON with one entry per watched signal (conflict with
   `UNKNOWN` mergeability retried with bounded backoff, version collision even
   without file conflicts, CI failure on the head sha, unaddressed owner or
@@ -257,7 +338,7 @@
 - The pack helper opens the next place through the multiplexer hosting this
   conversation. Kepler, hc, and a conversation with no multiplexer are peers
   behind one contract, and the launch helper splits into the chain script and
-  those host modules (ADR-0022, #166, #286). An hc place copies the hosting
+  those multiplexer host modules (ADR-0022, #166, #286). An hc place copies the hosting
   terminal's `herdr.space` label, keeps this conversation as its parent, and
   starts the Agent where Kepler leaves an unread session.
 

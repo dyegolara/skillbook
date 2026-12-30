@@ -10,10 +10,7 @@ import { isolateEnv, ownTempRoot } from "../harness/isolated_env.mjs";
 import {
   CHAIN_OUTCOMES,
   GIVE_UP_ROUTES,
-  ConnectionError,
   INJECTED_LINE_LIMIT_BYTES,
-  KEPLER_DATA_DIR,
-  NO_KEPLER_ADAPTER,
   RETRY_ATTEMPTS,
   RETRY_SLEEPS_SECONDS,
   SENTINEL_PREFIX,
@@ -30,30 +27,40 @@ import {
   chainCore,
   chainLabel,
   commandWithPointer,
-  createLabeledSession,
-  failureLines,
-  findLabeledTerminal,
   firstUsableSlot,
-  isConnectionError,
-  keplerAdapterId,
   launchHelperPath,
-  main,
+  runPinEnvironment,
+  shellQuote,
+  stageLabel,
+  stageSlots,
+  stageSentinel,
+  wakeHelperPath,
+  writeLaunchScript,
+} from "./chain-wrapper.mjs";
+import { launchStage, main } from "./launch-stage.mjs";
+import {
+  KEPLER_ADAPTERS,
+  NO_KEPLER_ADAPTER,
+  createLabeledSession,
+  findLabeledTerminal,
+  grillPin,
+  host as keplerHost,
+  keplerAdapterId,
+  launchDetached,
+  runSessionHelper,
+} from "./host-kepler.mjs";
+import {
+  ConnectionError,
+  KEPLER_DATA_DIR,
+  isConnectionError,
   parseIdFlags,
   pickAnchor,
   reachApi,
   readKeplerApiBase,
   resolveIds,
-  runPinEnvironment,
-  runSessionHelper,
-  sentinelSeen,
-  shellQuote,
-  stageLabel,
-  stageSlots,
-  stageSentinel,
-  stripAnsi,
-  wakeHelperPath,
-  writeLaunchScript,
-} from "./launch-stage.mjs";
+} from "./kepler-ids.mjs";
+import { failureLines } from "./host-shared.mjs";
+import { sentinelSeen, sentinelSeenAfter, stripAnsi } from "./host-place.mjs";
 import {
   AGENTS,
   AGENT_COMMANDS,
@@ -69,7 +76,6 @@ import {
   stageKey,
   stageProviderVarName,
 } from "./env-defaults.mjs";
-import { grillPin } from "./open-grill-session.mjs";
 import { fakeKeplerSocket } from "../harness/kepler_fake_ws.mjs";
 
 // The env-defaults stage key for each launch stage. Every pin value in these
@@ -190,11 +196,6 @@ test("stageKey maps every launch stage to its env-defaults key and rejects the r
   assert.throws(() => stageKey("made-up"), /unknown stage/i);
 });
 
-test("the launch helper does not re-export the stage guard", async () => {
-  const launch = await import("./launch-stage.mjs");
-  assert.equal(Object.hasOwn(launch, "stageKey"), false); // the wake helper imports the real target
-});
-
 test("the launch guard rejects the grill stage while the grill helper's grillPin still resolves it", () => {
   // The regression: #162's guard validated against all of DEFAULTS.stages, so
   // `grill` built a launch command instead of erroring. The launch helper's
@@ -212,7 +213,7 @@ test("the launch guard rejects the grill stage while the grill helper's grillPin
   assert.deepEqual(grillPin({ DEV_ENV_PROVIDER: DEFAULT_PROVIDER }), {
     model: DEFAULTS.stages.GRILL.model,
     effort: DEFAULTS.stages.GRILL.effort,
-    adapterId: AGENT_COMMANDS[providerAgent(DEFAULT_PROVIDER)].adapterId,
+    adapterId: KEPLER_ADAPTERS[providerAgent(DEFAULT_PROVIDER)],
   });
 });
 
@@ -363,7 +364,7 @@ test("an unknown stage is a hard error before any environment is read", () => {
 test("the adapter check takes the Agent and looks its own row up: hermes carries no adapter", () => {
   for (const agent of AGENTS) {
     if (agent === "hermes") continue;
-    assert.equal(keplerAdapterId(agent, "the test consequence"), AGENT_COMMANDS[agent].adapterId);
+    assert.equal(keplerAdapterId(agent, "the test consequence"), KEPLER_ADAPTERS[agent]);
   }
   assert.throws(
     () => keplerAdapterId("hermes", "the test consequence"),
@@ -526,17 +527,17 @@ test("a resolved, a missing and a whitespace-only provider key change nothing ab
   const scripts = [];
   for (const env of envs) {
     const { fetchImpl, WebSocketImpl, inputs: inputBodies } = mockKeplerApi({
-      terminals: [{ worktreePath: "/work/tree", label: "Terminal 1", repoId: "r", worktreeId: "w", taskId: "t" }],
+      terminals: [{ worktreePath: WORKTREE_PATH, label: "Terminal 1", repoId: "r", worktreeId: "w", taskId: "t" }],
       terminalEnv: env,
     });
     const result = await main(["dev-flow", "55", "pointers"], {
       env,
-      apiBase: "http://api.test",
+      host: keplerHost, apiBase: "http://api.test",
       fetchImpl, WebSocketImpl,
-      worktreePath: "/work/tree",
+      worktreePath: WORKTREE_PATH,
       write: () => {},
     });
-    assert.equal(result.path, "api");
+    assert.equal(result.kind, "api");
     inputs.push(inputBodies()[0].input);
     scripts.push(injectedScript(inputBodies()[0].input));
   }
@@ -560,14 +561,16 @@ test("an API launch does not require the caller's API key; authentication is use
     ["dev-flow", "55", "pointers", "--repo-id", "r", "--worktree-id", "w", "--task-id", "t"],
     {
       env: LAUNCH_ENV,
-      apiBase: "http://api.test",
+      host: keplerHost, apiBase: "http://api.test",
       fetchImpl, WebSocketImpl,
       spawnImpl,
       write: () => {},
+      worktreePath: WORKTREE_PATH,
     }
   );
-  assert.equal(result.path, "api");
-  assert.equal(result.terminalId, "term-auth");
+  assert.equal(result.kind, "api");
+  assert.equal(result.placeId, "term-auth");
+  assert.equal("terminalId" in result, false);
   assert.equal(spawnCalls.length, 0);
 });
 
@@ -576,14 +579,15 @@ test("a whitespace-only provider API key does not block the user-managed offline
   const { spawnImpl, calls: spawnCalls } = spawnRecorder();
   const result = await main(["dev-flow", "55", "pointers"], {
     env: { ...openRouterSlotEnv("dev-flow"), [keyVariable]: "   " },
-    apiBase: "http://127.0.0.1:1",
+    host: keplerHost, apiBase: "http://127.0.0.1:1",
     fetchImpl: async () => {
       throw new Error("fetch failed");
     },
     spawnImpl,
     write: () => {},
+    worktreePath: WORKTREE_PATH,
   });
-  assert.equal(result.path, "nohup");
+  assert.equal(result.kind, "nohup");
   assert.equal(spawnCalls.length, 1);
   assert.equal(spawnCalls[0][2].env[keyVariable], undefined);
 });
@@ -602,14 +606,14 @@ test("the injected terminal input fits the terminal's per-line buffer", async ()
     ["code-review-loop", "55", pointers, "--repo-id", "r", "--worktree-id", "w", "--task-id", "t"],
     {
       env: CODE_REVIEW_WRAPPER_ENV,
-      apiBase: "http://api.test",
+      host: keplerHost, apiBase: "http://api.test",
       fetchImpl, WebSocketImpl,
       worktreePath: WORKTREE_PATH,
       write: () => {},
     }
   );
 
-  assert.equal(result.path, "api");
+  assert.equal(result.kind, "api");
   const input = inputs()[0].input;
   const longest = Math.max(...input.split("\n").map((line) => Buffer.byteLength(line)));
   assert.ok(longest <= INJECTED_LINE_LIMIT_BYTES, `longest injected line is ${longest} bytes`);
@@ -729,54 +733,19 @@ const REUSED_SCREENS = {
   },
 };
 
-/** Launch a later review round into the reused place whose screen `after` draws. */
-async function launchReusedRound(host, { prior, after }, started) {
-  const worktreePath = "/work/tree";
-  let line;
-  const text = () => (line === undefined ? prior : after(line, ...started));
-  const common = { env: LAUNCH_ENV, worktreePath, sleepImpl: async () => {}, write: () => {} };
-  const args = ["code-review-loop", "77", "round two pointers"];
-  if (host === "kepler") {
-    const label = "chain #77: code-review-loop";
-    const { fetchImpl, WebSocketImpl } = mockKeplerApi({
-      terminals: [{ worktreePath, label, id: "term-reuse", repoId: "r", worktreeId: "w", taskId: "t" }],
-      handlers: {
-        input: (call) => {
-          line = call.body.input.trimEnd();
-          return okResponse(null);
-        },
-        placeText: text,
-      },
-    });
-    return main(args, { ...common, apiBase: "http://api.test", fetchImpl, WebSocketImpl });
-  }
-  const answers = {
-    get: () => ({ labels: { "herdr.space": "space-1" } }),
-    ls: () => ({ terminals: [{ address: "t-review", cwd: worktreePath, state: "live" }] }),
-    send: (argv) => {
-      line = argv[2];
-      return {};
-    },
-    read: () => ({ text: text() }),
-  };
-  const hcRunner = async (argv) => ({ status: 0, stdout: JSON.stringify(answers[argv[0]](argv)), stderr: "" });
-  return main(args, { ...common, env: { ...LAUNCH_ENV, HC_TERMINAL_ID: "host-t1" }, hcRunner });
-}
+const TYPED_LINE = "bash '/tmp/skillbook-chain-new/launch.sh'";
 
-for (const host of ["kepler", "hc"]) {
+test("a reused place confirms only a start line below the typed line", () => {
   for (const [name, shape] of Object.entries(REUSED_SCREENS)) {
-    test(`a reused ${host} place, ${name}: a typed line that never ran is a wedge`, async () => {
-      await assert.rejects(launchReusedRound(host, shape, []), { code: "STAGE_SENTINEL_TIMEOUT" });
-    });
-    test(`a reused ${host} place, ${name}: the start line after the typed line confirms`, async () => {
-      assert.equal((await launchReusedRound(host, shape, [REVIEW_SENTINEL, "$ "])).reused, true);
-    });
+    assert.equal(sentinelSeenAfter(shape.prior, REVIEW_SENTINEL, TYPED_LINE), false, name);
+    assert.equal(sentinelSeenAfter(shape.after(TYPED_LINE), REVIEW_SENTINEL, TYPED_LINE), false, name);
+    assert.equal(
+      sentinelSeenAfter(shape.after(TYPED_LINE, REVIEW_SENTINEL, "$ "), REVIEW_SENTINEL, TYPED_LINE),
+      true,
+      name
+    );
   }
-  test(`a reused ${host} place whose screen does not show the typed line yet is not confirmed`, async () => {
-    const shape = { prior: screen(...rows(20), "$ "), after: () => screen(...OLD_ROUND, "$ ") };
-    await assert.rejects(launchReusedRound(host, shape, []), { code: "STAGE_SENTINEL_TIMEOUT" });
-  });
-}
+});
 
 // --- a stage that fills the screen at once ---
 
@@ -841,7 +810,7 @@ for (const host of ["kepler", "hc"]) {
               placeText: place.read,
             },
           });
-          result = await main(args, { ...deps, apiBase: "http://api.test", fetchImpl, WebSocketImpl });
+          result = await main(args, { ...deps, host: keplerHost, apiBase: "http://api.test", fetchImpl, WebSocketImpl });
           requests.push(...calls.filter((call) => call.method === "POST").map((call) => call.url.split("/").at(-1)));
         } else {
           const answers = {
@@ -874,7 +843,7 @@ for (const host of ["kepler", "hc"]) {
 }
 
 test("a reused hc reviewer place does not confirm until this injection prints the sentinel", async () => {
-  const worktreePath = "/work/tree";
+  const worktreePath = WORKTREE_PATH;
   const label = "chain #77: code-review-loop";
   const sentinel = stageSentinel("77", "code-review-loop");
   let sendCount = 0;
@@ -1324,9 +1293,9 @@ test("each launching skill runs its helpers from an isolated installed folder", 
       const { fetchImpl, WebSocketImpl, calls } = mockKeplerApi({ terminals: [] });
       await installedMain(
         ["dev-flow", "55", "pointers", "--repo-id", "r", "--worktree-id", "w", "--task-id", "t"],
-        { env: LAUNCH_ENV, apiBase: "http://api.test", fetchImpl, WebSocketImpl, worktreePath: "/work/tree", write: () => {} }
+        { env: LAUNCH_ENV, host: keplerHost, apiBase: "http://api.test", fetchImpl, WebSocketImpl, worktreePath: WORKTREE_PATH, write: () => {} }
       );
-      assert.equal(calls[0].body.worktreePath, "/work/tree");
+      assert.equal(calls[0].body.worktreePath, WORKTREE_PATH);
       const wake = await import(pathToFileURL(join(folder, "scripts/open-wake-session.mjs")));
       assert.equal(typeof wake.main, "function");
       if (skill === "code-review-loop") {
@@ -1356,250 +1325,6 @@ test("direct helper entrypoints execute when invoked through symlinked skill ins
     assert.match(wake.stderr, /open-wake-session: usage:/);
   } finally {
     rmSync(installed, { recursive: true, force: true });
-  }
-});
-
-test("the shared fresh/re-entry status request encodes all required fields safely", () => {
-  const text = readFileSync(new URL("./kepler-status.sh", import.meta.url), "utf8");
-  const command = /-d "\$\((jq -n[\s\S]*?)\)" \\/.exec(text)?.[1];
-  assert.ok(command, "the status terminal body must be constructed with jq");
-  const worktreePath = '/work/a "quoted"\\tree';
-  const result = spawnSync("bash", ["-c", command], {
-    encoding: "utf8",
-    env: isolateEnv({ ...process.env, REPO_ID: "r", WORKTREE_ID: "w", TASK_ID: "t", WORKTREE: worktreePath, SPEC: "55" }),
-  });
-  assert.equal(result.status, 0, result.stderr);
-  assert.deepEqual(JSON.parse(result.stdout), {
-    repoId: "r", worktreeId: "w", taskId: "t", worktreePath, label: "chain #55: status",
-  });
-});
-
-test("the status loop surfaces printed FAILED markers and ignores the wrapper's quoted echo", () => {
-  const text = readFileSync(new URL("./kepler-status.sh", import.meta.url), "utf8");
-  assert.ok(!text.includes("terminal/buffer"), "Kepler has no buffer route (ADR-0028)");
-  assert.ok(text.includes('node "$PLACE_TEXT" "$API" "$tid"'), "the loop reads each chain place over the /ws reader");
-  assert.ok(text.includes("/kepler-ws-place-text.mjs\""), "the reader is the packaged /ws helper");
-  const pattern = /\| grep -Eq "([^"]+)"/.exec(text)?.[1];
-  assert.ok(pattern, "the loop must grep the stripped place text for the FAILED marker");
-  assert.ok(text.includes("and .label != $status"), "the loop must skip the status terminal's own buffer");
-  const marker = pattern.replace("$SPEC", "55");
-  const matches = (sample) => spawnSync("grep", ["-Eq", marker], { input: sample, env: isolateEnv(process.env) }).status === 0;
-  assert.equal(matches("\rFAILED: chain #55 dev-flow gave up after 5 attempts\r\n"), true);
-  assert.equal(
-    matches("$ printf '%s\\n' 'FAILED: chain #55 dev-flow gave up after 5 attempts' 'FAILED: resume with: pi --print ...'\n"),
-    false
-  );
-  assert.equal(matches("FAILED: resume with: pi --print ...\n"), false);
-});
-
-test("the status loop passes worktree values as quoted shell assignments", () => {
-  const text = readFileSync(new URL("./kepler-status.sh", import.meta.url), "utf8");
-  assert.ok(text.includes('git -C "$WORKTREE"'), "the loop uses the WORKTREE variable");
-  assert.ok(text.includes('curl -sf --max-time 5 "$API/terminal/list"'), "the loop uses the API variable");
-  assert.ok(text.includes('FAILED: chain #$SPEC '), "the loop uses the SPEC variable");
-  assert.ok(!/__WORKTREE__|__API__|__SPEC__/.test(text), "the loop does not substitute values into code");
-
-  const marker = join(tmpdir(), `software-factory-injection-${process.pid}`);
-  rmSync(marker, { force: true });
-  const worktreePath = `/work/tree & "$(touch ${marker})"`;
-  const placeText = `/skills/it's $(touch ${marker})/kepler-ws-place-text.mjs`;
-  // The script's own line, run on a loop body that prints what reached it.
-  const render = /^ *LOOP=\$\(printf .*\)$/m.exec(text)?.[0];
-  assert.ok(render, "the script renders the loop with printf");
-  const result = spawnSync("bash", ["-c", `${render}\neval "$LOOP"`], {
-    encoding: "utf8",
-    env: isolateEnv({
-      ...process.env,
-      WORKTREE: worktreePath,
-      API: "http://api.test",
-      SPEC: "55",
-      PLACE_TEXT: placeText,
-      LOOP: `printf '%s\\n' "$WORKTREE" "$API" "$SPEC" "$PLACE_TEXT"`,
-    }),
-  });
-  assert.equal(result.status, 0, result.stderr);
-  assert.equal(result.stdout, `${worktreePath}\nhttp://api.test\n55\n${placeText}\n`);
-  assert.equal(existsSync(marker), false);
-});
-
-test("the status loop lists the open sub-issues of the chain's spec", () => {
-  const home = mkdtempSync(join(tmpdir(), "kepler-status-tickets-"));
-  try {
-    const stub = (name, body) => writeFileSync(join(home, name), `#!/usr/bin/env bash\n${body}\n`, { mode: 0o755 });
-    // Kepler: one session for this conversation, no terminal yet; the loop
-    // typed into the new terminal is kept in input.json. That body names the
-    // other routes, so its case comes first.
-    stub("curl", `case "$*" in
-  *terminal/input*) printf '%s' "\${@: -1}" > "$STUB_DIR/input.json" ;;
-  *terminal/list*) echo '[]' ;;
-  *agent/sessions*) printf '[{"worktreePath":"%s","id":"s","repoId":"r","worktreeId":"w","taskId":"t"}]' "$WORKTREE" ;;
-  *terminal/start*) echo '{"terminalId":"term"}' ;;
-esac`);
-    // gh: like the real one, --jq takes one value and a stray argument is an error.
-    stub("gh", `[ "$1 $2" = "issue list" ] || exit 1
-shift 2
-filter=.
-while [ $# -gt 0 ]; do
-  case "$1" in
-    --jq) filter="$2"; shift 2 ;;
-    --state|--limit|--json) shift 2 ;;
-    *) echo "unknown arguments [\\"$1\\"]" >&2; exit 1 ;;
-  esac
-done
-jq -r "$filter" "$STUB_DIR/issues.json"`);
-    writeFileSync(join(home, "issues.json"), JSON.stringify([
-      { number: 61, state: "OPEN", title: "First ticket", parent: { number: 55 } },
-      { number: 62, state: "OPEN", title: "Ticket of another spec", parent: { number: 555 } },
-      { number: 63, state: "OPEN", title: "Issue with no parent", parent: null },
-      { number: 64, state: "OPEN", title: "Second ticket", parent: { number: 55 } },
-    ]));
-    const env = isolateEnv({
-      ...process.env,
-      PATH: `${home}:${process.env.PATH}`,
-      STUB_DIR: home,
-      SPEC: "55",
-      WORKTREE: home,
-      KEPLER_SESSION_ID: "s",
-    }, home);
-    const opened = spawnSync("bash", [fileURLToPath(new URL("./kepler-status.sh", import.meta.url))], { encoding: "utf8", env });
-    assert.equal(opened.status, 0, opened.stderr);
-
-    // One pass of the loop: its closing sleep ends the shell.
-    const { input } = JSON.parse(readFileSync(join(home, "input.json"), "utf8"));
-    const pass = spawnSync("bash", ["-c", `sleep() { exit 0; }\n${input}`], { encoding: "utf8", env });
-    const listing = /-- fix tickets:\n([\s\S]*?)\n-- chain terminals:/.exec(pass.stdout)?.[1];
-    assert.equal(listing, "#61 OPEN First ticket\n#64 OPEN Second ticket\n", pass.stderr);
-    assert.doesNotMatch(pass.stderr, /unknown arguments/);
-  } finally {
-    rmSync(home, { recursive: true, force: true });
-  }
-});
-
-/** The environment the status script and its loop run in, with the stubs in `home`. */
-function statusEnv(home) {
-  return isolateEnv({
-    ...process.env,
-    PATH: `${home}:${process.env.PATH}`,
-    STUB_DIR: home,
-    SPEC: "55",
-    WORKTREE: home,
-    KEPLER_SESSION_ID: "s",
-  }, home);
-}
-
-/**
- * The input the status script types into its place, run against stubs written in
- * `home`. `places` maps each chain place's label to the body of the reader that
- * stands in for `node`; `listCall` is the body of the loop's `/terminal/list`
- * call. All of them can use `$STUB_DIR`.
- */
-function typedStatusInput(home, places = {}, listCall = 'cat "$STUB_DIR/list.json"') {
-  const stub = (name, body) => writeFileSync(join(home, name), `#!/usr/bin/env bash\n${body}\n`, { mode: 0o755 });
-  stub("gh", "echo '[]'");
-  // Until the loop has been typed, the script itself lists the terminals.
-  stub("curl", `case "$*" in
-  *terminal/input*) printf '%s' "\${@: -1}" > "$STUB_DIR/input.json" ;;
-  *terminal/list*) if [ -e "$STUB_DIR/input.json" ]; then ${listCall}; else cat "$STUB_DIR/list.json"; fi ;;
-  *agent/sessions*) printf '[{"worktreePath":"%s","id":"s","repoId":"r","worktreeId":"w","taskId":"t"}]' "$WORKTREE" ;;
-  *terminal/start*) echo '{"terminalId":"term"}' ;;
-esac`);
-  const cases = Object.values(places).map((body, i) => `  t${i}) ${body} ;;`);
-  stub("node", `case "$3" in\n${cases.join("\n")}\nesac`);
-  writeFileSync(join(home, "list.json"), JSON.stringify(
-    Object.keys(places).map((label, i) => ({ id: `t${i}`, worktreePath: home, label, exited: false }))
-  ));
-  const opened = spawnSync("bash", [fileURLToPath(new URL("./kepler-status.sh", import.meta.url))], { encoding: "utf8", env: statusEnv(home) });
-  assert.equal(opened.status, 0, opened.stderr);
-  return JSON.parse(readFileSync(join(home, "input.json"), "utf8")).input;
-}
-
-/** What the status loop prints until its `sleep` has been called `passes` times. */
-function statusLoopOutput(places, { passes = 1, listCall } = {}) {
-  const home = mkdtempSync(join(tmpdir(), "kepler-status-failed-"));
-  try {
-    const input = typedStatusInput(home, places, listCall);
-    const sleepStub = `slept=0; sleep() { echo "sleep $1"; slept=$((slept + 1)); [ $slept -lt ${passes} ] || exit 0; }`;
-    return spawnSync("bash", ["-c", `${sleepStub}\n${input}`], { encoding: "utf8", env: statusEnv(home), timeout: 30_000 }).stdout;
-  } finally {
-    rmSync(home, { recursive: true, force: true });
-  }
-}
-
-/** The failed-stages lines from one pass of the status loop. */
-function failedStages(places, options) {
-  return /-- failed stages:\n([\s\S]*)sleep 30\n$/.exec(statusLoopOutput(places, options))?.[1];
-}
-
-test("no line the status script types into the place is a comment, which interactive zsh would run", (t) => {
-  const home = mkdtempSync(join(tmpdir(), "kepler-status-typed-"));
-  t.after(() => rmSync(home, { recursive: true, force: true }));
-  const typed = typedStatusInput(home);
-  assert.match(typed, /^while true; do$/m);
-  assert.deepEqual(typed.split("\n").filter((line) => line.trimStart().startsWith("#")), []);
-});
-
-test("the status loop comes back for another pass after 30 seconds", () => {
-  const output = statusLoopOutput({ "chain #55: dev-flow": "echo 'FAILED: chain #55 dev-flow gave up'" }, { passes: 3 });
-  const pass = "-- failed stages:\n  chain #55: dev-flow\nsleep 30\n";
-  assert.equal(output.split(pass).length - 1, 3, output);
-});
-
-test("the status loop shows a terminal list it cannot read as unreadable, and waits for it only so long", () => {
-  const places = { "chain #55: dev-flow": "echo 'FAILED: chain #55 dev-flow gave up'" };
-  for (const listCall of [
-    "exit 7", // refused
-    "echo 'Internal Server Error'",
-    "echo '{\"error\":\"x\"}'",
-    // A silent server: only a call with a time limit gives up on it.
-    `case "$*" in *"--max-time 5 "*) exit 28 ;; *) command sleep 2; echo '[]' ;; esac`,
-  ]) {
-    const output = statusLoopOutput(places, { listCall });
-    assert.match(output, /-- chain terminals:\n {2}\(unreadable\)\n\n-- failed stages:\n {2}\(unreadable\)\nsleep 30\n$/, listCall);
-  }
-  assert.match(statusLoopOutput(places), /-- chain terminals:\n"label":"chain #55: dev-flow"\n/);
-});
-
-test("the status loop shows a place it cannot read as unreadable, not as a chain with no failed stage", () => {
-  assert.equal(
-    failedStages({
-      "chain #55: babysit-pr": "echo 'still working'",
-      "chain #55: code-review-loop": "echo 'Timed out reading place text' >&2; exit 1",
-      "chain #55: dev-flow": "echo 'FAILED: chain #55 dev-flow gave up'",
-    }),
-    "  chain #55: code-review-loop (unreadable)\n  chain #55: dev-flow\n"
-  );
-  assert.equal(failedStages({ "chain #55: dev-flow": "echo 'still working'" }), "  (none)\n");
-  assert.equal(failedStages({}), "  (none)\n");
-});
-
-test("the status loop reads its places at the same time, so several silent ones cost one timeout", () => {
-  // Each read answers only once all three have started, and gives up after 5 s.
-  const together = `touch "$STUB_DIR/started-$3"
-    for _ in $(seq 50); do
-      set -- "$STUB_DIR"/started-*
-      [ $# -eq 3 ] && { echo 'FAILED: chain #55 read together'; exit 0; }
-      sleep 0.1
-    done
-    exit 1`;
-  assert.equal(
-    failedStages({ "chain #55: a": together, "chain #55: b": together, "chain #55: c": together }),
-    "  chain #55: a\n  chain #55: b\n  chain #55: c\n"
-  );
-});
-
-test("the Kepler status script exits before CHAIN-IDS when this conversation has no id triple", () => {
-  const home = mkdtempSync(join(tmpdir(), "kepler-status-home-"));
-  try {
-    const result = spawnSync("bash", [fileURLToPath(new URL("./kepler-status.sh", import.meta.url))], {
-      encoding: "utf8",
-      env: isolateEnv({ PATH: process.env.PATH, SPEC: "55", TMPDIR: home }, home),
-    });
-    assert.notEqual(result.status, 0);
-    assert.match(result.stderr, /no KEPLER_SESSION_ID/);
-    assert.equal(result.stdout.includes("CHAIN-IDS"), false);
-    assert.equal(result.stdout.includes("--repo-id"), false);
-  } finally {
-    rmSync(home, { recursive: true, force: true });
   }
 });
 
@@ -1638,7 +1363,7 @@ test("parseIdFlags throws when a flag value is missing", () => {
 // --- the four-piece contract: anchor preference ---
 
 test("pickAnchor prefers a chain-labeled terminal on the worktree", () => {
-  const worktreePath = "/work/tree";
+  const worktreePath = WORKTREE_PATH;
   const terminals = [
     { worktreePath, label: "Terminal 1", repoId: "plain", worktreeId: "plain", taskId: "plain" },
     { worktreePath, label: "chain #55: implement-spec", repoId: "chain", worktreeId: "chain", taskId: "chain" },
@@ -1647,7 +1372,7 @@ test("pickAnchor prefers a chain-labeled terminal on the worktree", () => {
 });
 
 test("pickAnchor accepts any terminal on the worktree when none is chain-labeled", () => {
-  const worktreePath = "/work/tree";
+  const worktreePath = WORKTREE_PATH;
   const terminals = [
     { worktreePath: "/somewhere/else", label: "chain #41: dev-flow" },
     { worktreePath, label: "Terminal 1", repoId: "plain", worktreeId: "plain", taskId: "plain" },
@@ -1656,13 +1381,13 @@ test("pickAnchor accepts any terminal on the worktree when none is chain-labeled
 });
 
 test("pickAnchor returns null when the worktree has no terminal", () => {
-  assert.equal(pickAnchor([{ worktreePath: "/elsewhere", label: "chain #41: dev-flow" }], "/work/tree"), null);
-  assert.equal(pickAnchor([], "/work/tree"), null);
-  assert.equal(pickAnchor(undefined, "/work/tree"), null);
+  assert.equal(pickAnchor([{ worktreePath: "/elsewhere", label: "chain #41: dev-flow" }], WORKTREE_PATH), null);
+  assert.equal(pickAnchor([], WORKTREE_PATH), null);
+  assert.equal(pickAnchor(undefined, WORKTREE_PATH), null);
 });
 
 test("pickAnchor only reuses a chain terminal for the requested spec", () => {
-  const worktreePath = "/work/tree";
+  const worktreePath = WORKTREE_PATH;
   const terminals = [
     { worktreePath, label: "chain #41: dev-flow", repoId: "wrong", worktreeId: "wrong", taskId: "wrong" },
     { worktreePath, label: "chain #55: implement-spec", repoId: "right", worktreeId: "right", taskId: "right" },
@@ -1672,7 +1397,7 @@ test("pickAnchor only reuses a chain terminal for the requested spec", () => {
 });
 
 test("pickAnchor may use an unlabeled terminal when no chain terminal exists for another spec", () => {
-  const worktreePath = "/work/tree";
+  const worktreePath = WORKTREE_PATH;
   const terminals = [
     { worktreePath, label: "chain #41: dev-flow", repoId: "wrong" },
     { worktreePath, label: "Terminal 1", repoId: "plain" },
@@ -1690,7 +1415,7 @@ test("resolveIds returns the explicit flags without touching the API", async () 
     fetchImpl: async () => {
       throw new Error("the API must not be called");
     },
-    worktreePath: "/work/tree",
+    worktreePath: WORKTREE_PATH,
     flags: { repoId: "r", worktreeId: "w", taskId: "t" },
   });
   assert.deepEqual(ids, { repoId: "r", worktreeId: "w", taskId: "t" });
@@ -1698,24 +1423,137 @@ test("resolveIds returns the explicit flags without touching the API", async () 
 
 test("resolveIds derives ids from a terminal on the worktree when no flags are given", async () => {
   const { fetchImpl } = mockKeplerApi({
-    terminals: [{ worktreePath: "/work/tree", label: "Terminal 1", repoId: "r", worktreeId: "w", taskId: "t" }],
+    terminals: [{ worktreePath: WORKTREE_PATH, label: "Terminal 1", repoId: "r", worktreeId: "w", taskId: "t" }],
   });
-  const ids = await resolveIds({ apiBase: "http://api.test", fetchImpl, worktreePath: "/work/tree" });
+  const ids = await resolveIds({ apiBase: "http://api.test", fetchImpl, worktreePath: WORKTREE_PATH });
   assert.deepEqual(ids, { repoId: "r", worktreeId: "w", taskId: "t" });
 });
 
-test("resolveIds throws when there are no flags and no anchor", async () => {
+test("resolveIds derives a fresh chain's ids from KEPLER_SESSION_ID when no anchor exists", async () => {
+  const sessions = [
+    {
+      id: "sess-fresh",
+      worktreePath: WORKTREE_PATH,
+      repoId: "r",
+      worktreeId: "w",
+      taskId: "t",
+    },
+  ];
+  const { fetchImpl, calls } = mockKeplerApi({ terminals: [], sessions });
+  const ids = await resolveIds({
+    apiBase: "http://api.test",
+    fetchImpl,
+    worktreePath: WORKTREE_PATH,
+    env: { KEPLER_SESSION_ID: "sess-fresh" },
+  });
+  assert.deepEqual(ids, { repoId: "r", worktreeId: "w", taskId: "t" });
+  assert.deepEqual(
+    calls.map((call) => new URL(call.url).pathname),
+    ["/terminal/list", "/agent/sessions"]
+  );
+});
+
+test("resolveIds prefers an anchor terminal over KEPLER_SESSION_ID", async () => {
+  const terminals = [
+    {
+      worktreePath: WORKTREE_PATH,
+      label: "chain #55: dev-flow",
+      repoId: "anchor",
+      worktreeId: "anchor",
+      taskId: "anchor",
+    },
+  ];
+  const sessions = [
+    {
+      id: "sess-fresh",
+      worktreePath: WORKTREE_PATH,
+      repoId: "session",
+      worktreeId: "session",
+      taskId: "session",
+    },
+  ];
+  const { fetchImpl, calls } = mockKeplerApi({ terminals, sessions });
+  const ids = await resolveIds({
+    apiBase: "http://api.test",
+    fetchImpl,
+    worktreePath: WORKTREE_PATH,
+    spec: "55",
+    env: { KEPLER_SESSION_ID: "sess-fresh" },
+  });
+  assert.deepEqual(ids, { repoId: "anchor", worktreeId: "anchor", taskId: "anchor" });
+  assert.equal(calls.some((call) => call.url.endsWith("/agent/sessions")), false);
+});
+
+test("resolveIds throws clearly when there are no flags, no anchor and no usable session", async () => {
   const { fetchImpl } = mockKeplerApi({ terminals: [] });
   await assert.rejects(
-    resolveIds({ apiBase: "http://api.test", fetchImpl, worktreePath: "/work/tree" }),
-    /no terminal on/
+    resolveIds({ apiBase: "http://api.test", fetchImpl, worktreePath: WORKTREE_PATH, env: {} }),
+    /no terminal on .*cannot derive ids/
   );
+  const unmatched = mockKeplerApi({ terminals: [], sessions: [] });
+  await assert.rejects(
+    resolveIds({
+      apiBase: "http://api.test",
+      fetchImpl: unmatched.fetchImpl,
+      worktreePath: WORKTREE_PATH,
+      env: { KEPLER_SESSION_ID: "sess-fresh" },
+    }),
+    /no terminal on .*no Kepler session sess-fresh on .*cannot derive ids/
+  );
+  const incomplete = mockKeplerApi({
+    terminals: [],
+    sessions: [{ id: "sess-fresh", worktreePath: WORKTREE_PATH, repoId: "r", worktreeId: "", taskId: "t" }],
+  });
+  await assert.rejects(
+    resolveIds({
+      apiBase: "http://api.test",
+      fetchImpl: incomplete.fetchImpl,
+      worktreePath: WORKTREE_PATH,
+      env: { KEPLER_SESSION_ID: "sess-fresh" },
+    }),
+    /Kepler session sess-fresh on .*has no repoId\/worktreeId\/taskId/
+  );
+});
+
+test("a fresh Kepler launch with KEPLER_SESSION_ID and no anchor starts with the session ids", async () => {
+  const sessions = [
+    {
+      id: "sess-fresh",
+      worktreePath: WORKTREE_PATH,
+      repoId: "r",
+      worktreeId: "w",
+      taskId: "t",
+    },
+  ];
+  const { fetchImpl, WebSocketImpl, calls } = mockKeplerApi({
+    terminals: [],
+    sessions,
+    terminalId: "term-fresh",
+  });
+  const result = await main(["dev-flow", "55", "pointers"], {
+    env: { ...LAUNCH_ENV, KEPLER_SESSION_ID: "sess-fresh" },
+    host: keplerHost, apiBase: "http://api.test",
+    fetchImpl,
+    WebSocketImpl,
+    worktreePath: WORKTREE_PATH,
+    write: () => {},
+  });
+  assert.equal(result.kind, "api");
+  assert.equal(result.placeId, "term-fresh");
+  const start = calls.find((call) => call.url.endsWith("/terminal/start"));
+  assert.deepEqual(start.body, {
+    repoId: "r",
+    worktreeId: "w",
+    taskId: "t",
+    worktreePath: WORKTREE_PATH,
+    label: "chain #55: dev-flow",
+  });
 });
 
 test("resolveIds rejects an anchor chain from a different spec", async () => {
   const { fetchImpl } = mockKeplerApi({
     terminals: [{
-      worktreePath: "/work/tree",
+      worktreePath: WORKTREE_PATH,
       label: "chain #41: dev-flow",
       repoId: "r",
       worktreeId: "w",
@@ -1723,7 +1561,7 @@ test("resolveIds rejects an anchor chain from a different spec", async () => {
     }],
   });
   await assert.rejects(
-    resolveIds({ apiBase: "http://api.test", fetchImpl, worktreePath: "/work/tree", spec: "55" }),
+    resolveIds({ apiBase: "http://api.test", fetchImpl, worktreePath: WORKTREE_PATH, spec: "55" }),
     /no terminal matching spec #55/
   );
 });
@@ -1736,7 +1574,7 @@ test("reachApi resolves the explicit flags against the injected base without tou
     fetchImpl: async () => {
       throw new Error("the API must not be called");
     },
-    worktreePath: "/work/tree",
+    worktreePath: WORKTREE_PATH,
     flags: { repoId: "r", worktreeId: "w", taskId: "t" },
   });
   assert.deepEqual(reached, {
@@ -1748,7 +1586,7 @@ test("reachApi resolves the explicit flags against the injected base without tou
 
 test("reachApi derives the base from the data dir and the ids from the anchor terminal", async () => {
   const dataDir = mkdtempSync(join(tmpdir(), "reach-api-"));
-  const worktreePath = "/work/tree";
+  const worktreePath = WORKTREE_PATH;
   const { fetchImpl, calls } = mockKeplerApi({
     terminals: [{ worktreePath, label: "Terminal 1", repoId: "r", worktreeId: "w", taskId: "t" }],
   });
@@ -1775,7 +1613,7 @@ test("reachApi classifies a missing API location as connection-level with the re
       fetchImpl: async () => {
         throw new Error("the API must not be called");
       },
-      worktreePath: "/work/tree",
+      worktreePath: WORKTREE_PATH,
     });
     assert.equal(reached.ok, false);
     assert.match(reached.error.message, /ENOENT/);
@@ -1792,7 +1630,7 @@ test("reachApi classifies a connection-level id resolution and preserves the mes
       },
     },
   });
-  const reached = await reachApi({ apiBase: "http://127.0.0.1:1", fetchImpl, worktreePath: "/work/tree" });
+  const reached = await reachApi({ apiBase: "http://127.0.0.1:1", fetchImpl, worktreePath: WORKTREE_PATH });
   assert.equal(reached.ok, false);
   assert.ok(isConnectionError(reached.error));
   assert.equal(reached.error.message, "fetch failed: ECONNREFUSED");
@@ -1801,7 +1639,7 @@ test("reachApi classifies a connection-level id resolution and preserves the mes
 test("reachApi throws an anchorless hard error from a reachable API — never a classification", async () => {
   const { fetchImpl } = mockKeplerApi({ terminals: [] });
   await assert.rejects(
-    reachApi({ apiBase: "http://api.test", fetchImpl, worktreePath: "/work/tree" }),
+    reachApi({ apiBase: "http://api.test", fetchImpl, worktreePath: WORKTREE_PATH }),
     /no terminal on/
   );
 });
@@ -1809,17 +1647,17 @@ test("reachApi throws an anchorless hard error from a reachable API — never a 
 test("reachApi throws an HTTP error from a reachable API — never a classification", async () => {
   const { fetchImpl } = mockKeplerApi({ handlers: { list: () => errorResponse(500) } });
   await assert.rejects(
-    reachApi({ apiBase: "http://api.test", fetchImpl, worktreePath: "/work/tree" }),
+    reachApi({ apiBase: "http://api.test", fetchImpl, worktreePath: WORKTREE_PATH }),
     /HTTP 500/
   );
 });
 
-// --- the session routes' shared failure report ---
+// --- the grill and wake routes' shared failure report ---
 
-test("failureLines names the route's tool, the error and the created session's id", () => {
-  assert.deepEqual(failureLines("open-grill-session", { message: "HTTP 500", sessionId: "sess-1" }), [
+test("failureLines names the route's tool, the error and the created place's id", () => {
+  assert.deepEqual(failureLines("open-grill-session", { message: "HTTP 500", placeId: "sess-1" }), [
     "open-grill-session: HTTP 500",
-    "open-grill-session: session sess-1 was already created — terminate it or reuse it",
+    "open-grill-session: place sess-1 was already created — terminate it or reuse it",
   ]);
   assert.deepEqual(failureLines("open-wake-session", { message: "fetch failed: ECONNREFUSED" }), [
     "open-wake-session: fetch failed: ECONNREFUSED",
@@ -1836,7 +1674,7 @@ test("createLabeledSession creates, renames, runs the route's pre-send step, the
     label: "chain #55: grill-with-spec",
     prompt: "Re-enter the grill for spec #55.",
     ids: { repoId: "r", worktreeId: "w", taskId: "t" },
-    worktreePath: "/work/tree",
+    worktreePath: WORKTREE_PATH,
     apiBase: "http://api.test",
     fetchImpl,
     beforeSend: async (sessionId) => {
@@ -1844,13 +1682,13 @@ test("createLabeledSession creates, renames, runs the route's pre-send step, the
     },
   });
 
-  assert.deepEqual(result, { sessionId: "sess-new", label: "chain #55: grill-with-spec" });
+  assert.deepEqual(result, { placeId: "sess-new", label: "chain #55: grill-with-spec" });
   assert.deepEqual(preSend, ["sess-new"]);
   assert.deepEqual(calls, [
     {
       url: "http://api.test/agent/sessions",
       method: "POST",
-      body: { adapterId: "opencode", worktreePath: "/work/tree", repoId: "r", worktreeId: "w", taskId: "t" },
+      body: { adapterId: "opencode", worktreePath: WORKTREE_PATH, repoId: "r", worktreeId: "w", taskId: "t" },
     },
     {
       url: "http://api.test/agent/rename-session",
@@ -1873,7 +1711,7 @@ test("createLabeledSession hard-errors when the create response carries no sessi
       label: "chain #55: wake — dev-flow",
       prompt: "WAKE NOTICE",
       ids: { repoId: "r", worktreeId: "w", taskId: "t" },
-      worktreePath: "/work/tree",
+      worktreePath: WORKTREE_PATH,
       apiBase: "http://api.test",
       fetchImpl,
     }),
@@ -1889,7 +1727,7 @@ test("createLabeledSession hard-errors when adapterId is missing — no request"
       label: "chain #55: wake — dev-flow",
       prompt: "WAKE NOTICE",
       ids: { repoId: "r", worktreeId: "w", taskId: "t" },
-      worktreePath: "/work/tree",
+      worktreePath: WORKTREE_PATH,
       apiBase: "http://api.test",
       fetchImpl: async () => {
         fetched = true;
@@ -1907,27 +1745,27 @@ test("createLabeledSession records the caller's adapter on the create request", 
     label: "chain #55: wake — dev-flow",
     prompt: "WAKE NOTICE",
     ids: { repoId: "r", worktreeId: "w", taskId: "t" },
-    worktreePath: "/work/tree",
+    worktreePath: WORKTREE_PATH,
     apiBase: "http://api.test",
     fetchImpl,
   });
   assert.equal(calls[0].body.adapterId, "cursor");
 });
 
-test("createLabeledSession tags every failure after creation with the session id", async () => {
+test("createLabeledSession tags every failure after creation with the place id", async () => {
   const base = {
     adapterId: "pi",
     label: "chain #55: wake — dev-flow",
     prompt: "WAKE NOTICE",
     ids: { repoId: "r", worktreeId: "w", taskId: "t" },
-    worktreePath: "/work/tree",
+    worktreePath: WORKTREE_PATH,
     apiBase: "http://api.test",
   };
 
   const rename = mockAgentApi({ handlers: { rename: () => errorResponse(500) } });
   await assert.rejects(createLabeledSession({ ...base, fetchImpl: rename.fetchImpl }), (error) => {
     assert.match(error.message, /HTTP 500/);
-    assert.equal(error.sessionId, "sess-new");
+    assert.equal(error.placeId, "sess-new");
     return true;
   });
 
@@ -1942,155 +1780,26 @@ test("createLabeledSession tags every failure after creation with the session id
     }),
     (error) => {
       assert.match(error.message, /pin failed/);
-      assert.equal(error.sessionId, "sess-new");
+      assert.equal(error.placeId, "sess-new");
       return true;
     }
   );
 });
 
-// --- the session routes' shared shell ---
-
-test("runSessionHelper creates through the route's step and emits the route's success line", async () => {
-  const lines = [];
-  const contexts = [];
-  const result = await runSessionHelper({
-    label: "chain #55: grill-with-spec",
-    prompt: "Re-enter the grill for spec #55.",
-    flags: { repoId: "r", worktreeId: "w", taskId: "t" },
-    deps: { env: NO_ENV, apiBase: "http://api.test", worktreePath: "/work/tree", write: (line) => lines.push(line) },
-    successLine: (created) => `open-grill-session: opened ${created.label} as Kepler session ${created.sessionId}`,
-    fallbackLines: () => assert.fail("the fallback must not be emitted on the API path"),
-    create: async (context) => {
-      contexts.push(context);
-      return { sessionId: "sess-1", label: context.label };
-    },
-  });
-
-  assert.deepEqual(result, { path: "api", sessionId: "sess-1", label: "chain #55: grill-with-spec" });
-  assert.deepEqual(lines, ["open-grill-session: opened chain #55: grill-with-spec as Kepler session sess-1"]);
-  assert.deepEqual(contexts, [
-    {
-      label: "chain #55: grill-with-spec",
-      prompt: "Re-enter the grill for spec #55.",
-      ids: { repoId: "r", worktreeId: "w", taskId: "t" },
-      worktreePath: "/work/tree",
-      apiBase: "http://api.test",
-      fetchImpl: fetch,
-    },
-  ]);
-});
-
-test("runSessionHelper falls back on a connection-level failure before any session exists", async () => {
-  const lines = [];
-  const result = await runSessionHelper({
-    label: "chain #55: wake — code-review-loop",
-    prompt: "WAKE NOTICE",
-    fallbackExtra: { resumeCommand: "cd '/work/tree' && node launch-stage.mjs dev-flow 55 'pointers'" },
-    deps: {
-      env: NO_ENV,
-      apiBase: "http://127.0.0.1:1",
-      fetchImpl: async () => {
-        throw new Error("fetch failed: ECONNREFUSED");
-      },
-      worktreePath: "/work/tree",
-      write: (line) => lines.push(line),
-    },
-    successLine: () => assert.fail("the success line must not be emitted on the fallback path"),
-    fallbackLines: (fellBack) => [
-      `open-wake-session: ${fellBack.reason} — wake session not opened`,
-      `open-wake-session: ${fellBack.resumeCommand}`,
-    ],
-    create: async () => assert.fail("a connection-level failure before creation never reaches create"),
-  });
-
-  assert.deepEqual(result, {
-    path: "fallback",
-    label: "chain #55: wake — code-review-loop",
-    reason: "fetch failed: ECONNREFUSED",
-    resumeCommand: "cd '/work/tree' && node launch-stage.mjs dev-flow 55 'pointers'",
-  });
-  assert.deepEqual(lines, [
-    "open-wake-session: fetch failed: ECONNREFUSED — wake session not opened",
-    "open-wake-session: cd '/work/tree' && node launch-stage.mjs dev-flow 55 'pointers'",
-  ]);
-});
-
-test("runSessionHelper falls back when the route's create step fails before any session exists", async () => {
-  const lines = [];
-  const result = await runSessionHelper({
-    label: "chain #55: wake — dev-flow",
-    prompt: "WAKE NOTICE",
-    flags: { repoId: "r", worktreeId: "w", taskId: "t" },
-    deps: { env: NO_ENV, apiBase: "http://api.test", worktreePath: "/work/tree", write: (line) => lines.push(line) },
-    successLine: () => assert.fail("the success line must not be emitted on the fallback path"),
-    fallbackLines: (fellBack) => [`open-wake-session: ${fellBack.reason} — wake session not opened`],
-    create: async () => {
-      throw new ConnectionError("fetch failed: socket hang up");
-    },
-  });
-
-  assert.deepEqual(result, {
-    path: "fallback",
-    label: "chain #55: wake — dev-flow",
-    reason: "fetch failed: socket hang up",
-  });
-  assert.deepEqual(lines, ["open-wake-session: fetch failed: socket hang up — wake session not opened"]);
-});
-
-test("runSessionHelper hard-errors on a non-connection create failure — never a fallback", async () => {
-  const lines = [];
-  await assert.rejects(
-    runSessionHelper({
-      label: "chain #55: grill-with-spec",
-      prompt: "Re-enter the grill for spec #55.",
-      flags: { repoId: "r", worktreeId: "w", taskId: "t" },
-      deps: { env: NO_ENV, apiBase: "http://api.test", worktreePath: "/work/tree", write: (line) => lines.push(line) },
-      successLine: () => assert.fail("the success line must not be emitted"),
-      fallbackLines: () => assert.fail("a reachable API failure never falls back"),
-      create: async () => {
-        throw new Error("POST /agent/sessions -> HTTP 500");
-      },
-    }),
-    /HTTP 500/
-  );
-  assert.deepEqual(lines, []);
-});
-
-test("runSessionHelper never falls back once a session exists — the error carries the session id", async () => {
-  const lines = [];
-  const failure = new ConnectionError("fetch failed: socket hang up");
-  failure.sessionId = "sess-created";
-  await assert.rejects(
-    runSessionHelper({
-      label: "chain #55: grill-with-spec",
-      prompt: "Re-enter the grill for spec #55.",
-      flags: { repoId: "r", worktreeId: "w", taskId: "t" },
-      deps: { env: NO_ENV, apiBase: "http://api.test", worktreePath: "/work/tree", write: (line) => lines.push(line) },
-      successLine: () => assert.fail("the success line must not be emitted"),
-      fallbackLines: () => assert.fail("a failure after creation never falls back"),
-      create: async () => {
-        throw failure;
-      },
-    }),
-    (error) => {
-      assert.equal(error, failure);
-      assert.equal(error.sessionId, "sess-created");
-      return true;
-    }
-  );
-  assert.deepEqual(lines, []);
-});
-
-test("the session routes' shared CLI boot reports a hard error through failureLines", () => {
-  for (const [helper, toolName] of [
-    ["open-grill-session.mjs", "open-grill-session"],
-    ["open-wake-session.mjs", "open-wake-session"],
+test("the shared CLI boot reports a hard error through failureLines", () => {
+  for (const [helper, toolName, argv] of [
+    ["open-grill-session.mjs", "open-grill-session", []],
+    ["open-wake-session.mjs", "open-wake-session", []],
+    ["launch-stage.mjs", "launch-stage", []],
+    ["status-view.mjs", "status-view", []],
+    ["open-status-place.mjs", "open-status-place", []],
+    ["preflight.mjs", "preflight", ["not-a-spec"]],
   ]) {
-    const result = spawnSync(process.execPath, [fileURLToPath(new URL(`./${helper}`, import.meta.url))], {
+    const result = spawnSync(process.execPath, [fileURLToPath(new URL(`./${helper}`, import.meta.url)), ...argv], {
       encoding: "utf8",
       env: isolateEnv(process.env),
     });
-    assert.equal(result.status, 1);
+    assert.equal(result.status, 1, `${helper}: ${result.stderr}`);
     assert.match(result.stderr, new RegExp(`^${toolName}: usage: ${toolName}\\.mjs`));
   }
 });
@@ -2098,7 +1807,7 @@ test("the session routes' shared CLI boot reports a hard error through failureLi
 // --- the API path ---
 
 test("a later code-review-loop round reuses the labeled Kepler terminal instead of POST /terminal/start", async () => {
-  const worktreePath = "/work/tree";
+  const worktreePath = WORKTREE_PATH;
   const terminals = [
     {
       worktreePath,
@@ -2121,15 +1830,15 @@ test("a later code-review-loop round reuses the labeled Kepler terminal instead 
 
   const result = await main(["code-review-loop", "77", "round two pointers"], {
     env: LAUNCH_ENV,
-    apiBase: "http://api.test",
+    host: keplerHost, apiBase: "http://api.test",
     fetchImpl, WebSocketImpl,
     worktreePath,
     write: (line) => lines.push(line),
   });
 
-  assert.equal(result.path, "api");
+  assert.equal(result.kind, "api");
   assert.equal(result.reused, true);
-  assert.equal(result.terminalId, "term-reuse");
+  assert.equal(result.placeId, "term-reuse");
   assert.deepEqual(lines, [
     "launch-stage: delivered chain #77: code-review-loop into Kepler terminal term-reuse",
   ]);
@@ -2139,7 +1848,7 @@ test("a later code-review-loop round reuses the labeled Kepler terminal instead 
 });
 
 test("findLabeledTerminal matches a live documented list entry by id", async () => {
-  const worktreePath = "/work/tree";
+  const worktreePath = WORKTREE_PATH;
   const { fetchImpl } = mockKeplerApi({
     terminals: [
       { worktreePath, label: "chain #77: code-review-loop", id: "t1", exited: false, closing: false },
@@ -2147,16 +1856,21 @@ test("findLabeledTerminal matches a live documented list entry by id", async () 
     ],
   });
   const found = await findLabeledTerminal({
-    apiBase: "http://api.test",
+    host: keplerHost, apiBase: "http://api.test",
     fetchImpl,
     worktreePath,
     label: "chain #77: code-review-loop",
   });
-  assert.deepEqual(found, { worktreePath, label: "chain #77: code-review-loop", terminalId: "t1" });
+  assert.deepEqual(found, {
+    kind: "api",
+    worktreePath,
+    label: "chain #77: code-review-loop",
+    placeId: "t1",
+  });
 });
 
 test("findLabeledTerminal skips exited or closing terminals", async () => {
-  const worktreePath = "/work/tree";
+  const worktreePath = WORKTREE_PATH;
   const label = "chain #77: code-review-loop";
   const { fetchImpl } = mockKeplerApi({
     terminals: [
@@ -2165,7 +1879,7 @@ test("findLabeledTerminal skips exited or closing terminals", async () => {
     ],
   });
   const found = await findLabeledTerminal({
-    apiBase: "http://api.test",
+    host: keplerHost, apiBase: "http://api.test",
     fetchImpl,
     worktreePath,
     label,
@@ -2174,7 +1888,7 @@ test("findLabeledTerminal skips exited or closing terminals", async () => {
 });
 
 test("a later code-review-loop round starts a fresh terminal when the labeled one is gone", async () => {
-  const worktreePath = "/work/tree";
+  const worktreePath = WORKTREE_PATH;
   const label = "chain #77: code-review-loop";
   const terminals = [
     { worktreePath, label, id: "term-dead", exited: true, closing: false },
@@ -2189,18 +1903,18 @@ test("a later code-review-loop round starts a fresh terminal when the labeled on
   const { fetchImpl, WebSocketImpl, calls } = mockKeplerApi({ terminals, terminalId: "term-fresh" });
   const result = await main(["code-review-loop", "77", "round two pointers"], {
     env: LAUNCH_ENV,
-    apiBase: "http://api.test",
+    host: keplerHost, apiBase: "http://api.test",
     fetchImpl, WebSocketImpl,
     worktreePath,
     write: () => {},
   });
   assert.equal(result.reused, false);
-  assert.equal(result.terminalId, "term-fresh");
+  assert.equal(result.placeId, "term-fresh");
   assert.ok(calls.some((call) => call.url.endsWith("/terminal/start")));
 });
 
 test("a later code-review-loop round reuses an existing hc place instead of hc run", async () => {
-  const worktreePath = "/work/tree";
+  const worktreePath = WORKTREE_PATH;
   const label = "chain #77: code-review-loop";
   const hcCalls = [];
   let lastSent = "";
@@ -2240,15 +1954,15 @@ test("a later code-review-loop round reuses an existing hc place instead of hc r
     write: (line) => lines.push(line),
   });
 
-  assert.equal(result.path, "hc");
+  assert.equal(result.kind, "place");
   assert.equal(result.reused, true);
-  assert.equal(result.terminalId, "t-review");
+  assert.equal(result.placeId, "t-review");
   assert.ok(!hcCalls.some((argv) => argv[0] === "run"));
   assert.deepEqual(lines, ["launch-stage: delivered chain #77: code-review-loop into hc terminal t-review"]);
 });
 
 test("the spec argument builds the label — never the anchor terminal's label", async () => {
-  const worktreePath = "/work/tree";
+  const worktreePath = WORKTREE_PATH;
   const terminals = [
     {
       worktreePath,
@@ -2263,14 +1977,14 @@ test("the spec argument builds the label — never the anchor terminal's label",
 
   const result = await main(["code-review-loop", "77", "the maintainer's pointers"], {
     env: LAUNCH_ENV,
-    apiBase: "http://api.test",
+    host: keplerHost, apiBase: "http://api.test",
     fetchImpl, WebSocketImpl,
     worktreePath,
     write: (line) => lines.push(line),
   });
 
-  assert.equal(result.path, "api");
-  assert.equal(result.terminalId, "term-new");
+  assert.equal(result.kind, "api");
+  assert.equal(result.placeId, "term-new");
   assert.equal(result.label, "chain #77: code-review-loop");
   assert.deepEqual(lines, ["launch-stage: launched chain #77: code-review-loop in Kepler terminal term-new"]);
 
@@ -2295,7 +2009,7 @@ test("the spec argument builds the label — never the anchor terminal's label",
 });
 
 test("caller API keys never ride the API request or launched input", async () => {
-  const worktreePath = "/work/tree";
+  const worktreePath = WORKTREE_PATH;
   const terminals = [{ worktreePath, label: "Terminal 1", repoId: "r", worktreeId: "w", taskId: "t" }];
   const env = {
     DEV_ENV_PROVIDER: "anthropic",
@@ -2307,13 +2021,13 @@ test("caller API keys never ride the API request or launched input", async () =>
 
   const result = await main(["dev-flow", "55", "pointers"], {
     env,
-    apiBase: "http://api.test",
+    host: keplerHost, apiBase: "http://api.test",
     fetchImpl, WebSocketImpl,
     worktreePath,
     write: () => {},
   });
 
-  assert.equal(result.path, "api");
+  assert.equal(result.kind, "api");
   const input = calls.find((call) => call.url.endsWith("/terminal/input")).body.input;
   const script = injectedScript(input);
   assert.ok(
@@ -2333,20 +2047,20 @@ test("caller API keys never ride the API request or launched input", async () =>
 });
 
 test("an alias-only caller key never rides the API request or launched input", async () => {
-  const worktreePath = "/work/tree";
+  const worktreePath = WORKTREE_PATH;
   const terminals = [{ worktreePath, label: "Terminal 1", repoId: "r", worktreeId: "w", taskId: "t" }];
   const env = { ...openRouterSlotEnv("dev-flow"), [DEPRECATED_KEY_VARIABLE]: "sk-legacy" };
   const { fetchImpl, WebSocketImpl, calls, inputs } = mockKeplerApi({ terminals, terminalEnv: env });
 
   const result = await main(["dev-flow", "55", "pointers"], {
     env,
-    apiBase: "http://api.test",
+    host: keplerHost, apiBase: "http://api.test",
     fetchImpl, WebSocketImpl,
     worktreePath,
     write: () => {},
   });
 
-  assert.equal(result.path, "api");
+  assert.equal(result.kind, "api");
   const input = inputs()[0].input;
   const script = injectedScript(input);
   assert.ok(!input.includes(DEPRECATED_KEY_VARIABLE), "no key variable rides the injected line");
@@ -2368,15 +2082,15 @@ test("an API terminal with a different provider key still launches and sends no 
 
   const result = await main(["dev-flow", "55", "pointers"], {
     env,
-    apiBase: "http://api.test",
+    host: keplerHost, apiBase: "http://api.test",
     fetchImpl, WebSocketImpl,
-    worktreePath: "/work/tree",
+    worktreePath: WORKTREE_PATH,
     spawnImpl,
     write: () => {},
     sleepImpl: async () => {},
   });
 
-  assert.equal(result.path, "api");
+  assert.equal(result.kind, "api");
   assert.equal(inputs().length, 1);
   const script = injectedScript(inputs()[0].input);
   assert.ok(!inputs()[0].input.includes("caller-key"));
@@ -2390,7 +2104,7 @@ test("an API terminal with a different provider key still launches and sends no 
 });
 
 test("the API path prefers the chain-labeled terminal on the worktree", async () => {
-  const worktreePath = "/work/tree";
+  const worktreePath = WORKTREE_PATH;
   const terminals = [
     { worktreePath, label: "Terminal 1", repoId: "repo-plain", worktreeId: "worktree-plain", taskId: "task-plain" },
     {
@@ -2413,13 +2127,13 @@ test("the API path prefers the chain-labeled terminal on the worktree", async ()
 
   const result = await main(["create-pr", "55", "pointers"], {
     env: LAUNCH_ENV,
-    apiBase: "http://api.test",
+    host: keplerHost, apiBase: "http://api.test",
     fetchImpl, WebSocketImpl,
     worktreePath,
     write: (line) => lines.push(line),
   });
 
-  assert.equal(result.path, "api");
+  assert.equal(result.kind, "api");
   assert.equal(result.label, "chain #55: create-pr");
   const start = calls.find((call) => call.url.endsWith("/terminal/start"));
   assert.deepEqual(start.body, {
@@ -2433,25 +2147,25 @@ test("the API path prefers the chain-labeled terminal on the worktree", async ()
 
 test("a reachable API with a non-chain terminal on the worktree uses it as the anchor and launches", async () => {
   const { fetchImpl, WebSocketImpl, calls } = mockKeplerApi({
-    terminals: [{ worktreePath: "/work/tree", label: "Terminal 1", repoId: "r", worktreeId: "w", taskId: "t" }],
+    terminals: [{ worktreePath: WORKTREE_PATH, label: "Terminal 1", repoId: "r", worktreeId: "w", taskId: "t" }],
   });
   const { spawnImpl, calls: spawnCalls } = spawnRecorder();
   const lines = [];
 
   const result = await main(["create-pr", "55", "pointers"], {
     env: LAUNCH_ENV,
-    apiBase: "http://api.test",
+    host: keplerHost, apiBase: "http://api.test",
     fetchImpl, WebSocketImpl,
-    worktreePath: "/work/tree",
+    worktreePath: WORKTREE_PATH,
     spawnImpl,
     write: (line) => lines.push(line),
   });
 
-  assert.equal(result.path, "api");
+  assert.equal(result.kind, "api");
   assert.equal(result.label, "chain #55: create-pr");
   assert.equal(spawnCalls.length, 0);
   const start = calls.find((call) => call.url.endsWith("/terminal/start"));
-  assert.deepEqual(start.body, { repoId: "r", worktreeId: "w", taskId: "t", worktreePath: "/work/tree", label: "chain #55: create-pr" });
+  assert.deepEqual(start.body, { repoId: "r", worktreeId: "w", taskId: "t", worktreePath: WORKTREE_PATH, label: "chain #55: create-pr" });
 });
 
 test("a reachable API with no anchor and no flags is a hard error — no fallback", async () => {
@@ -2463,9 +2177,9 @@ test("a reachable API with no anchor and no flags is a hard error — no fallbac
   await assert.rejects(
     main(["create-pr", "55", "pointers"], {
       env: LAUNCH_ENV,
-      apiBase: "http://api.test",
+      host: keplerHost, apiBase: "http://api.test",
       fetchImpl, WebSocketImpl,
-      worktreePath: "/work/tree",
+      worktreePath: WORKTREE_PATH,
       spawnImpl,
       write: () => {},
     }),
@@ -2485,24 +2199,31 @@ test("explicit id flags bootstrap a fresh run with no anchor and no list call", 
     terminalId: "term-fresh",
   });
   const lines = [];
+  const root = mkdtempSync(join(tmpdir(), "launch-stage-quoted-"));
+  const worktreePath = join(root, 'a "quoted"\\tree');
+  mkdirSync(worktreePath, { recursive: true });
 
-  const result = await main(
-    ["dev-flow", "55", "pointers", "--repo-id", "r", "--worktree-id", "w", "--task-id", "t"],
-    { env: LAUNCH_ENV, apiBase: "http://api.test", fetchImpl, WebSocketImpl, worktreePath: '/work/a "quoted"\\tree', write: (line) => lines.push(line) }
-  );
+  try {
+    const result = await main(
+      ["dev-flow", "55", "pointers", "--repo-id", "r", "--worktree-id", "w", "--task-id", "t"],
+      { env: LAUNCH_ENV, host: keplerHost, apiBase: "http://api.test", fetchImpl, WebSocketImpl, worktreePath, write: (line) => lines.push(line) }
+    );
 
-  assert.equal(result.path, "api");
-  assert.equal(result.label, "chain #55: dev-flow");
-  assert.equal(result.terminalId, "term-fresh");
-  assert.deepEqual(
-    calls.map((call) => call.url),
-    [
-      "http://api.test/terminal/start",
-      "http://api.test/terminal/input",
-    ]
-  );
-  assert.deepEqual(placeReads, ["term-fresh"], "the start line is read over /ws");
-  assert.deepEqual(calls[0].body, { repoId: "r", worktreeId: "w", taskId: "t", worktreePath: '/work/a "quoted"\\tree', label: "chain #55: dev-flow" });
+    assert.equal(result.kind, "api");
+    assert.equal(result.label, "chain #55: dev-flow");
+    assert.equal(result.placeId, "term-fresh");
+    assert.deepEqual(
+      calls.map((call) => call.url),
+      [
+        "http://api.test/terminal/start",
+        "http://api.test/terminal/input",
+      ]
+    );
+    assert.deepEqual(placeReads, ["term-fresh"], "the start line is read over /ws");
+    assert.deepEqual(calls[0].body, { repoId: "r", worktreeId: "w", taskId: "t", worktreePath, label: "chain #55: dev-flow" });
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
 });
 
 test("a partial id set is a hard usage error before any fetch or spawn", async () => {
@@ -2512,7 +2233,7 @@ test("a partial id set is a hard usage error before any fetch or spawn", async (
   await assert.rejects(
     main(["dev-flow", "55", "pointers", "--repo-id", "r"], {
       env: NO_ENV,
-      apiBase: "http://api.test",
+      host: keplerHost, apiBase: "http://api.test",
       fetchImpl: async () => {
         fetched = true;
         return okResponse([]);
@@ -2532,7 +2253,7 @@ test("an unknown stage fails hard before any launch path is taken", async () => 
   await assert.rejects(
     main(["grill-with-spec", "55", "pointers"], {
       env: NO_ENV,
-      apiBase: "http://127.0.0.1:1",
+      host: keplerHost, apiBase: "http://127.0.0.1:1",
       fetchImpl: async () => {
         fetched = true;
         throw new Error("fetch failed");
@@ -2556,7 +2277,7 @@ test("invalid stage pins fail before any API request or spawn", async () => {
     await assert.rejects(
       main(["dev-flow", "55", "pointers"], {
         env,
-        apiBase: "http://api.test",
+        host: keplerHost, apiBase: "http://api.test",
         fetchImpl: async () => {
           fetched = true;
           return okResponse([]);
@@ -2577,7 +2298,7 @@ test("the grill stage is not a launch stage and fails hard before any launch pat
   await assert.rejects(
     main(["grill", "55", "pointers"], {
       env: NO_ENV,
-      apiBase: "http://127.0.0.1:1",
+      host: keplerHost, apiBase: "http://127.0.0.1:1",
       fetchImpl: async () => {
         fetched = true;
         throw new Error("fetch failed");
@@ -2597,7 +2318,7 @@ test("an empty order fails before any fetch or spawn and names the missing provi
   await assert.rejects(
     main(["dev-flow", "55", "pointers"], {
       env: NO_ENV,
-      apiBase: "http://api.test",
+      host: keplerHost, apiBase: "http://api.test",
       fetchImpl: async () => {
         fetched = true;
         return okResponse([]);
@@ -2616,16 +2337,16 @@ test("a set DEV_ENV_AGENT_<STAGE> changes nothing at the launch seam and errors 
   const scripts = [];
   for (const agent of [undefined, "", "gemini", "cursor-cli"]) {
     const { fetchImpl, WebSocketImpl, inputs: inputBodies } = mockKeplerApi({
-      terminals: [{ worktreePath: "/work/tree", label: "Terminal 1", repoId: "r", worktreeId: "w", taskId: "t" }],
+      terminals: [{ worktreePath: WORKTREE_PATH, label: "Terminal 1", repoId: "r", worktreeId: "w", taskId: "t" }],
     });
     const result = await main(["dev-flow", "55", "pointers"], {
       env: { ...slot, DEV_ENV_AGENT_DEV_FLOW: agent },
-      apiBase: "http://api.test",
+      host: keplerHost, apiBase: "http://api.test",
       fetchImpl, WebSocketImpl,
-      worktreePath: "/work/tree",
+      worktreePath: WORKTREE_PATH,
       write: () => {},
     });
-    assert.equal(result.path, "api", String(agent));
+    assert.equal(result.kind, "api", String(agent));
     scripts.push(injectedScript(inputBodies()[0].input));
   }
   for (const script of scripts) assert.equal(script, scripts[0]);
@@ -2637,7 +2358,7 @@ test("an invalid spec argument fails hard before any launch path is taken", asyn
   await assert.rejects(
     main(["dev-flow", "spec-55", "pointers"], {
       env: LAUNCH_ENV,
-      apiBase: "http://api.test",
+      host: keplerHost, apiBase: "http://api.test",
       fetchImpl: async () => {
         fetched = true;
         return okResponse([]);
@@ -2664,39 +2385,65 @@ test("a connection-level fetch rejection falls back to nohup and preserves error
 
   const result = await main(["dev-flow", "55", "pointers"], {
     env: LAUNCH_ENV,
-    apiBase: "http://127.0.0.1:1",
+    host: keplerHost, apiBase: "http://127.0.0.1:1",
     fetchImpl: async () => {
       throw new Error("fetch failed: ECONNREFUSED");
     },
     spawnImpl,
     write: (line) => lines.push(line),
-    worktreePath: "/work/tree",
+    worktreePath: WORKTREE_PATH,
   });
 
-  assert.equal(result.path, "nohup");
+  const expectedLog = join(WORKTREE_PATH, ".scratch", "software-factory", "skillbook-dev-flow-pi.log");
+  assert.equal(result.kind, "nohup");
   assert.equal(result.reason, "fetch failed: ECONNREFUSED");
+  assert.equal(result.log, expectedLog);
   assert.deepEqual(lines, ["launch-stage: fetch failed: ECONNREFUSED — used nohup fallback"]);
   assert.equal(spawnCalls.length, 1);
   const [command, args, options] = spawnCalls[0];
   assert.equal(command, "sh");
   assert.equal(args[0], "-c");
-  assert.equal(args[1], `nohup ${buildStageCommand("dev-flow", "pointers", LAUNCH_ENV)} > /tmp/skillbook-dev-flow-pi.log 2>&1 &`);
+  assert.equal(args[1], `nohup ${buildStageCommand("dev-flow", "pointers", LAUNCH_ENV)} > ${expectedLog} 2>&1 &`);
   assert.equal(options.detached, true);
   assert.equal(options.env[PROVIDER_KEY_VARS[DEFAULT_PROVIDER]], undefined);
+});
+
+test("the detached fallback creates the worktree chain files folder and quotes an unsafe log path", () => {
+  const root = mkdtempSync(join(tmpdir(), "launch-detached-"));
+  const worktreePath = join(root, "worktree with space");
+  const calls = [];
+  const spawnImpl = (...args) => {
+    calls.push(args);
+    return { unref() {} };
+  };
+  const result = launchDetached({
+    stage: "dev-flow",
+    pointers: "pointers",
+    worktreePath,
+    spawnImpl,
+    env: LAUNCH_ENV,
+  });
+  const dir = join(worktreePath, ".scratch", "software-factory");
+  const log = join(dir, "skillbook-dev-flow-pi.log");
+  assert.equal(result.log, log);
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0][1][1], `nohup ${buildStageCommand("dev-flow", "pointers", LAUNCH_ENV)} > '${log}' 2>&1 &`);
+  assert.equal(existsSync(dir), true, "the chain files folder is created before the spawn");
 });
 
 test("the detached fallback strips an alias-only provider key from the agent environment", async () => {
   const { spawnImpl, calls: spawnCalls } = spawnRecorder();
   const result = await main(["dev-flow", "55", "pointers"], {
     env: { ...openRouterSlotEnv("dev-flow"), [DEPRECATED_KEY_VARIABLE]: "sk-legacy" },
-    apiBase: "http://127.0.0.1:1",
+    host: keplerHost, apiBase: "http://127.0.0.1:1",
     fetchImpl: async () => {
       throw new Error("fetch failed");
     },
     spawnImpl,
     write: () => {},
+    worktreePath: WORKTREE_PATH,
   });
-  assert.equal(result.path, "nohup");
+  assert.equal(result.kind, "nohup");
   assert.equal(spawnCalls.length, 1);
   assert.equal(spawnCalls[0][2].env[DEPRECATED_KEY_VARIABLE], undefined);
   assert.ok(!JSON.stringify(spawnCalls).includes("sk-legacy"));
@@ -2708,19 +2455,78 @@ test("a missing Kepler data dir falls back to nohup with the read error's messag
   const lines = [];
   try {
     const result = await main(["dev-flow", "55", "pointers"], {
+      host: keplerHost,
       dataDir,
       env: LAUNCH_ENV,
       spawnImpl,
       write: (line) => lines.push(line),
+      worktreePath: WORKTREE_PATH,
     });
 
-    assert.equal(result.path, "nohup");
+    assert.equal(result.kind, "nohup");
     assert.match(result.reason, /ENOENT/);
     assert.deepEqual(lines, [`launch-stage: ${result.reason} — used nohup fallback`]);
     assert.equal(spawnCalls.length, 1);
   } finally {
     rmSync(dataDir, { recursive: true, force: true });
   }
+});
+
+test("the launch helper returns a nohup result by kind without injection or confirmation", async () => {
+  const events = [];
+  const nohup = { kind: "nohup", label: "chain #55: dev-flow", log: "/work/log", reason: "offline" };
+  const host = {
+    name: "injected",
+    validateArgs: () => {},
+    async openPlace() {
+      events.push("openPlace");
+      return nohup;
+    },
+    async sendText() {
+      events.push("sendText");
+    },
+    async readPlaceText() {
+      events.push("readPlaceText");
+      return "";
+    },
+    async close() {
+      events.push("close");
+    },
+    reachPlace: () => null,
+  };
+  const result = await launchStage({
+    stage: "dev-flow",
+    spec: "55",
+    pointers: "pointers",
+    flags: [],
+    deps: { host, env: slotEnv("dev-flow"), worktreePath: WORKTREE_PATH, sleepImpl: async () => {} },
+  });
+  assert.deepEqual(result, nohup);
+  assert.deepEqual(events, ["openPlace"]);
+});
+
+test("the launch helper trusts the result kind instead of synthesizing one", async () => {
+  const host = {
+    name: "injected",
+    validateArgs: () => {},
+    async openPlace() {
+      return { label: "chain #55: dev-flow" };
+    },
+    async sendText() {},
+    async readPlaceText() {
+      return `${stageSentinel("55", "dev-flow")}\n`;
+    },
+    async close() {},
+    reachPlace: () => null,
+  };
+  const result = await launchStage({
+    stage: "dev-flow",
+    spec: "55",
+    pointers: "pointers",
+    flags: [],
+    deps: { host, env: slotEnv("dev-flow"), worktreePath: WORKTREE_PATH, sleepImpl: async () => {} },
+  });
+  assert.equal(result.kind, undefined);
 });
 
 test("an HTTP error from a reachable API is a hard error with zero spawns", async () => {
@@ -2730,10 +2536,11 @@ test("an HTTP error from a reachable API is a hard error with zero spawns", asyn
   await assert.rejects(
     main(["dev-flow", "55", "pointers"], {
       env: LAUNCH_ENV,
-      apiBase: "http://api.test",
+      host: keplerHost, apiBase: "http://api.test",
       fetchImpl, WebSocketImpl,
       spawnImpl,
       write: () => {},
+      worktreePath: WORKTREE_PATH,
     }),
     /HTTP 500/
   );
@@ -2742,7 +2549,7 @@ test("an HTTP error from a reachable API is a hard error with zero spawns", asyn
 
 test("an HTTP error from terminal/start is a hard error with zero spawns", async () => {
   const { fetchImpl, WebSocketImpl } = mockKeplerApi({
-    terminals: [{ worktreePath: process.cwd(), label: "Terminal 1", repoId: "r", worktreeId: "w", taskId: "t" }],
+    terminals: [{ worktreePath: WORKTREE_PATH, label: "Terminal 1", repoId: "r", worktreeId: "w", taskId: "t" }],
     handlers: { start: () => errorResponse(500) },
   });
   const { spawnImpl, calls: spawnCalls } = spawnRecorder();
@@ -2750,10 +2557,11 @@ test("an HTTP error from terminal/start is a hard error with zero spawns", async
   await assert.rejects(
     main(["dev-flow", "55", "pointers"], {
       env: LAUNCH_ENV,
-      apiBase: "http://api.test",
+      host: keplerHost, apiBase: "http://api.test",
       fetchImpl, WebSocketImpl,
       spawnImpl,
       write: () => {},
+      worktreePath: WORKTREE_PATH,
     }),
     /HTTP 500/
   );
@@ -2769,17 +2577,18 @@ test("a malformed terminal list response is a hard error with zero spawns", asyn
   await assert.rejects(
     main(["dev-flow", "55", "pointers"], {
       env: LAUNCH_ENV,
-      apiBase: "http://api.test",
+      host: keplerHost, apiBase: "http://api.test",
       fetchImpl, WebSocketImpl,
       spawnImpl,
       write: () => {},
+      worktreePath: WORKTREE_PATH,
     })
   );
   assert.equal(spawnCalls.length, 0);
 });
 
 test("a failure after terminal/start succeeded is a hard error with zero spawns — never double-launch", async () => {
-  const worktreePath = "/work/tree";
+  const worktreePath = WORKTREE_PATH;
   const { fetchImpl, WebSocketImpl, calls: apiCalls } = mockKeplerApi({
     terminals: [{ worktreePath, label: "Terminal 1", repoId: "r", worktreeId: "w", taskId: "t" }],
     handlers: { input: () => errorResponse(500) },
@@ -2789,7 +2598,7 @@ test("a failure after terminal/start succeeded is a hard error with zero spawns 
   await assert.rejects(
     main(["dev-flow", "55", "pointers"], {
       env: LAUNCH_ENV,
-      apiBase: "http://api.test",
+      host: keplerHost, apiBase: "http://api.test",
       fetchImpl, WebSocketImpl,
       worktreePath,
       spawnImpl,
@@ -2802,7 +2611,7 @@ test("a failure after terminal/start succeeded is a hard error with zero spawns 
 });
 
 test("a connection-level failure on terminal/input after start is still a hard error", async () => {
-  const worktreePath = "/work/tree";
+  const worktreePath = WORKTREE_PATH;
   const { fetchImpl, WebSocketImpl } = mockKeplerApi({
     terminals: [{ worktreePath, label: "Terminal 1", repoId: "r", worktreeId: "w", taskId: "t" }],
     handlers: {
@@ -2816,7 +2625,7 @@ test("a connection-level failure on terminal/input after start is still a hard e
   await assert.rejects(
     main(["dev-flow", "55", "pointers"], {
       env: LAUNCH_ENV,
-      apiBase: "http://api.test",
+      host: keplerHost, apiBase: "http://api.test",
       fetchImpl, WebSocketImpl,
       worktreePath,
       spawnImpl,
@@ -2829,16 +2638,16 @@ test("a connection-level failure on terminal/input after start is still a hard e
 
 // --- the helper's post-injection check: sentinel present, wedge recovery, hard failures ---
 
-const VERIFY_TERMINAL = { worktreePath: "/work/tree", label: "Terminal 1", repoId: "r", worktreeId: "w", taskId: "t" };
+const VERIFY_TERMINAL = { worktreePath: WORKTREE_PATH, label: "Terminal 1", repoId: "r", worktreeId: "w", taskId: "t" };
 
 /** The `main` deps for the helper's post-injection check tests: instant polls, no real waiting. */
 function verifyDeps({ fetchImpl, WebSocketImpl, spawnImpl } = {}) {
   return {
     env: LAUNCH_ENV,
-    apiBase: "http://api.test",
+    host: keplerHost, apiBase: "http://api.test",
     fetchImpl,
     WebSocketImpl,
-    worktreePath: "/work/tree",
+    worktreePath: WORKTREE_PATH,
     spawnImpl,
     write: () => {},
     sleepImpl: async () => {},
@@ -2848,7 +2657,7 @@ function verifyDeps({ fetchImpl, WebSocketImpl, spawnImpl } = {}) {
 test("the helper's post-injection check: a sentinel present on the first poll launches with no relaunch", async () => {
   const { fetchImpl, WebSocketImpl, calls, placeReads, inputs } = mockKeplerApi({ terminals: [VERIFY_TERMINAL] });
   const result = await main(["dev-flow", "55", "pointers"], verifyDeps({ fetchImpl, WebSocketImpl }));
-  assert.equal(result.path, "api");
+  assert.equal(result.kind, "api");
   assert.equal(inputs().length, 1);
   assert.deepEqual(placeReads, ["term-new"], "one /ws place-text read");
   assert.equal(calls.some((call) => call.url.includes("/terminal/buffer")), false);
@@ -2865,8 +2674,8 @@ test("the helper's post-injection check: a wedged terminal is closed and relaunc
   });
   const result = await main(["dev-flow", "55", "pointers"], verifyDeps({ fetchImpl, WebSocketImpl }));
 
-  assert.equal(result.path, "api");
-  assert.equal(result.terminalId, "term-new-2");
+  assert.equal(result.kind, "api");
+  assert.equal(result.placeId, "term-new-2");
   assert.deepEqual(
     inputs().map((body) => body.terminalId),
     ["term-new", "term-new-2"],
@@ -2891,7 +2700,7 @@ test("the helper's post-injection check: a second timeout after the relaunch is 
   await assert.rejects(
     main(["dev-flow", "55", "pointers"], verifyDeps({ fetchImpl, WebSocketImpl, spawnImpl })),
     (error) => {
-      assert.match(error.message, /terminal term-new-2 did not show "CHAIN-STAGE-START: chain #55 dev-flow"/);
+      assert.match(error.message, /place term-new-2 did not show "CHAIN-STAGE-START: chain #55 dev-flow"/);
       assert.match(error.message, /after one relaunch/);
       return true;
     }
@@ -2946,7 +2755,7 @@ test("the helper's post-injection check: the place-text poll waits for the senti
     },
   });
   const result = await main(["dev-flow", "55", "pointers"], verifyDeps({ fetchImpl, WebSocketImpl }));
-  assert.equal(result.path, "api");
+  assert.equal(result.kind, "api");
   assert.equal(inputs().length, 1);
 });
 
@@ -2956,7 +2765,7 @@ test("the helper's post-injection check: ANSI escapes in the place text are stri
     handlers: { placeText: () => `\u001b[33m${placeText()}\u001b[0m` },
   });
   const result = await main(["dev-flow", "55", "pointers"], verifyDeps({ fetchImpl, WebSocketImpl }));
-  assert.equal(result.path, "api");
+  assert.equal(result.kind, "api");
   assert.equal(inputs().length, 1);
 });
 
@@ -3032,11 +2841,8 @@ test("readKeplerApiBase reads the host and port files instead of hardcoding them
   }
 });
 
-test("the Kepler data dir is derived home-relative, not hardcoded", () => {
+test("the Kepler data dir is derived home-relative", () => {
   assert.equal(KEPLER_DATA_DIR, join(homedir(), ".kepler-server", "data"));
-  const source = readFileSync(new URL("./host-kepler.mjs", import.meta.url), "utf8");
-  assert.match(source, /homedir\(\)/);
-  assert.ok(!source.includes('"/config/.kepler-server'));
 });
 
 // --- the wrapper executes: the give-up path against a stubbed environment ---
@@ -3090,6 +2896,25 @@ function runWrapper(stage, spec, pointers, env, { workBegunSeconds = 0, worktree
     env,
   });
 }
+
+test("the launch script lives under the worktree's chain files folder, not the OS temp directory", () => {
+  const worktree = mkdtempSync(join(tmpdir(), "launch-script-worktree-"));
+  try {
+    const before = readdirSync(tmpdir());
+    const scriptPath = writeLaunchScript("dev-flow", "55", "pointers", worktree, WRAPPER_ENV);
+    const chainFiles = join(worktree, ".scratch", "software-factory");
+    assert.ok(scriptPath.startsWith(chainFiles), scriptPath);
+    assert.match(scriptPath, /skillbook-chain-[^/]+\/launch\.sh$/);
+    assert.ok(existsSync(scriptPath));
+    assert.equal(
+      readFileSync(scriptPath, "utf8"),
+      `${buildRetryWrapper("dev-flow", "55", "pointers", worktree, WRAPPER_ENV)}\n`
+    );
+    assert.deepEqual(readdirSync(tmpdir()), before, "no launch folder is written to TMPDIR");
+  } finally {
+    rmSync(worktree, { recursive: true, force: true });
+  }
+});
 
 test("the injected `bash <file>` line executes the byte-identical wrapper", () => {
   const { dir, log, env } = stubEnvironment();
@@ -3434,7 +3259,7 @@ function errorResponse(status) {
   return { ok: false, status, text: async () => "" };
 }
 
-function mockKeplerApi({ terminals, terminalId = "term-new", terminalEnv = LAUNCH_ENV, handlers = {} }) {
+function mockKeplerApi({ terminals, sessions = [], terminalId = "term-new", terminalEnv = LAUNCH_ENV, handlers = {} }) {
   const calls = [];
   const inputBodies = [];
   const placeReads = [];
@@ -3446,6 +3271,9 @@ function mockKeplerApi({ terminals, terminalId = "term-new", terminalEnv = LAUNC
     calls.push(call);
     if (method === "GET" && url.endsWith("/terminal/list")) {
       return handlers.list ? handlers.list(call) : okResponse(terminals);
+    }
+    if (method === "GET" && url.endsWith("/agent/sessions")) {
+      return handlers.sessionsList ? handlers.sessionsList(call) : okResponse(sessions);
     }
     if (method === "POST" && url.endsWith("/terminal/start")) {
       starts += 1;

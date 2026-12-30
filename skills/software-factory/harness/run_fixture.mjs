@@ -5,9 +5,9 @@
  *
  * `runLaunchFixture` calls the launch helper's public `launchStage` seam with
  * an explicit `deps.env` (never the ambient environment, and isolated from the
- * operator's hosts by `isolateEnv`), the fake API's
+ * operator's multiplexer hosts by `isolateEnv`), the fake API's
  * `apiBase` and a recording `spawnImpl` — so the terminal command's pins are
- * observed in the fake's captured `/terminal/input` body and the temp script
+ * observed in the fake's captured `/terminal/input` body and the launch script
  * it names, and a silent `nohup` fallback (which would run a real CLI) cannot
  * hide. An injectable `fetchImpl` lets a scenario reject at the connection
  * level without touching the network, so the detached fallback path is driven
@@ -23,6 +23,7 @@
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { openGrillSession } from "../scripts/open-grill-session.mjs";
+import { host as keplerHost } from "../scripts/host-kepler.mjs";
 import { launchStage } from "../scripts/launch-stage.mjs";
 import { isolateEnv, ownTempRoot } from "./isolated_env.mjs";
 import { injectedScriptPath, startFakeKeplerApi } from "./fake_kepler_api.mjs";
@@ -93,6 +94,7 @@ export async function runLaunchFixture({
         pointers,
         flags: ids,
         deps: {
+          host: keplerHost,
           apiBase: api.apiBase,
           env: isolateEnv(env),
           worktreePath,
@@ -144,7 +146,7 @@ export async function runGrillFixture({
       spec,
       prompt,
       flags: ids,
-      deps: { apiBase: api.apiBase, env: isolateEnv(env), worktreePath, write: (line) => lines.push(line) },
+      deps: { host: keplerHost, apiBase: api.apiBase, env: isolateEnv(env), worktreePath, write: (line) => lines.push(line) },
     });
     return { apiBase: api.apiBase, calls: api.calls, lines, result };
   } finally {
@@ -164,7 +166,7 @@ async function main() {
         continue;
       }
       console.log(`injected command: ${injectedCommand(out.script)}`);
-      console.log(`api path: ${out.result.path} (${out.calls.map((call) => `${call.method} ${call.path}`).join(", ")})`);
+      console.log(`api path: ${out.result.kind} (${out.calls.map((call) => `${call.method} ${call.path}`).join(", ")})`);
     }
   }
 
@@ -187,8 +189,8 @@ async function main() {
       process.exitCode = 1;
       continue;
     }
-    console.log(`path: ${out.result.path}`);
-    if (out.result.path !== "api" || out.inputs.length === 0 || out.spawnCalls.length !== 0) {
+    console.log(`path: ${out.result.kind}`);
+    if (out.result.kind !== "api" || out.inputs.length === 0 || out.spawnCalls.length !== 0) {
       console.error("expected a successful API launch without credentials");
       process.exitCode = 1;
     }
@@ -212,11 +214,11 @@ async function main() {
     } else {
       const [, args, options] = out.spawnCalls[0] ?? [];
       const keyVariable = FALLBACK_SCENARIO.keyVariable;
-      console.log(`path: ${out.result.path}`);
+      console.log(`path: ${out.result.kind}`);
       console.log(`reason: ${out.result.reason}`);
       console.log(`spawned command: ${args?.[1] ?? "(none)"}`);
       console.log(`child env: ${keyVariable}=${options?.env?.[keyVariable] ? "<set>" : "<missing>"}`);
-      if (out.result.path !== "nohup" || out.spawnCalls.length !== 1) {
+      if (out.result.kind !== "nohup" || out.spawnCalls.length !== 1) {
         console.error("expected exactly one nohup spawn");
         process.exitCode = 1;
       }
@@ -226,7 +228,7 @@ async function main() {
   for (const [name, scenario] of Object.entries(GRILL_SCENARIOS)) {
     const out = await runGrillFixture(scenario);
     console.log(`=== grill/${name}`);
-    console.log(`result: ${out.result.path}`);
+    console.log(`result: ${out.result.kind}`);
     for (const call of out.calls) {
       console.log(`  ${call.method} ${call.path} ${JSON.stringify(call.body)}`);
     }

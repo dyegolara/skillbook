@@ -5,38 +5,22 @@
  * `--outlive-parent`. It copies `herdr.space` from `hc get` of
  * `HC_TERMINAL_ID` and does not copy `herdr.tab`.
  */
-import { spawn } from "node:child_process";
-import { basename } from "node:path";
-import { realpathSync } from "node:fs";
-import { AGENT_COMMANDS, buildAgentCommandInteractive } from "./agent-commands.mjs";
-import { PROVIDER_AGENTS, resolveProviderSlots } from "./env-defaults.mjs";
-import { writeStalledMarker } from "./stalled-marker.mjs";
+import {
+  classifyForeground,
+  failedStagesFromPlaces,
+  interactiveAgentProgram,
+  placeName,
+  preparePlaceName,
+  recordStalledPlace,
+} from "./host-place.mjs";
+import { HOST_ENV_VAR, pathsMatch, runCommand } from "./host-shared.mjs";
 
 export const MISSING_SPACE_LINE = "launch-stage: hosting terminal has no herdr.space label";
 export const HC_FREE_WAIT_MS = 10_000;
 export const HC_FREE_POLL_MS = 100;
 
-const SHELL_BASES = new Set(["bash", "sh", "zsh"]);
-const AGENT_BINARIES = new Set(Object.values(AGENT_COMMANDS).map((row) => row.binary));
-const LAUNCH_SCRIPT = /skillbook-chain-[^/]*\/launch\.sh$/;
-
 export function nameTakenError(name) {
   return `name_taken: a live terminal is already named "${name}"`;
-}
-
-/** @typedef {"bare-shell"|"agent"|"launch"|"blocked"} HcForegroundKind */
-
-/**
- * @param {{ argv?: string[] }|null|undefined} foreground
- * @returns {HcForegroundKind}
- */
-export function classifyHcForeground(foreground) {
-  const argv = Array.isArray(foreground?.argv) ? foreground.argv : [];
-  if (argv.some((part) => LAUNCH_SCRIPT.test(String(part)))) return "launch";
-  const base = basename(String(argv[0] ?? ""));
-  if (AGENT_BINARIES.has(base)) return "agent";
-  if (SHELL_BASES.has(base)) return argv.length <= 1 ? "bare-shell" : "launch";
-  return "blocked";
 }
 
 function parseHcTerminal(stdout) {
@@ -49,16 +33,6 @@ export async function hcGetTerminal(id, deps = {}) {
   return { status: 0, terminal: parseHcTerminal(got.stdout), stderr: got.stderr };
 }
 
-function cwdMatches(entryCwd, worktreePath) {
-  if (!entryCwd || !worktreePath) return false;
-  if (entryCwd === worktreePath) return true;
-  try {
-    return realpathSync(entryCwd) === realpathSync(worktreePath);
-  } catch {
-    return false;
-  }
-}
-
 /**
  * A live hc place on the worktree with the chain stage title label, or null.
  * Delivers a later `code-review-loop` round into the reviewer place (ADR-0024).
@@ -69,43 +43,53 @@ export async function findHcPlaceByTitle({ label, worktreePath, deps = {} }) {
   const body = JSON.parse(listed.stdout || "{}");
   const entries = Array.isArray(body) ? body : body.terminals ?? [];
   const match = entries.find(
-    (entry) => entry && entry.state === "live" && cwdMatches(entry.cwd, worktreePath) && entry.address
+    (entry) => entry && entry.state === "live" && pathsMatch(entry.cwd, worktreePath) && entry.address
   );
   if (!match) return null;
   const got = await hcGetTerminal(match.address, deps);
   const foreground = got.terminal?.foreground ?? null;
   return {
+    kind: "place",
     placeId: match.address,
-    terminalId: match.address,
     label,
     foreground,
-    foregroundKind: classifyHcForeground(foreground),
+    foregroundKind: classifyForeground(foreground),
   };
 }
 
-export function hcPlaceName(label) {
-  const cleaned = String(label)
-    .toLowerCase()
-    .replace(/[^a-z0-9_-]+/g, "-")
-    .replace(/-+/g, "-")
-    .replace(/^-|-$/g, "");
-  return (cleaned || "chain-place").slice(0, 32);
+/** Live chain-labeled places on the worktree, read from `hc ls --json`. */
+async function listHcPlaces({ worktreePath, deps = {} }) {
+  const listed = await hcExec(["ls", "--json"], deps);
+  if (listed.status !== 0) {
+    throw new Error(listed.stderr.trim() || "hc ls failed");
+  }
+  const body = JSON.parse(listed.stdout || "{}");
+  const entries = Array.isArray(body) ? body : body.terminals ?? [];
+  return entries
+    .filter((entry) => entry && entry.state === "live" && pathsMatch(entry.cwd, worktreePath))
+    .map((entry) => ({
+      kind: "place",
+      placeId: entry.address,
+      label: entry.labels?.title ?? "",
+      worktreePath: entry.cwd,
+      foreground: entry.foreground ?? null,
+    }))
+    .filter((place) => place.label.startsWith("chain #"));
+}
+
+/** The environment a command inside an hc place uses to select and reach hc. */
+function hcPlaceEnv({ env = process.env } = {}) {
+  const placeEnv = { [HOST_ENV_VAR]: "hc" };
+  for (const name of ["HC_TERMINAL_ID", "HC_SOCKET", "HC_SESSION", "HC_SCOPE", "HC_TERMINAL_SOCKET"]) {
+    if (env?.[name] !== undefined) placeEnv[name] = env[name];
+  }
+  return placeEnv;
 }
 
 export function hcExec(argv, deps = {}) {
-  if (deps.hcRunner) return deps.hcRunner(argv);
-  return new Promise((resolve, reject) => {
-    const child = spawn("hc", argv, { env: deps.env ?? process.env });
-    let stdout = "";
-    let stderr = "";
-    child.stdout?.on("data", (chunk) => {
-      stdout += chunk;
-    });
-    child.stderr?.on("data", (chunk) => {
-      stderr += chunk;
-    });
-    child.on("error", reject);
-    child.on("close", (status) => resolve({ status: status ?? 1, stdout, stderr }));
+  return runCommand("hc", argv, {
+    env: deps.env ?? process.env,
+    runner: deps.hcRunner ? (args) => deps.hcRunner(args) : undefined,
   });
 }
 
@@ -141,7 +125,7 @@ export async function freeBareShellHcPlace({ name, deps = {} }) {
   const got = await hcGetTerminal(name, deps);
   if (got.status !== 0 || !got.terminal) return false;
   if (got.terminal.state !== "live") return false;
-  const kind = classifyHcForeground(got.terminal.foreground);
+  const kind = classifyForeground(got.terminal.foreground);
   if (kind !== "bare-shell") return false;
   await hcSend(got.terminal.address ?? name, "exit", deps);
   await waitUntilHcFinished(got.terminal.address ?? name, deps);
@@ -153,33 +137,33 @@ export async function freeBareShellHcPlace({ name, deps = {} }) {
  * @param {{ label: string, spec?: string|number, stage?: string, deps?: object }} options
  */
 export async function prepareHcPlaceName({ label, spec, stage, deps = {} }) {
-  const name = hcPlaceName(label);
-  const got = await hcGetTerminal(name, deps);
-  if (got.status !== 0 || !got.terminal) return name;
-  if (got.terminal.state !== "live") return name;
-  const kind = classifyHcForeground(got.terminal.foreground);
-  if (kind === "bare-shell") {
-    await freeBareShellHcPlace({ name, deps });
-    return name;
-  }
-  const worktreePath = deps.worktreePath ?? process.cwd();
-  if (spec !== undefined && stage) {
-    writeStalledMarker({
-      worktreePath,
-      spec,
-      stage,
-      reason: nameTakenError(name),
-      resumeCommand: deps.stallResumeCommand,
-      handoffPath: deps.stallHandoffPath,
-    });
-  }
-  throw new Error(nameTakenError(name));
+  return preparePlaceName({
+    label,
+    spec,
+    stage,
+    worktreePath: deps.worktreePath,
+    deps,
+    nameTakenError,
+    lookupPlace: async (name, deps) => {
+      const got = await hcGetTerminal(name, deps);
+      if (got.status !== 0 || !got.terminal) return null;
+      if (got.terminal.state !== "live") return null;
+      return { foreground: got.terminal.foreground };
+    },
+    freeBareShell: (_holder, name, deps) => freeBareShellHcPlace({ name, deps }),
+  });
 }
 
 /** Open a place. `program` is the argv after `--`. */
 export async function openHcPlace({ label, program, spec, stage, deps = {} }) {
   const space = await hostingSpace(deps);
-  const name = await prepareHcPlaceName({ label, spec, stage, deps });
+  const name = await host.freeFinishedPlaceName({
+    label,
+    spec,
+    stage,
+    worktreePath: deps.worktreePath,
+    deps,
+  });
   const argv = [
     "run",
     "--bg",
@@ -198,24 +182,20 @@ export async function openHcPlace({ label, program, spec, stage, deps = {} }) {
   if (started.status !== 0) {
     const stderr = started.stderr.trim();
     if (/name.*taken|name in use/i.test(stderr)) {
-      const worktreePath = deps.worktreePath ?? process.cwd();
-      if (spec !== undefined && stage) {
-        writeStalledMarker({
-          worktreePath,
-          spec,
-          stage,
-          reason: stderr || nameTakenError(name),
-          resumeCommand: deps.stallResumeCommand,
-          handoffPath: deps.stallHandoffPath,
-        });
-      }
+      recordStalledPlace({
+        worktreePath: deps.worktreePath ?? process.cwd(),
+        spec,
+        stage,
+        reason: stderr || nameTakenError(name),
+        deps,
+      });
     }
     throw new Error(stderr || `hc run ${name} failed`);
   }
   const body = JSON.parse(started.stdout || "{}");
   const placeId = body.address;
   if (!placeId) throw new Error("hc run returned no address");
-  return { placeId, terminalId: placeId, label, missingSpace: !space };
+  return { kind: "place", placeId, label, missingSpace: !space };
 }
 
 export async function hcSend(placeId, text, deps = {}) {
@@ -238,41 +218,13 @@ export async function hcClose(placeId, deps = {}) {
   if (removed.status !== 0) throw new Error(removed.stderr.trim() || "hc rm failed");
 }
 
-function providerForAgent(agent) {
-  return Object.keys(PROVIDER_AGENTS).find((provider) => PROVIDER_AGENTS[provider] === agent);
-}
-
-function writeLine(deps, line) {
-  const write = deps.write ?? ((text) => process.stdout.write(`${text}\n`));
-  write(line);
-}
-
 /**
  * Start the notice place and send its prompt.
  * hc starts the program where Kepler leaves an unread session.
  */
 export async function openHcNotice({ kind, spec, stage, label, prompt, agent, deps = {} }) {
   const env = deps.env ?? process.env;
-  let program;
-  if (kind === "grill") {
-    const slots = resolveProviderSlots("GRILL", env);
-    const slot = slots[0];
-    if (!slot) {
-      const { missingProviderError } = await import("./launch-stage.mjs");
-      throw missingProviderError("grill-with-spec");
-    }
-    program = buildAgentCommandInteractive(slot.agent, {
-      provider: slot.provider,
-      ...(slot.model ? { model: slot.model } : {}),
-      ...(slot.effort ? { effort: slot.effort } : {}),
-      pointers: prompt,
-    });
-  } else {
-    program = buildAgentCommandInteractive(agent, {
-      provider: providerForAgent(agent),
-      pointers: prompt,
-    });
-  }
+  const program = interactiveAgentProgram({ kind, prompt, agent, env });
   const place = await openHcPlace({
     label,
     program,
@@ -280,8 +232,7 @@ export async function openHcNotice({ kind, spec, stage, label, prompt, agent, de
     stage: stage ?? (kind === "grill" ? "grill-with-spec" : "wake"),
     deps: { ...deps, env },
   });
-  if (place.missingSpace) writeLine(deps, MISSING_SPACE_LINE);
-  return { path: "hc", ...place, spec, stage };
+  return { ...place, spec, stage };
 }
 
 /**
@@ -292,13 +243,96 @@ export async function deliverHcGrillSession({ spec, label, prompt, deps = {} }) 
   const existing = await findHcPlaceByTitle({ label, worktreePath, deps });
   if (existing?.foregroundKind === "agent") {
     await hcSend(existing.placeId, prompt, { ...deps, force: true });
-    writeLine(deps, `open-grill-session: delivered ${label} into hc terminal ${existing.placeId}`);
-    return { path: "hc", ...existing, spec, delivered: true };
+    return { ...existing, spec, delivered: true };
   }
   if (existing?.foregroundKind === "bare-shell") {
-    await freeBareShellHcPlace({ name: hcPlaceName(label), deps });
+    await freeBareShellHcPlace({ name: placeName(label), deps });
   }
-  const opened = await openHcNotice({ kind: "grill", spec, label, prompt, deps });
-  writeLine(deps, `open-grill-session: opened ${label} in hc terminal ${opened.placeId}`);
-  return opened;
+  return openHcNotice({ kind: "grill", spec, label, prompt, deps });
 }
+
+async function hcDetectReason(deps = {}) {
+  const id = (deps.env ?? process.env)?.HC_TERMINAL_ID;
+  if (!id) return null;
+  try {
+    const got = await hcExec(["get", id, "--json"], deps);
+    return got.status === 0 ? "HC_TERMINAL_ID names a live hc terminal" : null;
+  } catch {
+    return null;
+  }
+}
+
+async function openHcContractPlace({ kind, label, spec, stage, existing, worktreePath, deps = {} }) {
+  if (existing) return { ...existing, kind: "place", label, reused: true };
+  const merged = { ...deps, worktreePath: worktreePath ?? deps.worktreePath };
+  const place = await openHcPlace({
+    label,
+    program: ["bash"],
+    spec: kind === "status" ? undefined : spec,
+    stage: kind === "status" ? undefined : stage,
+    deps: merged,
+  });
+  return { ...place, kind: "place" };
+}
+
+function hcResultLine(tool, result) {
+  const lines = [];
+  if (result?.missingSpace && !result?.reused) lines.push(MISSING_SPACE_LINE);
+  if (tool === "launch-stage" && result?.kind === "place") {
+    lines.push(
+      result.reused
+        ? `launch-stage: delivered ${result.label} into hc terminal ${result.placeId}`
+        : `launch-stage: launched ${result.label} in hc terminal ${result.placeId}`
+    );
+  }
+  if (tool === "open-grill-session" && result?.kind === "place") {
+    lines.push(
+      result.delivered
+        ? `open-grill-session: delivered ${result.label} into hc terminal ${result.placeId}`
+        : `open-grill-session: opened ${result.label} in hc terminal ${result.placeId}`
+    );
+  }
+  return lines;
+}
+
+/** The hc multiplexer host on the shared host contract. */
+export const host = Object.freeze({
+  name: "hc",
+  detect: async (deps) => (await hcDetectReason(deps)) !== null,
+  detectReason: (deps) => hcDetectReason(deps),
+  installedReason: () => null,
+  usable: async (deps) => (await hcDetectReason(deps)) !== null,
+  validateArgs: () => {},
+  openPlace: openHcContractPlace,
+  sendText: (place, text, deps = {}) => hcSend(place.placeId, text, deps),
+  readPlaceText: (place, deps = {}) => hcRead(place.placeId, deps),
+  close: (place, deps = {}) => hcClose(place.placeId, deps),
+  findPlaceByLabel: ({ label, worktreePath, deps = {} }) =>
+    findHcPlaceByTitle({ label, worktreePath, deps }),
+  listPlaces: listHcPlaces,
+  failedStages: (options) => failedStagesFromPlaces({ ...options, host }),
+  freeFinishedPlaceName: ({ label, spec, stage, worktreePath, deps = {} }) =>
+    prepareHcPlaceName({
+      label,
+      spec,
+      stage,
+      deps: { ...deps, worktreePath: worktreePath ?? deps.worktreePath },
+    }),
+  async openAgent({ kind, label, spec, stage, prompt, agent, env, worktreePath, deps = {} }) {
+    const merged = {
+      ...deps,
+      env: env ?? deps.env,
+      worktreePath: worktreePath ?? deps.worktreePath,
+    };
+    if (kind === "grill") return deliverHcGrillSession({ spec, label, prompt, deps: merged });
+    return openHcNotice({ kind, spec, stage, label, prompt, agent, deps: merged });
+  },
+  reachPlace: () => null,
+  reachGuidance: () =>
+    "hc places open in the hosting application; list them with `hc ls --json` and read one with `hc read <address> --json`.",
+  operateGuidance: () =>
+    "Run launch, status, grill and wake helpers from the shared worktree; stages open as hc places in the hosting application, and the status place refreshes every 30 seconds.",
+  placeEnv: hcPlaceEnv,
+  resultLine: (tool, result) => hcResultLine(tool, result),
+  pauseLines: () => [],
+});

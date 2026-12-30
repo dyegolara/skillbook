@@ -18,21 +18,19 @@
  *      and the skills:install command;
  *   5. the pack helpers exist and are referenced: every SKILL.md stage
  *      launch goes through launch-stage.mjs with the explicit `<stage> <spec>
- *      '<pointers>'` positionals, and grill-with-spec's Fresh start launch
- *      carries the three explicit `--repo-id/--worktree-id/--task-id` flags
- *      on any dev-flow launch in that fence (re-entry and mid-chain launches
- *      stay unpinned), code-review-loop's decision-forcing route goes through
- *      open-grill-session.mjs, and every launching skill packages the helpers
- *      in PACKAGED_HELPERS byte-identically to their shared sources, with
- *      open-grill-session.mjs keyed to GRILL_ROUTE_SKILLS and pr-status.mjs
- *      keyed to PR_STATUS_SKILLS;
- *   6. the launch, grill and wake helpers resolve through env-defaults.mjs and
- *      agent-commands.mjs: the pin helpers import the definition, the moved
- *      Agent names import the launch table directly, and neither helper
- *      carries a literal pin table — the grill helper's resolved pin (model,
- *      effort, the grill agent's adapterId) comes from the same
- *      DEFAULTS/AGENT_COMMANDS tables the chain skills' frontmatter is
- *      checked against;
+ *      '<pointers>'` positionals, code-review-loop's decision-forcing route
+ *      goes through open-grill-session.mjs, and every launching skill
+ *      packages the helpers in PACKAGED_HELPERS byte-identically to their
+ *      shared sources, with open-grill-session.mjs keyed to
+ *      GRILL_ROUTE_SKILLS and pr-status.mjs keyed to PR_STATUS_SKILLS;
+ *   6. the launch, grill and wake helpers resolve through env-defaults.mjs,
+ *      agent-commands.mjs and the host contract: the helpers name no
+ *      multiplexer host module directly, the Agent names import the launch
+ *      table directly, and the adapter configured for the multiplexer host and
+ *      its pin resolve in the multiplexer host module — the
+ *      grill helper's resolved pin (model, effort, the grill agent's
+ *      adapterId) comes from the same DEFAULTS tables the chain skills'
+ *      frontmatter is checked against;
  *   7. every inline `pi` spawn snippet carries an explicit --model — checked
  *      separately from the launch check, so a pinned sub-agent spawn is not
  *      mistaken for a stage launch;
@@ -83,9 +81,10 @@
  *      weaken trust-boundary validation, data-loss handling, security, or
  *      accessibility.
  *  15. reviewer reuse (spec #349, ADR-0024): later code-review-loop rounds
- *      reuse the labeled reviewer place on hc and Kepler; handoff rules and
- *      code-review-loop prose document the ADR-0022 exception; forbidden
- *      running-conversation regressions stay enforced.
+ *      reuse the labeled reviewer place on multiplexer hosts that keep places
+ *      by name;
+ *      handoff rules and code-review-loop prose document the ADR-0022
+ *      exception; forbidden running-conversation regressions stay enforced.
  *  16. review convergence (spec #367, ADR-0024): round 1 reviews the whole
  *      branch; later rounds review the delta since the last reviewed HEAD and
  *      the findings ledger; follow-ups and the three-round stall rule stay in
@@ -93,11 +92,31 @@
  *  17. create-pr finish body (#356): every step-5 path that finishes the PR
  *      applies the written body with `gh pr edit … --body-file`; draft runs
  *      that edit before `gh pr ready`; the ready path must not skip the edit.
+ *  18. environment docs and multiplexer-name leaks (spec #444, ADR-0032): a
+ *      multiplexer name derived from the registry's multiplexer host imports
+ *      appears only in its multiplexer host module, the registry, its own
+ *      `<name>-*` support modules, the guide and multiplexer host notes under
+ *      docs/**, tests, and historical records outside the pack — never in a
+ *      stage skill, the pack README, GLOSSARY.md or a helper; the
+ *      no-multiplexer host module filename is rejected in those scanned
+ *      surfaces too, without scanning the bare word "none"; the registry's
+ *      multiplexer host modules and their `<name>-*` support modules are
+ *      checked as packaged helpers and sized modules too; every stage skill
+ *      carries the same short
+ *      "## Where you run" section pointing to preflight.mjs; the environment
+ *      guide exists with one section per environment, the three pack install
+ *      commands, the minimum variables, detection order, tmux session/attach
+ *      names, the chain-files container note, and a permissions table and
+ *      Claude Code settings block matching permissions.mjs's renderers.
  */
-import { existsSync, readFileSync } from "node:fs";
-import { dirname, join, resolve } from "node:path";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { parseFrontmatter } from "./verify-pstack.mjs";
+import {
+  renderClaudeCodeSettings,
+  renderPermissionsTable,
+} from "../skills/software-factory/scripts/permissions.mjs";
 
 const DESCRIPTION_LIMIT = 1024;
 
@@ -132,22 +151,31 @@ const AGENT_COMMANDS_FILE = "skills/software-factory/scripts/agent-commands.mjs"
 export const PACKAGED_HELPERS = [
   "launch-stage.mjs",
   "chain-wrapper.mjs",
+  "chain-files.mjs",
+  "host-registry.mjs",
   "host-place.mjs",
+  "host-shared.mjs",
   "host-kepler.mjs",
-  // host-kepler.mjs imports the /ws place-text reader from beside itself.
+  // host-kepler.mjs imports the id/HTTP and /ws place-text readers beside itself.
+  "kepler-ids.mjs",
   "kepler-ws-place-text.mjs",
   "host-hc.mjs",
+  "host-tmux.mjs",
   "host-none.mjs",
   "open-status-place.mjs",
-  "kepler-status.sh",
+  "status-view.mjs",
   "open-wake-session.mjs",
   "env-defaults.mjs",
   "agent-commands.mjs",
   "usage-limit.mjs",
   "stalled-marker.mjs",
+  "preflight.mjs",
+  "permissions.mjs",
 ];
 const ADR_FILE = "docs/adr/0006-chain-skills-cross-model-handoffs.md";
 const PACK_README_FILE = "skills/software-factory/README.md";
+const GLOSSARY_FILE = "GLOSSARY.md";
+export const ENVIRONMENT_GUIDE_FILE = "skills/software-factory/docs/environments.md";
 // The grill stage is not a launch stage (LAUNCH_STAGES omits it), yet ADR-0006
 // documents its pin row and the pack README's chain map repeats it; the
 // expected pin-row set for both surfaces is this row plus the map.
@@ -513,6 +541,9 @@ export function verifySoftwareFactoryPack(packDir) {
   checkShortcutDebtProse(problems, packDir);
   checkCreatePrHandoff(problems, packDir);
   checkCreatePrFinishBody(problems, packDir);
+  checkMultiplexerNames(problems, packDir, repoRoot);
+  checkWhereYouRun(problems, packDir);
+  checkEnvironmentGuide(problems, repoRoot);
 
   if (!existsSync(join(packDir, "README.md"))) {
     problems.push(`${PACK_README_FILE}: missing`);
@@ -668,53 +699,6 @@ function scanShellArgs(text) {
 
 const LAUNCH_VALUE_FLAGS = new Set(["--repo-id", "--worktree-id", "--task-id"]);
 
-/**
- * The Fresh start launch: the fenced helper invocation whose first positional is
- * the dev-flow stage — the fresh chain's bootstrap. The token scan keeps a bare
- * mention or an invocation of another stage from matching.
- */
-function stripShellComment(line) {
-  let quote = null;
-  for (let i = 0; i < line.length; i += 1) {
-    const ch = line[i];
-    if (quote !== null) {
-      if (quote === '"' && ch === "\\") {
-        i += 1;
-      } else if (ch === quote) {
-        quote = null;
-      }
-    } else if (ch === "'" || ch === '"') {
-      quote = ch;
-    } else if (ch === "#" && (i === 0 || /\s/.test(line[i - 1]))) {
-      return line.slice(0, i);
-    }
-  }
-  return line;
-}
-
-function freshStartLaunches(block) {
-  const launches = [];
-  for (const line of block.replace(/\\\n\s*/g, " ").split("\n")) {
-    const code = stripShellComment(line);
-    const match = /launch-stage\.mjs["']?/.exec(code);
-    if (match === null) continue;
-    const tokens = scanShellArgs(code.slice(match.index + match[0].length));
-    if (tokens[0] === "dev-flow") launches.push(tokens);
-  }
-  return launches;
-}
-
-function isFreshStartLaunch(block) {
-  return freshStartLaunches(block).length > 0;
-}
-
-function hasLaunchFlagValue(tokens, flag) {
-  const index = tokens.indexOf(flag);
-  if (index < 0 || index + 1 >= tokens.length) return false;
-  const value = tokens[index + 1];
-  return value !== "''" && value !== '""' && !value.startsWith("-");
-}
-
 /** Positionals only: the known id flags consume their value; other flags are ignored. */
 function positionalCount(tokens) {
   let count = 0;
@@ -803,29 +787,6 @@ function checkLaunchSnippets(problems, label, text, skill, launchStages) {
     if (spawns.length > 0 && !spawns.every((command) => command.includes("--model"))) {
       problems.push(`${label}: spawn snippet lacks an explicit --model`);
     }
-    // The id flags are scoped to grill-with-spec's Fresh start (the fifth
-    // decision's fix-ticket scope item 4): its fenced step-4 dev-flow launch
-    // passes the triple the status snippet echoed. Mid-chain and re-entry
-    // launches anchor on the live terminal instead, and the §Handoff rules
-    // inline mention carries no stage — neither is required to pass the flags.
-    if (
-      (skill === "grill-with-spec" || skill === "untangle-with-spec") &&
-      isFreshStartLaunch(block)
-    ) {
-      const launches = freshStartLaunches(block);
-      const covered = launches.some((tokens) =>
-        [...LAUNCH_VALUE_FLAGS].every((flag) => hasLaunchFlagValue(tokens, flag))
-      );
-      if (!covered) {
-        for (const flag of LAUNCH_VALUE_FLAGS) {
-          if (!launches.some((tokens) => hasLaunchFlagValue(tokens, flag))) {
-            problems.push(
-              `${label}: Fresh start launch snippet lacks the explicit ${flag} or its value — pass the status snippet's echoed chain-ids triple`
-            );
-          }
-        }
-      }
-    }
   }
   for (const segment of codeSegments(text)) {
     for (const count of launchPositionals(segment)) {
@@ -839,7 +800,7 @@ function checkLaunchSnippets(problems, label, text, skill, launchStages) {
 }
 
 function checkPackagedHelpers(problems, packDir, skill, text) {
-  const helpers = [...PACKAGED_HELPERS];
+  const helpers = [...new Set([...PACKAGED_HELPERS, ...registryHostHelperFiles(packDir)])];
   if (GRILL_ROUTE_SKILLS.includes(skill)) helpers.push("open-grill-session.mjs");
   if (PR_STATUS_SKILLS.includes(skill)) helpers.push("pr-status.mjs");
   if (LIST_SHORTCUTS_SKILLS.includes(skill)) helpers.push(...LIST_SHORTCUTS_HELPERS);
@@ -981,15 +942,11 @@ function bracedBlock(text, open) {
 }
 
 /**
- * The grill helper resolves its pin through env-defaults.mjs — same
- * fixture-friendly source-text approach: it must import the module, carry no
- * GRILL_PIN literal, and its grillPin resolver must read the grill model and
- * effort from the shared defaults and the adapter from the first filled
- * Provider slot's Agent (ADR-0019), never from a per-stage agent. The adapter
- * comes from the launch helper's check, which looks the Agent's row up
- * itself: the grill hands over the slot's Agent, not a table row and not a
- * literal adapter. The frontmatter comparison against DEFAULTS.stages.GRILL
- * happens in the chain-skill loop.
+ * The grill helper goes through the host contract: it selects its multiplexer
+ * host through the registry and hands the route to openAgent. It carries no
+ * pin or adapter table and names no multiplexer host module. The grill pin
+ * (model, effort and the first filled slot's adapter) resolves in the
+ * multiplexer host module.
  */
 function checkGrillMechanism(problems, packDir) {
   const helperPath = join(packDir, "scripts", "open-grill-session.mjs");
@@ -998,35 +955,46 @@ function checkGrillMechanism(problems, packDir) {
     return;
   }
   const text = readFileSync(helperPath, "utf8");
-  if (!/from\s+"\.\/env-defaults\.mjs"/.test(text)) {
-    problems.push(`${GRILL_HELPER_FILE}: does not import ${DEFAULTS_FILE}`);
+  if (!/from\s+"\.\/host-registry\.mjs"/.test(text)) {
+    problems.push(`${GRILL_HELPER_FILE}: does not import the multiplexer host registry`);
   }
-  if (!/import\s*\{[^}]*\bkeplerAdapterId\b[^}]*\}\s*from\s*"\.\/launch-stage\.mjs"/.test(text)) {
-    problems.push(`${GRILL_HELPER_FILE}: does not import the launch helper's keplerAdapterId check`);
+  if (!/\bchooseHost\b/.test(text) || !/\bopenAgent\b/.test(text)) {
+    problems.push(`${GRILL_HELPER_FILE}: does not delegate the grill to the host contract`);
   }
   if (text.includes("GRILL_PIN")) {
     problems.push(`${GRILL_HELPER_FILE}: still carries the GRILL_PIN literal table`);
   }
-  const body = functionBody(text, "grillPin");
+  const hostImport = directHostImportPattern(packDir);
+  if (hostImport?.test(text)) {
+    problems.push(`${GRILL_HELPER_FILE}: names a multiplexer host module directly instead of the registry`);
+  }
+  const keplerPath = join(packDir, "scripts", "host-kepler.mjs");
+  if (!existsSync(keplerPath)) return;
+  const keplerText = readFileSync(keplerPath, "utf8");
+  if (!keplerText.includes("KEPLER_ADAPTERS")) {
+    problems.push("skills/software-factory/scripts/host-kepler.mjs: missing the Kepler adapter table");
+  }
+  if (functionBody(keplerText, "keplerAdapterId") === null) {
+    problems.push("skills/software-factory/scripts/host-kepler.mjs: missing function keplerAdapterId");
+  }
+  const body = functionBody(keplerText, "grillPin");
   if (body === null) {
-    problems.push(`${GRILL_HELPER_FILE}: missing the grillPin resolver`);
+    problems.push("skills/software-factory/scripts/host-kepler.mjs: missing the grillPin resolver");
     return;
   }
-  // `keplerAdapterId` has its own call-site check below; listing it here
-  // would report the same missing hand-off twice.
   for (const source of ["resolveModel", "resolveEffort", "resolveProviderSlots"]) {
     if (!body.includes(source)) {
-      problems.push(`${GRILL_HELPER_FILE}: grillPin does not resolve through ${source}`);
+      problems.push(`skills/software-factory/scripts/host-kepler.mjs: grillPin does not resolve through ${source}`);
     }
   }
   if (!/\bkeplerAdapterId\(\s*slot\.agent\b/.test(body)) {
-    problems.push(`${GRILL_HELPER_FILE}: grillPin does not hand the adapter check the slot's Agent`);
+    problems.push("skills/software-factory/scripts/host-kepler.mjs: grillPin does not hand the adapter check the slot's Agent");
   }
   if (body.includes("AGENT_COMMANDS") || /\badapterId\s*:\s*["'`]/.test(body)) {
-    problems.push(`${GRILL_HELPER_FILE}: grillPin carries a literal adapter table`);
+    problems.push("skills/software-factory/scripts/host-kepler.mjs: grillPin carries a literal adapter table");
   }
   if (body.includes("resolveAgent")) {
-    problems.push(`${GRILL_HELPER_FILE}: grillPin still resolves a per-stage agent`);
+    problems.push("skills/software-factory/scripts/host-kepler.mjs: grillPin still resolves a per-stage agent");
   }
 }
 
@@ -1307,7 +1275,7 @@ const REVIEW_REUSE_REQUIRED = {
     "open, fixed, and dropped",
     "reviewer conversation is gone",
     "review-*.md",
-    "host-none.mjs",
+    "no-multiplexer host",
     "last reviewed HEAD",
     "labelled `follow-up`",
     "Round 1",
@@ -1699,6 +1667,373 @@ function checkCreatePrFinishBody(problems, packDir) {
   }
 }
 
+/** The multiplexer host module files the registry imports (its multiplexer host entries). */
+function registryHostModuleFiles(packDir) {
+  const path = join(packDir, "scripts", "host-registry.mjs");
+  if (!existsSync(path)) return [];
+  return registryHostModulesFromText(readFileSync(path, "utf8"));
+}
+
+/** The relative `.mjs` imports in a module's source text with their bound names. */
+function relativeImports(text) {
+  const imports = [];
+  for (const match of String(text).matchAll(
+    /import\s+([\s\S]*?)\s+from\s+["']\.\/([a-z0-9-]+\.mjs)["']/gi
+  )) {
+    const clause = match[1];
+    const bindings = [];
+    const named = /\{([^}]*)\}/.exec(clause)?.[1] ?? "";
+    for (const specifier of named.split(",")) {
+      const binding = specifier.trim().split(/\s+as\s+/i)[0].trim();
+      if (binding) bindings.push(binding);
+    }
+    const namespace = /\*\s+as\s+([A-Za-z_$][\w$]*)/i.exec(clause)?.[1];
+    if (namespace) bindings.push(namespace);
+    const defaultBinding = /^\s*([A-Za-z_$][\w$]*)\s*(?:,|$)/.exec(clause)?.[1];
+    if (defaultBinding) bindings.push(defaultBinding);
+    imports.push({ target: match[2], bindings });
+  }
+  return imports;
+}
+
+/** The relative `.mjs` import targets in a module's source text. */
+function relativeImportTargets(text) {
+  return relativeImports(text).map(({ target }) => target);
+}
+
+function registryHostModulesFromText(text) {
+  const files = new Set();
+  for (const { target, bindings } of relativeImports(text)) {
+    if (!/^host-[a-z0-9-]+\.mjs$/i.test(target)) continue;
+    if (!bindings.includes("host")) continue;
+    files.add(target);
+  }
+  return [...files];
+}
+
+/** The multiplexer host name a registry-imported host module filename gives. */
+function hostNameFromFile(file) {
+  return /^host-(.+)\.mjs$/i.exec(file)?.[1] ?? null;
+}
+
+/** The registry's multiplexer host module files with the name each filename gives. */
+function registryHostEntries(packDir) {
+  return registryHostModuleFiles(packDir).map((file) => ({ file, name: hostNameFromFile(file) }));
+}
+
+/**
+ * The multiplexer host support modules (`<name>-*`) the registry's multiplexer
+ * host modules import, directly or through another support module. A new
+ * multiplexer host's ids/vocabulary helpers are packaged and size-checked
+ * without a verifier name list.
+ */
+function registryHostSupportFiles(packDir) {
+  const scriptsDir = join(packDir, "scripts");
+  const pending = [];
+  for (const { file: hostFile, name } of registryHostEntries(packDir)) {
+    if (!name) continue;
+    const path = join(scriptsDir, hostFile);
+    if (!existsSync(path)) continue;
+    pending.push({ file: hostFile, name, text: readFileSync(path, "utf8") });
+  }
+  const seen = new Set();
+  const support = new Set();
+  while (pending.length > 0) {
+    const { file, name, text } = pending.shift();
+    if (seen.has(file)) continue;
+    seen.add(file);
+    for (const imported of relativeImportTargets(text)) {
+      if (!imported.startsWith(`${name}-`)) continue;
+      if (support.has(imported)) continue;
+      support.add(imported);
+      const importedPath = join(scriptsDir, imported);
+      if (existsSync(importedPath)) {
+        pending.push({ file: imported, name, text: readFileSync(importedPath, "utf8") });
+      }
+    }
+  }
+  return [...support];
+}
+
+/** The registry's multiplexer host modules and their `<name>-*` support modules. */
+function registryHostHelperFiles(packDir) {
+  return [...new Set([...registryHostModuleFiles(packDir), ...registryHostSupportFiles(packDir)])];
+}
+
+function escapeRegExp(value) {
+  return String(value).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+function directHostImportPattern(packDir) {
+  const files = registryHostModuleFiles(packDir);
+  if (files.length === 0) return null;
+  return new RegExp(`from\\s+["']\\.\\/(?:${files.map(escapeRegExp).join("|")})["']`);
+}
+
+/**
+ * The multiplexer host names and the files allowed to name them, derived from
+ * the registry's multiplexer host imports rather than a hardcoded list. A
+ * multiplexer host's own `<name>-*` support modules live beside it and are
+ * allowed too; the no-multiplexer fallback module contributes no name to
+ * scan, only its module filename.
+ */
+function multiplexerHostInfo(packDir) {
+  const entries = registryHostEntries(packDir);
+  const names = new Set(
+    entries.map((entry) => entry.name).filter((name) => name && name !== "none")
+  );
+  const noneModuleFiles = entries
+    .filter((entry) => entry.name === "none")
+    .map((entry) => entry.file);
+  const scriptsDir = join(packDir, "scripts");
+  const allowedFiles = new Set([...entries.map((entry) => entry.file), "host-registry.mjs"]);
+  if (existsSync(scriptsDir)) {
+    for (const entry of readdirSync(scriptsDir)) {
+      if (!entry.endsWith(".mjs") || entry.endsWith(".test.mjs")) continue;
+      for (const name of names) {
+        if (entry.startsWith(`${name}-`)) allowedFiles.add(entry);
+      }
+    }
+  }
+  return { names: [...names], noneModuleFiles, allowedFiles };
+}
+
+const WHERE_YOU_RUN_HEADING = "Where you run";
+const WHERE_YOU_RUN_REQUIRED = [
+  "preflight.mjs",
+  'node "<skill-dir>/scripts/preflight.mjs" [spec]',
+  "installed pack",
+  "skills/software-factory/docs/environments.md",
+];
+
+const GUIDE_ENVIRONMENTS = [
+  "hc on a dev-server",
+  "Kepler",
+  "tmux only",
+  "No multiplexer (CI or a cloud container)",
+];
+const GUIDE_ENVIRONMENT_PARTS = [
+  "### Starting the chain",
+  "### Seeing the stages",
+  "### Answering a pause",
+  "### What does not exist there",
+];
+const GUIDE_INSTALL_COMMANDS = [
+  "npx skills@latest add dyegolara/skillbook -g -a <agent> -s '*' -y",
+  "npx skills@latest add mattpocock/skills -g -a <agent> -s '*' -y",
+  "npx skills@latest add caldoai/skills -g -a <agent> -s '*' -y",
+];
+const GUIDE_REQUIRED_PHRASES = [
+  "-g -a <agent> -s '*' -y",
+  "DEV_ENV_PROVIDER",
+  "DEV_ENV_MODEL_<STAGE>",
+  "DEV_ENV_PROVIDER_FALLBACK_1",
+  "no default Provider",
+  'node "<skill-dir>/scripts/preflight.mjs" [spec]',
+  "SKILLBOOK_HOST",
+  "hc when its terminal variable names a live terminal",
+  "tmux when the process runs inside a tmux session",
+  "Kepler when its data directory is readable",
+  "tmux when only the binary is on PATH",
+  "skillbook-chain-<spec>",
+  "tmux attach -t skillbook-chain-<spec>",
+  ".scratch/software-factory/",
+  "one module",
+  "one registry entry",
+  "conformance test",
+  "renderPermissionsTable()",
+  "renderClaudeCodeSettings()",
+];
+
+function walkFiles(dir, visit) {
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    if (entry.name === "node_modules") continue;
+    const full = join(dir, entry.name);
+    if (entry.isDirectory()) walkFiles(full, visit);
+    else visit(full, entry.name);
+  }
+}
+
+function multiplexerScanFiles(packDir, repoRoot, allowedHostFiles) {
+  const files = [];
+  const add = (full) => {
+    const rel = relative(repoRoot, full).replace(/\\/g, "/");
+    files.push({ path: full, label: rel });
+  };
+  walkFiles(packDir, (full, name) => {
+    if (name === "SKILL.md") {
+      add(full);
+      return;
+    }
+    const relFromPack = relative(packDir, full).replace(/\\/g, "/");
+    if (relFromPack === "README.md") {
+      add(full);
+      return;
+    }
+    if (!name.endsWith(".mjs") || name.endsWith(".test.mjs")) return;
+    if (!relFromPack.split("/").includes("scripts")) return;
+    if (allowedHostFiles.has(name)) return;
+    add(full);
+  });
+  const glossary = join(repoRoot, GLOSSARY_FILE);
+  if (existsSync(glossary)) add(glossary);
+  return files;
+}
+
+/**
+ * Multiplexer host names live only in the multiplexer host modules, the
+ * registry, their own support modules, the guide and multiplexer host notes
+ * (docs/**), tests, and historical records outside the pack. A stage skill,
+ * pack README, GLOSSARY or helper naming one is the coupling regression
+ * ADR-0032 guards. The names and allowed files are derived from the registry's
+ * multiplexer host imports, so a new multiplexer host is covered without
+ * editing a list here.
+ */
+function checkMultiplexerNames(problems, packDir, repoRoot) {
+  const { names, noneModuleFiles, allowedFiles } = multiplexerHostInfo(packDir);
+  if (names.length === 0 && noneModuleFiles.length === 0) return;
+  const namePattern =
+    names.length === 0
+      ? null
+      : new RegExp(`\\b(?:${names.map(escapeRegExp).join("|")})\\b`, "i");
+  const noneModulePattern =
+    noneModuleFiles.length === 0
+      ? null
+      : new RegExp(`\\b(?:${noneModuleFiles.map(escapeRegExp).join("|")})\\b`, "i");
+  for (const file of multiplexerScanFiles(packDir, repoRoot, allowedFiles)) {
+    const text = readFileSync(file.path, "utf8");
+    const match = namePattern?.exec(text) ?? null;
+    if (match !== null) {
+      problems.push(
+        `${file.label}: names a multiplexer host ("${match[0]}") outside its multiplexer host module, the registry, the guide and the tests`
+      );
+      continue;
+    }
+    const noneMatch = noneModulePattern?.exec(text) ?? null;
+    if (noneMatch !== null) {
+      problems.push(
+        `${file.label}: names the no-multiplexer host module ("${noneMatch[0]}") outside its module, the registry, the guide and the tests`
+      );
+    }
+  }
+}
+
+function whereYouRunSection(text) {
+  const lines = text.split("\n");
+  const start = lines.findIndex((line) => line.trim() === `## ${WHERE_YOU_RUN_HEADING}`);
+  if (start === -1) return null;
+  const section = [lines[start]];
+  for (let i = start + 1; i < lines.length; i += 1) {
+    if (/^#{1,2}\s/.test(lines[i])) break;
+    section.push(lines[i]);
+  }
+  return section.join("\n").replace(/\s+$/, "");
+}
+
+function checkWhereYouRun(problems, packDir) {
+  const sections = new Map();
+  for (const skill of CHAIN_SKILLS) {
+    const label = `skills/software-factory/${skill.name}/SKILL.md`;
+    const file = join(packDir, skill.name, "SKILL.md");
+    if (!existsSync(file)) continue;
+    const section = whereYouRunSection(readFileSync(file, "utf8"));
+    if (section === null) {
+      problems.push(`${label}: missing the "## ${WHERE_YOU_RUN_HEADING}" section`);
+      continue;
+    }
+    sections.set(label, section);
+    const normalized = section.replace(/\s+/g, " ");
+    for (const phrase of WHERE_YOU_RUN_REQUIRED) {
+      if (!normalized.includes(phrase.replace(/\s+/g, " "))) {
+        problems.push(`${label}: "## ${WHERE_YOU_RUN_HEADING}" section omits "${phrase}"`);
+      }
+    }
+  }
+  if (sections.size !== CHAIN_SKILLS.length) return;
+  const [[firstLabel, firstSection], ...rest] = [...sections.entries()];
+  for (const [label, section] of rest) {
+    if (firstSection !== section) {
+      problems.push(`${firstLabel}: "## ${WHERE_YOU_RUN_HEADING}" section differs from ${label}`);
+    }
+  }
+}
+
+function levelTwoSection(text, heading) {
+  const lines = text.split("\n");
+  const start = lines.findIndex((line) => line.trim() === `## ${heading}`);
+  if (start === -1) return null;
+  const body = [];
+  for (let i = start + 1; i < lines.length; i += 1) {
+    if (/^#{1,2}\s/.test(lines[i])) break;
+    body.push(lines[i]);
+  }
+  return body.join("\n");
+}
+
+function checkEnvironmentGuide(problems, repoRoot) {
+  const path = join(repoRoot, ENVIRONMENT_GUIDE_FILE);
+  if (!existsSync(path)) {
+    problems.push(`${ENVIRONMENT_GUIDE_FILE}: missing`);
+    return;
+  }
+  const text = readFileSync(path, "utf8");
+  for (const heading of GUIDE_ENVIRONMENTS) {
+    const section = levelTwoSection(text, heading);
+    if (section === null) {
+      problems.push(`${ENVIRONMENT_GUIDE_FILE}: environment guide omits the "${heading}" section`);
+      continue;
+    }
+    for (const part of GUIDE_ENVIRONMENT_PARTS) {
+      if (!section.split("\n").some((line) => line.trim() === part)) {
+        problems.push(`${ENVIRONMENT_GUIDE_FILE}: "${heading}" section omits "${part}"`);
+      }
+    }
+  }
+  const normalizedText = text.replace(/\s+/g, " ");
+  const addingHost = levelTwoSection(text, "Adding a multiplexer host");
+  if (addingHost === null) {
+    problems.push(
+      `${ENVIRONMENT_GUIDE_FILE}: environment guide omits the "Adding a multiplexer host" section`
+    );
+  } else {
+    const normalizedHost = addingHost.replace(/\s+/g, " ");
+    for (const phrase of ["one module", "one registry entry", "conformance test"]) {
+      if (!normalizedHost.includes(phrase)) {
+        problems.push(
+          `${ENVIRONMENT_GUIDE_FILE}: "Adding a multiplexer host" section omits "${phrase}"`
+        );
+      }
+    }
+  }
+  for (const command of GUIDE_INSTALL_COMMANDS) {
+    if (!text.includes(command)) {
+      problems.push(
+        `${ENVIRONMENT_GUIDE_FILE}: environment guide omits the install command "${command}"`
+      );
+    }
+  }
+  for (const phrase of GUIDE_REQUIRED_PHRASES) {
+    if (!normalizedText.toLowerCase().includes(phrase.replace(/\s+/g, " ").toLowerCase())) {
+      problems.push(`${ENVIRONMENT_GUIDE_FILE}: environment guide omits "${phrase}"`);
+    }
+  }
+  if (!/ephemeral container/i.test(text) || !/\bpushed\b/i.test(text)) {
+    problems.push(`${ENVIRONMENT_GUIDE_FILE}: environment guide omits the ephemeral-container statement`);
+  }
+  const expectedTable = renderPermissionsTable();
+  if (!text.includes(expectedTable)) {
+    problems.push(
+      `${ENVIRONMENT_GUIDE_FILE}: environment guide permissions table does not match renderPermissionsTable() in skills/software-factory/scripts/permissions.mjs`
+    );
+  }
+  const expectedSettings = `\`\`\`json\n${renderClaudeCodeSettings()}\n\`\`\``;
+  if (!text.includes(expectedSettings)) {
+    problems.push(
+      `${ENVIRONMENT_GUIDE_FILE}: environment guide Claude Code settings block does not match renderClaudeCodeSettings() in skills/software-factory/scripts/permissions.mjs`
+    );
+  }
+}
+
 function checkHandoffRules(problems, packDir) {
   const blocks = new Map();
   for (const skill of HANDOFF_RULES_SKILLS) {
@@ -1724,10 +2059,14 @@ function checkHandoffRules(problems, packDir) {
 const MECHANISM_MODULES = ["launch-stage.mjs", "chain-wrapper.mjs", "host-kepler.mjs", "host-place.mjs"];
 const SIZED_MODULES = [
   ...MECHANISM_MODULES,
-  "host-hc.mjs",
-  "host-none.mjs",
+  "host-registry.mjs",
+  "host-shared.mjs",
+  "kepler-ids.mjs",
   "open-status-place.mjs",
+  "status-view.mjs",
   "pr-status.mjs",
+  "preflight.mjs",
+  "permissions.mjs",
 ];
 const LOGIC_LINE_LIMIT = 500;
 
@@ -1768,7 +2107,8 @@ function logicLineCount(text) {
 }
 
 function checkModuleSize(problems, packDir) {
-  for (const name of SIZED_MODULES) {
+  const sized = new Set([...SIZED_MODULES, ...registryHostHelperFiles(packDir)]);
+  for (const name of sized) {
     const path = join(packDir, "scripts", name);
     if (!existsSync(path)) continue;
     const count = logicLineCount(readFileSync(path, "utf8"));
@@ -1804,17 +2144,24 @@ function checkLaunchMechanism(problems, packDir, repoRoot, agentCommandsText) {
   checkWakeReference(problems, repoRoot, ownerText, wrapper);
   checkPinnedCommand(problems, ownerText, agentCommandsText);
 
+  if (agentCommandsText.includes("adapterId")) {
+    problems.push(
+      `${AGENT_COMMANDS_FILE}: still carries adapterId; adapter ids live in the multiplexer host module`
+    );
+  }
+  const launch = sources.find((source) => source.name === "launch-stage.mjs");
+  const hostImport = directHostImportPattern(packDir);
+  if (launch && hostImport?.test(launch.text)) {
+    problems.push(
+      `${HELPER_FILE}: names a multiplexer host module directly instead of the registry`
+    );
+  }
+  if (launch && functionBody(launch.text, "keplerAdapterId") !== null) {
+    problems.push(`${HELPER_FILE}: still declares keplerAdapterId`);
+  }
   const kepler = sources.find((source) => source.name === "host-kepler.mjs");
-  // A packaged stub in a fixture is not the Kepler module. The ownership
-  // check runs once the moved launch body is in that file.
-  if (kepler && /function launchInTerminal\(/.test(kepler.text)) {
-    if (functionBody(kepler.text, "keplerAdapterId") === null) {
-      problems.push("skills/software-factory/scripts/host-kepler.mjs: missing function keplerAdapterId");
-    }
-    const launch = sources.find((source) => source.name === "launch-stage.mjs");
-    if (launch && functionBody(launch.text, "keplerAdapterId") !== null) {
-      problems.push(`${HELPER_FILE}: still declares keplerAdapterId`);
-    }
+  if (kepler && /KEPLER_ADAPTERS/.test(kepler.text) && functionBody(kepler.text, "keplerAdapterId") === null) {
+    problems.push("skills/software-factory/scripts/host-kepler.mjs: missing function keplerAdapterId");
   }
   checkModuleSize(problems, packDir);
 }
