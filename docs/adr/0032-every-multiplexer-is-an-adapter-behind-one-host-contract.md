@@ -8,9 +8,11 @@
 
 `SKILLBOOK_HOST` names the host and wins. With it unset the order is: hc when its terminal variable names a live terminal; tmux when this process runs inside a tmux session; Kepler when its data directory is readable; tmux when only the binary is installed; none. An unknown `SKILLBOOK_HOST`, or one whose host is not usable here, is a hard error before any launch.
 
-tmux is a host with the same operations as hc. A place is a window named after the chain label. Inside a tmux session the window opens in that session. Outside one, the host creates a detached session named after the chain and prints the attach command. The finished-place rule of ADR-0025 applies to a tmux window whose foreground is a bare shell.
+tmux is a host with the same operations as hc. A place is a window named after the chain label. Inside a tmux session the window opens in that session. Outside one, the host creates a detached session named `skillbook-chain-<spec>` and prints the attach command `tmux attach -t skillbook-chain-<spec>`. The finished-place rule of ADR-0025 applies to a tmux window whose foreground is a bare shell.
 
 On tmux and on no host, a pause on the person (decision-forcing grill, wake) is also printed in the conversation that launched, with the finding, the handoff path and the resume command. Nobody may be attached to the place, so the launching conversation is the one channel that is known to reach the person. Recorded from the maintainer decisions of the grill for this spec (2026-12-29).
+
+**Filled gaps** (2026-12-30, spec #444): the preflight command is `node "<skill-dir>/scripts/preflight.mjs" [spec]` (`spec` optional); the detached tmux session is `skillbook-chain-<spec>` with attach command `tmux attach -t skillbook-chain-<spec>`. The one environment guide lives at `skills/software-factory/docs/environments.md`; each stage skill carries the same short "Where you run" section pointing to the preflight. The per-stage permissions table and ready Claude Code settings block come from one source, `skills/software-factory/scripts/permissions.mjs`, through `renderPermissionsTable()` and `renderClaudeCodeSettings()`; the preflight prints both and the guide carries their verbatim output, and the verifier checks that the guide cannot drift from the renderers.
 
 **Considered options**:
 

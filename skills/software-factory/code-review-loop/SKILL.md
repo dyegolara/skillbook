@@ -20,7 +20,7 @@ the implementer's reasoning from the handoff doc.
 **Model pin**: `opencode-go/mimo-v2.6-pro`, `--thinking high` — the model's
 highest available effort (`max` clamps to it). It runs headless as a
 session on the Agent of the Provider slot it launches with — the first filled
-slot — launched by the pack helper into a visible Kepler terminal from the
+slot — launched by the pack helper into a visible place the host opens from the
 shared worktree; if an early failure steps to a later filled slot, it runs as
 that slot's Agent. Started at the end of the implement-spec conversation or
 standalone with `/code-review-loop`.
@@ -58,6 +58,16 @@ reads the earlier `.scratch/software-factory/review-*.md` reports and says so.
 There is no round cap. When the same finding stays open for three consecutive
 rounds with no progress on the branch, stop and report the stall to the
 maintainer instead of routing to `dev-flow` again.
+
+## Where you run
+
+This stage runs in whatever environment the chain was started in, and the installed pack carries only this skill text and its scripts. Before the first launch, run the preflight from the shared worktree; it prints the detected environment and host, why it was chosen, how a person reaches the stage there, the filled Provider slots and Agent binaries, the packs the chain calls, the chain files folder, the issue tracker check, and the permissions table plus the Claude Code settings block:
+
+```bash
+node "<skill-dir>/scripts/preflight.mjs" [spec]
+```
+
+The long form — one section per environment, the pack install commands, the minimum variables and the permissions table — is the environment guide in the skillbook repo at `skills/software-factory/docs/environments.md`.
 
 ## Process
 
@@ -209,8 +219,8 @@ It points at the review report, the spec issue, the tickets and the PR.
   issue and the decision-forcing finding.
   When the helper reports a connection-level failure it prints the pause — the
   manual re-entry route — with those pointers in the prompt; the maintainer
-  re-enters with `/grill-with-spec` in Kepler. The pause ends when
-  grill-with-spec hands off to dev-flow.
+  re-enters with `/grill-with-spec` in the launching conversation. The pause
+  ends when grill-with-spec hands off to dev-flow.
 
 Every route but the last opens the next stage as a new conversation. The route
 to grill-with-spec opens the pause itself: the grilling conversation is

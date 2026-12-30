@@ -17,7 +17,7 @@ babysit-pr.
 **Model pin**: `opencode-go/muse-spark-1.3-contributor`, `--thinking xhigh`
 (the provider's cap). It runs headless as a session on the Agent of the
 Provider slot it launches with — the first filled slot — launched by the pack
-helper into a visible Kepler terminal from the shared worktree; if an early
+helper into a visible place the host opens from the shared worktree; if an early
 failure steps to a later filled slot, it runs as that slot's Agent. Started by
 `code-review-loop` after a clean review.
 
@@ -32,6 +32,16 @@ When the host cannot open the new conversation, say here that it cannot be
 opened and stop after the handoff.
 
 **Ponytail**: This stage does not load ponytail.
+
+## Where you run
+
+This stage runs in whatever environment the chain was started in, and the installed pack carries only this skill text and its scripts. Before the first launch, run the preflight from the shared worktree; it prints the detected environment and host, why it was chosen, how a person reaches the stage there, the filled Provider slots and Agent binaries, the packs the chain calls, the chain files folder, the issue tracker check, and the permissions table plus the Claude Code settings block:
+
+```bash
+node "<skill-dir>/scripts/preflight.mjs" [spec]
+```
+
+The long form — one section per environment, the pack install commands, the minimum variables and the permissions table — is the environment guide in the skillbook repo at `skills/software-factory/docs/environments.md`.
 
 ## Chain rules
 

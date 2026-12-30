@@ -18,8 +18,8 @@ instead of an idea. `grill-with-spec` remains the other entry and keeps its
 current behaviour. This stage is interactive like grilling; every later stage
 runs headless.
 
-**Model pin**: `opencode-go/glm-5.3`, effort max. Run this stage as a Kepler
-session — rich input and output are the point.
+**Model pin**: `opencode-go/glm-5.3`, effort max. Run this stage interactively
+in a place the host opens — rich input and output are the point.
 
 **Chain position**: `untangle-with-spec → dev-flow → implement-spec →
 code-review-loop → (dev-flow | create-pr → babysit-pr | grill-with-spec)`.
@@ -27,6 +27,16 @@ The `grill-with-spec` entry shares the same tail. The full map is in
 [`../README.md`](../README.md).
 
 **Ponytail**: Ponytail is not used in this stage.
+
+## Where you run
+
+This stage runs in whatever environment the chain was started in, and the installed pack carries only this skill text and its scripts. Before the first launch, run the preflight from the shared worktree; it prints the detected environment and host, why it was chosen, how a person reaches the stage there, the filled Provider slots and Agent binaries, the packs the chain calls, the chain files folder, the issue tracker check, and the permissions table plus the Claude Code settings block:
+
+```bash
+node "<skill-dir>/scripts/preflight.mjs" [spec]
+```
+
+The long form — one section per environment, the pack install commands, the minimum variables and the permissions table — is the environment guide in the skillbook repo at `skills/software-factory/docs/environments.md`.
 
 ## Preconditions
 
