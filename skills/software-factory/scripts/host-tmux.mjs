@@ -13,6 +13,7 @@ import { shellQuote } from "./chain-wrapper.mjs";
 import {
   classifyForeground,
   interactiveAgentProgram,
+  personPauseLines,
   placeName,
   sleep,
 } from "./host-place.mjs";
@@ -501,4 +502,5 @@ export const host = Object.freeze({
   reachPlace: tmuxReach,
   placeEnv: tmuxPlaceEnv,
   resultLine: tmuxResultLine,
+  pauseLines: (context) => personPauseLines(context),
 });

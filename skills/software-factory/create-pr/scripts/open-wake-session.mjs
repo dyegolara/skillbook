@@ -16,7 +16,7 @@ import { GIVE_UP_ROUTES, stageLabel } from "./chain-wrapper.mjs";
 import { AGENTS } from "./agent-commands.mjs";
 import { stageKey } from "./env-defaults.mjs";
 import { chooseHost } from "./host-registry.mjs";
-import { runSessionCli } from "./host-place.mjs";
+import { extractHandoffPath, parseHandoffFlag, runSessionCli } from "./host-place.mjs";
 
 /** The session label: the chain spec plus the failed stage, not another stage's name. */
 export function wakeLabel(spec, stage) {
@@ -114,6 +114,9 @@ export async function openWakeSession({ stage, spec, resumeCommand, agent, route
   const prompt = buildWakePrompt({ stage, spec, resumeCommand, route });
   const write = deps.write ?? ((line) => process.stdout.write(`${line}\n`));
   const worktreePath = deps.worktreePath ?? process.cwd();
+  const env = deps.env ?? process.env;
+  const failure = parkedSentence({ stage, spec, route });
+  const handoffPath = parseHandoffFlag(flags, deps) ?? extractHandoffPath(resumeCommand);
   const result = await host.openAgent({
     kind: "wake",
     stage,
@@ -124,17 +127,36 @@ export async function openWakeSession({ stage, spec, resumeCommand, agent, route
     resumeCommand,
     flags,
     worktreePath,
-    env: deps.env ?? process.env,
+    env,
     deps: { ...deps, write, worktreePath, stallResumeCommand: resumeCommand },
   });
-  if (result?.path === "fallback") {
-    const fallback = { ...result, resumeCommand: result.resumeCommand ?? resumeCommand };
-    for (const line of buildWakeFallbackLines({ reason: fallback.reason, resumeCommand: fallback.resumeCommand })) {
-      write(line);
+  const fallback = result?.path === "fallback" ? { ...result, resumeCommand: result.resumeCommand ?? resumeCommand } : null;
+  const pauseLines =
+    (await host.pauseLines({
+      kind: "wake",
+      spec,
+      stage,
+      label: result?.label ?? label,
+      failure,
+      prompt,
+      handoffPath,
+      resumeCommand: fallback?.resumeCommand ?? resumeCommand,
+      reason: result?.path === "fallback" ? result.reason : undefined,
+      worktreePath,
+      env,
+    })) ?? [];
+  if (fallback) {
+    if (pauseLines.length > 0) {
+      for (const line of pauseLines) write(line);
+    } else {
+      for (const line of buildWakeFallbackLines({ reason: fallback.reason, resumeCommand: fallback.resumeCommand })) {
+        write(line);
+      }
     }
     return fallback;
   }
   for (const line of host.resultLine("open-wake-session", result) ?? []) write(line);
+  for (const line of pauseLines) write(line);
   return result;
 }
 

@@ -8,6 +8,7 @@ import { mkdirSync, mkdtempSync, openSync, readFileSync, writeFileSync } from "n
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { agentEnvironment } from "./chain-wrapper.mjs";
+import { personPauseLines } from "./host-place.mjs";
 
 /**
  * Where none stage logs live. Today one OS temp directory holds a launch
@@ -111,4 +112,5 @@ export const host = Object.freeze({
   reachPlace: () => null,
   placeEnv: () => ({ SKILLBOOK_HOST: "none" }),
   resultLine: noneResultLine,
+  pauseLines: (context) => personPauseLines(context),
 });

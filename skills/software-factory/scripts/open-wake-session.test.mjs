@@ -509,6 +509,84 @@ test("a connection-level failure after the session exists is still a hard error 
   ]);
 });
 
+// --- person pause on hosts whose place nobody may be attached to ---
+
+test("on the none host the wake pause prints the failure, handoff path and exact resume command", async () => {
+  const resumeCommand = `opencode run --model ${CODE_REVIEW_PIN.model}#${CODE_REVIEW_PIN.effort} 'Re-run the code-review-loop stage for spec #55: Read the handoff doc at /tmp/handoff-wake-55.md and the review report at /r/review.md.'`;
+  const lines = [];
+  const result = await main(
+    ["code-review-loop", "55", resumeCommand, "--agent", "pi", "--outcome", SLOT_STEP],
+    { env: { SKILLBOOK_HOST: "none" }, worktreePath: "/work/tree", write: (line) => lines.push(line) }
+  );
+
+  assert.equal(result.path, "fallback");
+  assert.equal(result.resumeCommand, resumeCommand);
+  assert.deepEqual(lines, [
+    "open-wake-session: no multiplexer is hosting this conversation",
+    "open-wake-session: paused chain #55: wake — code-review-loop for the person",
+    "open-wake-session: failure:",
+    "The chain parked: the code-review-loop stage gave up on spec #55 — the chain tried the filled Provider slots in order, and the last failure stopped it.",
+    "open-wake-session: handoff: /tmp/handoff-wake-55.md",
+    "open-wake-session: resume with this exact command:",
+    resumeCommand,
+  ]);
+});
+
+test("on the none host a stayed give-up names the stayed failure sentence", async () => {
+  const lines = [];
+  await main(
+    ["dev-flow", "55", RESUME_COMMAND, "--agent", "pi", "--outcome", RETRIES_EXHAUSTED],
+    { env: { SKILLBOOK_HOST: "none" }, write: (line) => lines.push(line) }
+  );
+  assert.ok(
+    lines.includes(
+      "The chain parked: the dev-flow stage gave up on spec #55 — its work had begun on the Provider it launched with, and its retries stopped it."
+    )
+  );
+});
+
+test("on the none host without a handoff doc the wake pause says so honestly", async () => {
+  const lines = [];
+  await main(
+    ["code-review-loop", "55", RESUME_COMMAND, "--agent", "pi", "--outcome", SLOT_STEP],
+    { env: { SKILLBOOK_HOST: "none" }, write: (line) => lines.push(line) }
+  );
+  assert.ok(lines.includes("open-wake-session: handoff: none named in the resume command"));
+});
+
+test("the wake pause accepts an explicit --handoff override", async () => {
+  const lines = [];
+  await main(
+    ["code-review-loop", "55", RESUME_COMMAND, "--agent", "pi", "--outcome", SLOT_STEP, "--handoff", "/tmp/explicit-handoff.md"],
+    { env: { SKILLBOOK_HOST: "none" }, write: (line) => lines.push(line) }
+  );
+  assert.ok(lines.includes("open-wake-session: handoff: /tmp/explicit-handoff.md"));
+});
+
+test("on hc the wake prints no new person pause and keeps its empty output", async () => {
+  const lines = [];
+  const hcRunner = async (argv) => {
+    if (argv[0] === "get" && argv[1] === "t-host") {
+      return { status: 0, stdout: JSON.stringify({ labels: { "herdr.space": "space-1" } }) };
+    }
+    if (argv[0] === "get") return { status: 3, stdout: "", stderr: "not_found" };
+    if (argv[0] === "ls") return { status: 0, stdout: JSON.stringify({ terminals: [] }) };
+    if (argv[0] === "run") return { status: 0, stdout: JSON.stringify({ address: "t-wake" }) };
+    return { status: 0, stdout: "{}" };
+  };
+  const result = await main(
+    ["code-review-loop", "55", RESUME_COMMAND, "--agent", "pi", "--outcome", SLOT_STEP],
+    {
+      env: { SKILLBOOK_HOST: "hc", HC_TERMINAL_ID: "t-host" },
+      hcRunner,
+      worktreePath: "/work/tree",
+      write: (line) => lines.push(line),
+    }
+  );
+  assert.equal(result.path, "hc");
+  assert.deepEqual(lines, []);
+});
+
 // --- connection-level fallback only ---
 
 test("a connection-level failure resolving ids falls back and prints the resume command", async () => {

@@ -273,6 +273,7 @@ test("a registered host is the only host the launch, status, grill and wake call
     reachPlace: () => null,
     placeEnv: () => ({}),
     resultLine: () => [],
+    pauseLines: () => [],
   };
   const deps = { env: slotEnv(), host, worktreePath: "/work/tree", sleepImpl: async () => {}, write: () => {} };
   await launchMain(["dev-flow", "55", "pointers"], deps);
@@ -326,6 +327,7 @@ test("the CLI hands the old id flags to the host untouched", async () => {
     reachPlace: () => null,
     placeEnv: () => ({}),
     resultLine: () => [],
+    pauseLines: () => [],
   };
   await launchMain(
     ["dev-flow", "55", "pointers", "--repo-id", "r", "--worktree-id", "w", "--task-id", "t"],

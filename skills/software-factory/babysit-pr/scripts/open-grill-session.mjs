@@ -15,12 +15,24 @@
 import { fileURLToPath } from "node:url";
 import { runPinEnvironment, shellQuote, stageLabel } from "./chain-wrapper.mjs";
 import { chooseHost } from "./host-registry.mjs";
-import { runSessionCli } from "./host-place.mjs";
+import { extractHandoffPath, parseHandoffFlag, runSessionCli } from "./host-place.mjs";
 
 /** Handoff path embedded in a decision-forcing re-entry prompt, if present. */
 export function extractGrillHandoffPath(prompt) {
-  const match = String(prompt).match(/Read the handoff doc at ([^\s,']+)/i);
-  return match?.[1];
+  return extractHandoffPath(prompt) ?? undefined;
+}
+
+/** The exact resume command for a paused grill: this helper, prompt, pins and worktree. */
+export function buildGrillResumeCommand({ spec, prompt, worktreePath, env = process.env }) {
+  const assignments = Object.entries(runPinEnvironment(env))
+    .map(([name, value]) => `${name}=${shellQuote(value)}`)
+    .join(" ");
+  const script = fileURLToPath(new URL("./open-grill-session.mjs", import.meta.url));
+  return (
+    `cd ${shellQuote(worktreePath)} && ` +
+    `${assignments ? `export ${assignments} && ` : ""}` +
+    `node ${shellQuote(script)} ${spec} ${shellQuote(prompt)}`
+  );
 }
 
 /** Stall-marker fields for a grill name collision during launch. */
@@ -80,10 +92,13 @@ export function buildPauseLines({ label, prompt, reason }) {
  */
 export async function openGrillSession({ spec, prompt, flags, deps = {} }) {
   const label = stageLabel(spec, "grill-with-spec"); // a bad spec is a hard error before any fetch
-  const reEntryPrompt = withRunPinContext(prompt, deps.env);
+  const env = deps.env ?? process.env;
+  const reEntryPrompt = withRunPinContext(prompt, env);
   const write = deps.write ?? ((line) => process.stdout.write(`${line}\n`));
   const host = await chooseHost(deps);
   const worktreePath = deps.worktreePath ?? process.cwd();
+  const handoffPath = parseHandoffFlag(flags, deps) ?? extractGrillHandoffPath(prompt);
+  const resumeCommand = buildGrillResumeCommand({ spec, prompt, worktreePath, env });
   const result = await host.openAgent({
     kind: "grill",
     spec,
@@ -92,7 +107,7 @@ export async function openGrillSession({ spec, prompt, flags, deps = {} }) {
     prompt: reEntryPrompt,
     flags,
     worktreePath,
-    env: deps.env ?? process.env,
+    env,
     deps: {
       ...deps,
       write,
@@ -100,16 +115,34 @@ export async function openGrillSession({ spec, prompt, flags, deps = {} }) {
       ...grillStallMarkerDeps({ spec, prompt: reEntryPrompt, worktreePath, env: deps.env, deps }),
     },
   });
+  const pauseLines =
+    (await host.pauseLines({
+      kind: "grill",
+      spec,
+      stage: "grill-with-spec",
+      label: result?.label ?? label,
+      finding: prompt,
+      handoffPath,
+      resumeCommand,
+      reason: result?.path === "pause" ? result.reason : undefined,
+      worktreePath,
+      env,
+    })) ?? [];
   if (result?.path === "pause") {
-    for (const line of buildPauseLines({
-      label: result.label ?? label,
-      prompt: reEntryPrompt,
-      reason: result.reason,
-    })) {
-      write(line);
+    if (pauseLines.length > 0) {
+      for (const line of pauseLines) write(line);
+    } else {
+      for (const line of buildPauseLines({
+        label: result.label ?? label,
+        prompt: reEntryPrompt,
+        reason: result.reason,
+      })) {
+        write(line);
+      }
     }
   } else {
     for (const line of host.resultLine("open-grill-session", result) ?? []) write(line);
+    for (const line of pauseLines) write(line);
   }
   return result;
 }

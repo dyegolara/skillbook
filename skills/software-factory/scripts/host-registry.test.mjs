@@ -4,6 +4,7 @@ import {
   HOSTS,
   HOST_CONTRACT_OPERATIONS,
   chooseHost,
+  hostByName,
 } from "./host-registry.mjs";
 
 const HC_LIVE = {
@@ -49,6 +50,14 @@ test("host contract conformance: the registry lists hosts in detection order and
     assert.equal(typeof (await host.usable(noHostDeps)), "boolean", `${host.name} usable returns a boolean`);
     const lines = host.resultLine("launch-stage", { path: "unknown", label: "chain #1: dev-flow" });
     assert.ok(lines === null || Array.isArray(lines), `${host.name} resultLine returns a line list`);
+    const pause = host.pauseLines({
+      kind: "grill",
+      label: "chain #1: grill-with-spec",
+      finding: "the finding",
+      handoffPath: "/tmp/handoff.md",
+      resumeCommand: "resume",
+    });
+    assert.ok(Array.isArray(pause), `${host.name} pauseLines returns a line list`);
     const reach = host.reachPlace({ placeId: "p1", terminalId: "p1" });
     assert.ok(reach === null || typeof reach === "string", `${host.name} reaches a place with a command or nothing`);
     const places = await host.listPlaces({ worktreePath: "/work/tree", deps: CONFORMANCE_LIST_DEPS[host.name] });
@@ -178,6 +187,24 @@ test("automatic detection follows the host order: live hc, tmux session, Kepler,
     ...NO_TMUX,
   });
   assert.equal(none.name, "none");
+});
+
+test("hc and Kepler supply no new pause lines; tmux and none do", async () => {
+  const context = {
+    kind: "grill",
+    label: "chain #1: grill-with-spec",
+    finding: "the finding",
+    handoffPath: "/tmp/handoff.md",
+    resumeCommand: "the resume command",
+  };
+  assert.deepEqual(await hostByName("hc").pauseLines(context), []);
+  assert.deepEqual(await hostByName("kepler").pauseLines(context), []);
+  for (const name of ["tmux", "none"]) {
+    const lines = await hostByName(name).pauseLines(context);
+    assert.ok(lines.includes("the finding"), `${name} carries the finding`);
+    assert.ok(lines.some((line) => line.includes("/tmp/handoff.md")), `${name} carries the handoff path`);
+    assert.ok(lines.includes("the resume command"), `${name} carries the resume command`);
+  }
 });
 
 test("injected test seams keep precedence: deps.host first, then Kepler deps", async () => {
