@@ -71,10 +71,12 @@ export function killProcessesUnder(root) {
 }
 
 /**
- * Wait until no process but this one names `root`, for at most `timeoutMs`; a
- * process still alive at the limit is killed with `killProcessesUnder`, and the
- * wait goes on until it is gone. Async, so a teardown awaits it before removing
- * the directory. Processes that name another directory are left alone.
+ * Wait until no process but this one names `root`, for at most `timeoutMs`. A
+ * process still alive at the limit is killed with `killProcessesUnder`; the
+ * wait then polls for at most `Math.max(timeoutMs, 1_000)` ms. A process that
+ * survives that bound is left to the caller: this does not promise it is gone
+ * when it returns. Async, so a teardown awaits it before removing the
+ * directory. Processes that name another directory are left alone.
  */
 export async function waitForProcessesUnder(root, { timeoutMs = 2_000, pollMs = 20 } = {}) {
   const pause = () => new Promise((resolve) => setTimeout(resolve, pollMs));
