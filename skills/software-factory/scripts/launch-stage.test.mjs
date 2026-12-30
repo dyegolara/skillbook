@@ -2339,7 +2339,7 @@ test("a partial id set is a hard usage error before any fetch or spawn", async (
 
   await assert.rejects(
     main(["dev-flow", "55", "pointers", "--repo-id", "r"], {
-      env: LAUNCH_ENV,
+      env: NO_ENV,
       apiBase: "http://api.test",
       fetchImpl: async () => {
         fetched = true;

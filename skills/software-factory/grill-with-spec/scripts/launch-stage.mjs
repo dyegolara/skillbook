@@ -32,9 +32,10 @@ export async function launchStage({ stage, spec, pointers, flags, deps = {} }) {
   const env = deps.env ?? process.env;
   const worktreePath = deps.worktreePath ?? process.cwd();
   stageKey(stage); // unknown stage is a hard error, before any launch path
-  if (stageSlots(stage, env).length === 0) throw missingProviderError(stage); // an empty order never reaches a launch path
   const label = stageLabel(spec, stage); // spec comes from the argument, never a label
   const host = await chooseHost(deps);
+  await host.validateArgs?.({ flags, deps, env });
+  if (stageSlots(stage, env).length === 0) throw missingProviderError(stage); // an empty order never reaches a launch path
 
   const scriptPath = writeLaunchScript(stage, spec, pointers, worktreePath, env, {
     workBegunSeconds: deps.workBegunSeconds,

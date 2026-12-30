@@ -624,6 +624,7 @@ export const host = Object.freeze({
     if (deps?.apiBase !== undefined) return true;
     return keplerFilesReadableFor(deps);
   },
+  validateArgs: ({ flags }) => normalizeIdFlags(flags),
   openPlace: openKeplerPlace,
   sendText: sendKeplerText,
   readPlaceText: readKeplerPlaceText,

@@ -73,6 +73,7 @@ export const host = Object.freeze({
   name: "none",
   detect: () => true,
   usable: () => true,
+  validateArgs: () => {},
   openPlace: openNonePlace,
   sendText: sendNoneText,
   readPlaceText: (place) => readFileSync(place.logPath, "utf8"),

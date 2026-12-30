@@ -341,6 +341,7 @@ export const host = Object.freeze({
   name: "hc",
   detect: (deps) => hcHostLive(deps),
   usable: (deps) => hcHostLive(deps),
+  validateArgs: () => {},
   openPlace: openHcContractPlace,
   sendText: (place, text, deps = {}) => hcSend(place.placeId ?? place.terminalId, text, deps),
   readPlaceText: (place, deps = {}) => hcRead(place.placeId ?? place.terminalId, deps),

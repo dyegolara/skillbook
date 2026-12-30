@@ -19,6 +19,7 @@ export const HOSTS = Object.freeze([hcHost, keplerHost, noneHost]);
 export const HOST_CONTRACT_OPERATIONS = Object.freeze([
   "detect",
   "usable",
+  "validateArgs",
   "openPlace",
   "sendText",
   "readPlaceText",
