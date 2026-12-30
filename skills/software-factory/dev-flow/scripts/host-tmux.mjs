@@ -41,11 +41,15 @@ export function nameTakenError(name) {
   return `name_taken: a live tmux window is already named "${name}"`;
 }
 
-export function tmuxExec(argv, deps = {}) {
-  return runCommand("tmux", argv, {
+function execHelper(command, argv, runner, deps) {
+  return runCommand(command, argv, {
     env: deps.env ?? process.env,
-    runner: deps.tmuxRunner ? (args) => deps.tmuxRunner(args, deps) : undefined,
+    runner: runner ? (args) => runner(args, deps) : undefined,
   });
+}
+
+export function tmuxExec(argv, deps = {}) {
+  return execHelper("tmux", argv, deps.tmuxRunner, deps);
 }
 
 export function tmuxOnPath(env = process.env) {
@@ -58,10 +62,7 @@ export function tmuxOnPath(env = process.env) {
 }
 
 function psExec(argv, deps = {}) {
-  return runCommand("ps", argv, {
-    env: deps.env ?? process.env,
-    runner: deps.psRunner ? (args) => deps.psRunner(args, deps) : undefined,
-  });
+  return execHelper("ps", argv, deps.psRunner, deps);
 }
 
 async function tmuxUsable(deps = {}) {
@@ -207,26 +208,13 @@ const HOST_NAME = "tmux";
 async function createTmuxWindow({ sessionName, windowName, worktreePath, deps = {} }) {
   const format = "#{window_id}|#{pane_id}";
   const hostEnv = ["-e", `${HOST_ENV}=${HOST_NAME}`];
-  let got;
-  if (insideSession(deps)) {
-    got = await tmuxExec(
-      ["new-window", "-d", "-t", `=${sessionName}`, "-n", windowName, "-c", worktreePath, ...hostEnv, "-P", "-F", format, "--", "bash"],
-      deps
-    );
-  } else {
-    const sessions = await listSessions(deps);
-    if (sessions.includes(sessionName)) {
-      got = await tmuxExec(
-        ["new-window", "-d", "-t", `=${sessionName}`, "-n", windowName, "-c", worktreePath, ...hostEnv, "-P", "-F", format, "--", "bash"],
-        deps
-      );
-    } else {
-      got = await tmuxExec(
-        ["new-session", "-d", "-s", sessionName, "-n", windowName, "-c", worktreePath, ...hostEnv, "-P", "-F", format, "--", "bash"],
-        deps
-      );
-    }
-  }
+  const windowArgs = ["-n", windowName, "-c", worktreePath, ...hostEnv, "-P", "-F", format, "--", "bash"];
+  const inSession = insideSession(deps);
+  const sessionExists = inSession || (await listSessions(deps)).includes(sessionName);
+  const argv = sessionExists
+    ? ["new-window", "-d", "-t", `=${sessionName}`, ...windowArgs]
+    : ["new-session", "-d", "-s", sessionName, ...windowArgs];
+  const got = await tmuxExec(argv, deps);
   if (got.status !== 0) {
     throw new Error(got.stderr.trim() || got.stdout.trim() || `tmux could not open window ${windowName}`);
   }
