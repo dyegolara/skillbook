@@ -541,6 +541,34 @@ test("waiting under a directory lets a pane-like bash finish its HUP write, then
   assert.deepEqual(processesUnder(other), [String(bystander.pid)]);
 });
 
+test("waiting under a directory detects a process through the pgrep fallback and kills it at the limit", { timeout: 30_000 }, async (t) => {
+  const root = mkdtempSync(join(tmpdir(), "skillbook-wait-pgrep-"));
+  const bin = mkdtempSync(join(tmpdir(), "skillbook-pgrep-bin-"));
+  const target = spawn("sleep", ["300"], { env: isolateEnv(process.env), stdio: "ignore" });
+  const targetExit = once(target, "exit");
+  const savedPath = process.env.PATH;
+  t.after(() => {
+    process.env.PATH = savedPath;
+    if (target.exitCode === null && target.signalCode === null) target.kill("SIGKILL");
+    rmSync(root, { recursive: true, force: true });
+    rmSync(bin, { recursive: true, force: true });
+  });
+  writeFileSync(
+    join(bin, "pgrep"),
+    `#!/bin/sh
+case "$(ps -o stat= -p ${target.pid} 2>/dev/null)" in ""|*Z*) exit 0 ;; esac
+printf '%s\\n' ${target.pid}
+`,
+    { mode: 0o755 }
+  );
+  process.env.PATH = `${bin}:${savedPath}`;
+  const started = Date.now();
+  await waitForProcessesUnder(root, { timeoutMs: 300, pollMs: 10 });
+  const elapsed = Date.now() - started;
+  assert.ok(elapsed >= 300, `waited out the timeout before killing (${elapsed}ms)`);
+  assert.deepEqual(await targetExit, [null, "SIGKILL"]);
+});
+
 test("killing under a directory ends each process that names it, in argv or environment, and not the caller", { timeout: 30_000 }, async (t) => {
   const root = mkdtempSync(join(tmpdir(), "skillbook-named-"));
   const sleepers = [
