@@ -12,6 +12,11 @@ import { host as keplerHost } from "./host-kepler.mjs";
 import { host as tmuxHost, tmuxExec, tmuxOnPath } from "./host-tmux.mjs";
 import { host as noneHost } from "./host-none.mjs";
 import { hasFailedMarker } from "./host-place.mjs";
+import { stalledMarkerPath, writeStalledMarker } from "./stalled-marker.mjs";
+import {
+  ENDED_WITHOUT_HANDOFF_MARKER_REASON,
+  ENDED_WITHOUT_HANDOFF_REASON,
+} from "./chain-wrapper.mjs";
 import { statusViewLines, main } from "./status-view.mjs";
 
 ownTempRoot();
@@ -69,6 +74,21 @@ test("hasFailedMarker matches the printed marker and ignores the wrapper's quote
   );
   assert.equal(hasFailedMarker("FAILED: resume with: pi --print ...\n", "55"), false);
   assert.equal(hasFailedMarker("FAILED: chain #555 dev-flow gave up\n", "55"), false);
+});
+
+test("hasFailedMarker counts only printed markers, not quoted, echoed or transcript ones, and keeps spec and stage behavior", () => {
+  assert.equal(hasFailedMarker("\u001b[31mFAILED: chain #55 dev-flow gave up\u001b[0m\r\n", "55"), true);
+  const ignored = [
+    "echo \"FAILED: chain #55 dev-flow gave up on provider 'openrouter'\"\n",
+    "echo 'FAILED: chain #55 dev-flow gave up'\n",
+    "The transcript quoted \"FAILED: chain #55 dev-flow gave up\"\n",
+    "Transcript: FAILED: chain #55 dev-flow gave up\n",
+    "> FAILED: chain #55 dev-flow gave up\n",
+    "  FAILED: chain #55 dev-flow gave up\n",
+  ];
+  for (const text of ignored) assert.equal(hasFailedMarker(text, "55"), false, JSON.stringify(text));
+  assert.equal(hasFailedMarker("FAILED: chain #56 dev-flow gave up\n", "55"), false);
+  assert.equal(hasFailedMarker("FAILED: chain #55 create-pr gave up\n", "55"), true);
 });
 
 test("one line of the status view covers branch log, fix tickets, chain places and failed stages on hc", async () => {
@@ -396,6 +416,353 @@ test("the status view CLI prints the view once and refuses a bad spec", async ()
     });
     assert.equal(out[0], "== chain #55 (software-factory) ==");
     assert.ok(out.includes("  (none)"));
+  } finally {
+    wt.cleanup();
+  }
+});
+
+const ENDED_LINES = [
+  "FAILED: chain #55 dev-flow gave up on provider 'openrouter'",
+  "FAILED: launch error: ended without a handoff",
+  "FAILED: resume with: node launch-stage.mjs dev-flow 55 pointers",
+].join("\n");
+
+test("the status view shows the ended-without-handoff reason on hc", async () => {
+  const wt = worktree();
+  const bin = ghBin(wt.root);
+  try {
+    writeStalledMarker({
+      worktreePath: wt.path,
+      spec: "55",
+      stage: "dev-flow",
+      reason: ENDED_WITHOUT_HANDOFF_MARKER_REASON,
+    });
+    const runner = async (argv) => {
+      if (argv[0] === "ls") {
+        return {
+          status: 0,
+          stdout: JSON.stringify({
+            terminals: [
+              { address: "t-dev", cwd: wt.path, state: "live", labels: { title: "chain #55: dev-flow" } },
+            ],
+          }),
+        };
+      }
+      if (argv[0] === "read") {
+        return { status: 0, stdout: JSON.stringify({ text: `${ENDED_LINES}\n` }) };
+      }
+      return { status: 0, stdout: "{}" };
+    };
+    const lines = await statusViewLines({
+      spec: "55",
+      deps: { host: hcHost, hcRunner: runner, worktreePath: wt.path, env: envWith(bin) },
+    });
+    assert.match(
+      viewText(lines),
+      /-- failed stages:\n {2}chain #55: dev-flow \(ended without a handoff\)$/
+    );
+  } finally {
+    wt.cleanup();
+  }
+});
+
+test("the status view shows the ended-without-handoff reason on Kepler", async () => {
+  const wt = worktree();
+  const bin = ghBin(wt.root);
+  const api = await startFakeKeplerApi();
+  try {
+    writeStalledMarker({
+      worktreePath: wt.path,
+      spec: "55",
+      stage: "dev-flow",
+      reason: ENDED_WITHOUT_HANDOFF_MARKER_REASON,
+    });
+    const post = async (path, body) =>
+      (await fetch(`${api.apiBase}${path}`, { method: "POST", body: JSON.stringify(body) })).json();
+    const ids = { repoId: "r", worktreeId: "w", taskId: "t" };
+    await post("/terminal/start", { ...ids, worktreePath: wt.path, label: "chain #55: dev-flow" });
+    const listed = await (await fetch(`${api.apiBase}/terminal/list`)).json();
+    const dev = listed.find((entry) => entry.label === "chain #55: dev-flow");
+    await post("/terminal/input", {
+      terminalId: dev.id,
+      input: `\r\n${ENDED_LINES.replaceAll("\n", "\r\n")}\r\n`,
+    });
+    const lines = await statusViewLines({
+      spec: "55",
+      deps: { host: keplerHost, apiBase: api.apiBase, worktreePath: wt.path, env: envWith(bin) },
+    });
+    assert.match(
+      viewText(lines),
+      /-- failed stages:\n {2}chain #55: dev-flow \(ended without a handoff\)$/
+    );
+  } finally {
+    await api.close();
+    wt.cleanup();
+  }
+});
+
+test("the status view shows the ended-without-handoff reason in tmux", async (t) => {
+  if (!tmuxOnPath(process.env)) {
+    t.skip("tmux binary not on PATH — tmux status view test skipped");
+    return;
+  }
+  const wt = worktree();
+  const bin = ghBin(wt.root);
+  const tmuxDir = join(wt.root, "tmux");
+  mkdirSync(tmuxDir);
+  const env = { ...envWith(bin), TMUX_TMPDIR: tmuxDir };
+  const deps = { env, worktreePath: wt.path, sleepImpl: async () => {} };
+  t.after(async () => {
+    await stopTmuxServer(wt.root, env);
+  });
+  writeStalledMarker({
+    worktreePath: wt.path,
+    spec: "55",
+    stage: "dev-flow",
+    reason: ENDED_WITHOUT_HANDOFF_MARKER_REASON,
+  });
+  const dev = await tmuxHost.openPlace({
+    kind: "launch",
+    label: "chain #55: dev-flow",
+    spec: "55",
+    stage: "dev-flow",
+    worktreePath: wt.path,
+    deps,
+  });
+  await tmuxHost.sendText(
+    dev,
+    "printf 'FAILED: chain #55 dev-flow gave up on provider %s\\nFAILED: launch error: ended without a handoff\\n' openrouter\n",
+    deps
+  );
+  for (const deadline = Date.now() + 5_000; Date.now() < deadline; ) {
+    if ((await tmuxHost.readPlaceText(dev, deps)).includes("ended without a handoff")) break;
+    await new Promise((resolve) => setTimeout(resolve, 50));
+  }
+  const lines = await statusViewLines({
+    spec: "55",
+    deps: { host: tmuxHost, env, worktreePath: wt.path, sleepImpl: async () => {} },
+  });
+  assert.match(
+    viewText(lines),
+    /-- failed stages:\n {2}chain #55: dev-flow \(ended without a handoff\)$/
+  );
+});
+
+test("the status view on none shows the ended-without-handoff reason from its stage logs", async () => {
+  const wt = worktree();
+  const bin = ghBin(wt.root);
+  try {
+    writeStalledMarker({
+      worktreePath: wt.path,
+      spec: "55",
+      stage: "dev-flow",
+      reason: ENDED_WITHOUT_HANDOFF_MARKER_REASON,
+    });
+    const logs = join(wt.path, ".scratch", "software-factory", "stage-logs");
+    const dir = join(logs, "launch-ended");
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(
+      join(dir, "stage.log"),
+      `CHAIN-STAGE-START: chain #55 dev-flow\n${ENDED_LINES}\n`
+    );
+    const lines = await statusViewLines({
+      spec: "55",
+      deps: { host: noneHost, worktreePath: wt.path, env: envWith(bin) },
+    });
+    assert.match(
+      viewText(lines),
+      /-- failed stages:\n {2}chain #55: dev-flow \(ended without a handoff\)$/
+    );
+  } finally {
+    wt.cleanup();
+  }
+});
+
+test("the status view ignores quoted, echoed and transcript FAILED markers on places and stage logs", async () => {
+  const wt = worktree();
+  const bin = ghBin(wt.root);
+  try {
+    const places = [
+      {
+        address: "t-echo",
+        label: "chain #55: dev-flow",
+        text: "echo \"FAILED: chain #55 dev-flow gave up on provider 'openrouter'\"\n",
+      },
+      {
+        address: "t-printf",
+        label: "chain #55: create-pr",
+        text: "$ printf '%s\\n' 'FAILED: chain #55 create-pr gave up'\n",
+      },
+      {
+        address: "t-transcript",
+        label: "chain #55: code-review-loop",
+        text: "The transcript quoted FAILED: chain #55 code-review-loop gave up\n",
+      },
+      {
+        address: "t-other-spec",
+        label: "chain #55: babysit-pr",
+        text: "FAILED: chain #56 babysit-pr gave up on provider 'openrouter'\n",
+      },
+    ];
+    const runner = async (argv) => {
+      if (argv[0] === "ls") {
+        return {
+          status: 0,
+          stdout: JSON.stringify({
+            terminals: places.map((place) => ({
+              address: place.address,
+              cwd: wt.path,
+              state: "live",
+              labels: { title: place.label },
+            })),
+          }),
+        };
+      }
+      if (argv[0] === "read") {
+        const place = places.find((entry) => entry.address === argv[1]);
+        return { status: 0, stdout: JSON.stringify({ text: place?.text ?? "" }) };
+      }
+      return { status: 0, stdout: "{}" };
+    };
+    const hcLines = await statusViewLines({
+      spec: "55",
+      deps: { host: hcHost, hcRunner: runner, worktreePath: wt.path, env: envWith(bin) },
+    });
+    assert.match(viewText(hcLines), /-- failed stages:\n {2}\(none\)$/);
+
+    const logs = join(wt.path, ".scratch", "software-factory", "stage-logs");
+    const writeLog = (name, lines) => {
+      mkdirSync(join(logs, name), { recursive: true });
+      writeFileSync(join(logs, name, "stage.log"), lines.join("\n"));
+    };
+    writeLog("launch-echo", [
+      "CHAIN-STAGE-START: chain #55 dev-flow",
+      "echo \"FAILED: chain #55 dev-flow gave up on provider 'openrouter'\"",
+    ]);
+    writeLog("launch-transcript", [
+      "CHAIN-STAGE-START: chain #55 create-pr",
+      "Transcript: FAILED: chain #55 create-pr gave up",
+    ]);
+    writeLog("launch-other-spec", [
+      "CHAIN-STAGE-START: chain #55 code-review-loop",
+      "FAILED: chain #56 code-review-loop gave up",
+    ]);
+    const noneLines = await statusViewLines({
+      spec: "55",
+      deps: { host: noneHost, worktreePath: wt.path, env: envWith(bin) },
+    });
+    assert.match(viewText(noneLines), /-- failed stages:\n {2}\(none\)$/);
+  } finally {
+    wt.cleanup();
+  }
+});
+
+test("the stalled reason attaches only to its own stage and other marker reasons stay as they are", async () => {
+  const wt = worktree();
+  const bin = ghBin(wt.root);
+  try {
+    writeStalledMarker({
+      worktreePath: wt.path,
+      spec: "55",
+      stage: "code-review-loop",
+      reason: ENDED_WITHOUT_HANDOFF_MARKER_REASON,
+    });
+    const places = [
+      {
+        address: "t-dev",
+        label: "chain #55: dev-flow",
+        text: "FAILED: chain #55 create-pr gave up on provider 'openrouter'\n",
+      },
+      {
+        address: "t-review",
+        label: "chain #55: code-review-loop",
+        text: `FAILED: chain #55 code-review-loop gave up on provider 'openrouter'\nFAILED: launch error: ${ENDED_WITHOUT_HANDOFF_REASON}\n`,
+      },
+    ];
+    const runner = async (argv) => {
+      if (argv[0] === "ls") {
+        return {
+          status: 0,
+          stdout: JSON.stringify({
+            terminals: places.map((place) => ({
+              address: place.address,
+              cwd: wt.path,
+              state: "live",
+              labels: { title: place.label },
+            })),
+          }),
+        };
+      }
+      if (argv[0] === "read") {
+        const place = places.find((entry) => entry.address === argv[1]);
+        return { status: 0, stdout: JSON.stringify({ text: place?.text ?? "" }) };
+      }
+      return { status: 0, stdout: "{}" };
+    };
+    const deps = { host: hcHost, hcRunner: runner, worktreePath: wt.path, env: envWith(bin) };
+    const lines = await statusViewLines({ spec: "55", deps });
+    assert.match(
+      viewText(lines),
+      /-- failed stages:\n {2}chain #55: code-review-loop \(ended without a handoff\)\n {2}chain #55: dev-flow$/
+    );
+
+    writeStalledMarker({
+      worktreePath: wt.path,
+      spec: "55",
+      stage: "dev-flow",
+      reason: "retries-exhausted",
+    });
+    const otherReason = await statusViewLines({ spec: "55", deps });
+    assert.match(
+      viewText(otherReason),
+      /-- failed stages:\n {2}chain #55: code-review-loop\n {2}chain #55: dev-flow$/
+    );
+  } finally {
+    wt.cleanup();
+  }
+});
+
+test("unreadable places stay unreadable beside the reason and a corrupt stalled marker adds none", async () => {
+  const wt = worktree();
+  const bin = ghBin(wt.root);
+  try {
+    writeStalledMarker({
+      worktreePath: wt.path,
+      spec: "55",
+      stage: "dev-flow",
+      reason: ENDED_WITHOUT_HANDOFF_MARKER_REASON,
+    });
+    const runner = async (argv) => {
+      if (argv[0] === "ls") {
+        return {
+          status: 0,
+          stdout: JSON.stringify({
+            terminals: [
+              { address: "t-dev", cwd: wt.path, state: "live", labels: { title: "chain #55: dev-flow" } },
+              { address: "t-review", cwd: wt.path, state: "live", labels: { title: "chain #55: code-review-loop" } },
+            ],
+          }),
+        };
+      }
+      if (argv[0] === "read") {
+        if (argv[1] === "t-review") return { status: 1, stdout: "", stderr: "Timed out reading place text" };
+        return { status: 0, stdout: JSON.stringify({ text: "FAILED: chain #55 dev-flow gave up\n" }) };
+      }
+      return { status: 0, stdout: "{}" };
+    };
+    const deps = { host: hcHost, hcRunner: runner, worktreePath: wt.path, env: envWith(bin) };
+    const lines = await statusViewLines({ spec: "55", deps });
+    assert.match(
+      viewText(lines),
+      /-- failed stages:\n {2}chain #55: code-review-loop \(unreadable\)\n {2}chain #55: dev-flow \(ended without a handoff\)$/
+    );
+
+    writeFileSync(stalledMarkerPath(wt.path, "55"), "not json");
+    const corrupt = await statusViewLines({ spec: "55", deps });
+    assert.match(
+      viewText(corrupt),
+      /-- failed stages:\n {2}chain #55: code-review-loop \(unreadable\)\n {2}chain #55: dev-flow$/
+    );
   } finally {
     wt.cleanup();
   }
