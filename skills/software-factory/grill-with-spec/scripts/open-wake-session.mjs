@@ -1,53 +1,22 @@
 #!/usr/bin/env node
 /**
- * open-wake-session.mjs — actuate the wake: the unread resume notice a
- * giving-up stage leaves on the task.
+ * open-wake-session.mjs — actuate the wake through the host contract.
  *
- * Per ADR-0006 (amended 2026-10-12) a stage that fails to run or dies mid-run
- * does not stall the chain silently: its retry wrapper exhausts its attempts
- * and leaves a FAILED marker in the terminal buffer with the exact resume
- * command, then actuates a wake — an unread session on the task carrying that
- * resume command — the same no-waiting-on-notice principle as the pause path.
- * This helper is the wake half: it creates a session on the exhausted stage's
- * agent on the current worktree through Kepler's loopback agent API (the same
- * server as the terminal API), labels it `chain #<spec>: wake — <stage>` with
- * the spec number and stage taken from explicit arguments (never parsed from
- * another label), and sends the wake prompt carrying the stage, the spec and
- * the resume command verbatim. The parked sentence follows the give-up
- * outcome the wrapper hands over (`--outcome`): the walked-slots story after a
- * slot step, the stayed story after exhausted retries. The session pins no
- * model or effort: it is a
- * notice on the task, not an agent stage — the pin-every-spawn rule governs
- * `pi` spawns. The repo/worktree/task ids reuse the launch helper's id anchor
- * (`GET /terminal/list`, preferring a chain-labeled terminal) or its explicit
- * `--repo-id/--worktree-id/--task-id` bootstrap flags — one mechanism, no
- * manual curl procedure.
- *
- * A connection-level failure to the agent API before a session exists is
- * reported with `error.message` preserved, and the wake falls back to the
- * terminal: print the resume command so it is never lost. Every
- * non-connection failure (HTTP error responses, malformed bodies) and every
- * failure after the session exists is a hard error; when a session was
- * already created its id is printed so nothing is lost silently.
- *
- * Plain ESM per ADR-0002, zero dependencies beyond Node.
+ * A giving-up stage's retry wrapper hands this helper the stage, spec, exact
+ * resume command, the slot's Agent and the give-up route. The helper builds
+ * the wake prompt and hands the route to the host's `openAgent` operation; a
+ * host that cannot open a place returns a fallback result and the helper
+ * prints the exact resume command. No host is named here.
  *
  * Usage:
  *   node skills/software-factory/scripts/open-wake-session.mjs <stage> <spec> '<resume command>'
- *     --agent <agent> --outcome <code> [--repo-id <id> --worktree-id <id> --task-id <id>]
+ *     --agent <agent> --outcome <code>
  */
-import {
-  GIVE_UP_ROUTES,
-  createLabeledSession,
-  keplerAdapterId,
-  parseIdFlags,
-  runSessionCli,
-  runSessionHelper,
-  stageLabel,
-} from "./launch-stage.mjs";
+import { GIVE_UP_ROUTES, stageLabel } from "./chain-wrapper.mjs";
 import { AGENTS } from "./agent-commands.mjs";
 import { stageKey } from "./env-defaults.mjs";
-import { chooseHost } from "./host-place.mjs";
+import { chooseHost } from "./host-registry.mjs";
+import { runSessionCli } from "./host-place.mjs";
 
 /** The session label: the chain spec plus the failed stage, not another stage's name. */
 export function wakeLabel(spec, stage) {
@@ -56,10 +25,7 @@ export function wakeLabel(spec, stage) {
 
 /**
  * The give-up route the wrapper handed the wake, or a hard error naming the
- * value. Accepts the numeric `CHAIN_OUTCOMES` codes and their string forms
- * (the CLI receives strings). The wake fires only after a give-up: success
- * never wakes, so its code and every unknown value are errors before any
- * session exists.
+ * value. Accepts the numeric `CHAIN_OUTCOMES` codes and their string forms.
  */
 function giveUpOutcome(outcome) {
   if (Object.hasOwn(GIVE_UP_ROUTES, outcome)) return GIVE_UP_ROUTES[outcome];
@@ -106,21 +72,6 @@ export function buildWakePrompt({ stage, spec, resumeCommand, route }) {
   ].join("\n");
 }
 
-/**
- * The adapter of the Agent the retry wrapper handed the wake (ADR-0016 as
- * amended by ADR-0019). The wake resolves no Agent on its own and reads no
- * `DEV_ENV_AGENT_<STAGE>`: the slot the stage was on supplies it. An Agent
- * with no Kepler adapter — hermes — fails before any session exists, naming
- * the Agent. The roster check stays here, before the launch helper's adapter
- * check, so an unknown Agent fails with the wake's own message.
- */
-function agentAdapter(agent) {
-  if (!AGENTS.includes(agent)) {
-    throw new Error(`unknown agent "${agent}" — the wake needs the Agent of the slot that gave up`);
-  }
-  return keplerAdapterId(agent, "the wake cannot open a session for that Provider");
-}
-
 /** The `--agent <agent>` flag the retry wrapper hands the wake. */
 export function parseAgentFlag(argv = []) {
   const index = argv.indexOf("--agent");
@@ -148,52 +99,43 @@ export function parseOutcomeFlag(argv = []) {
 }
 
 /**
- * The wake's route shell: its label and prompt (the no-pin notice semantics —
- * a plain labeled session, no pre-send step), handed to the shared
- * `runSessionHelper`. `stageKey` is the stage guard. The wake opens on the
- * adapter of the Agent the wrapper hands it — it is a notice on the task, not
- * an agent stage — and its parked sentence follows the narrowed `route`.
+ * Hand the wake route to the selected host's `openAgent` operation. The host
+ * resolves its own adapter and labels the session; the wake pins nothing.
  *
- * @param {{ stage: string, spec: number|string, resumeCommand: string, agent: string, route: string, flags?: Object, deps?: Object }} options
+ * @param {{ stage: string, spec: number|string, resumeCommand: string, agent: string, route: string, flags?: unknown, deps?: Object }} options
  */
 export async function openWakeSession({ stage, spec, resumeCommand, agent, route, flags, deps = {} }) {
   stageKey(stage); // a bad stage is a hard error before any fetch
   if (!AGENTS.includes(agent)) {
     throw new Error(`unknown agent "${agent}" — the wake needs the Agent of the slot that gave up`);
   }
-  const kind = await chooseHost(deps);
+  const host = await chooseHost(deps);
+  const label = wakeLabel(spec, stage);
   const prompt = buildWakePrompt({ stage, spec, resumeCommand, route });
   const write = deps.write ?? ((line) => process.stdout.write(`${line}\n`));
-  if (kind === "injected") return deps.host.wake({ stage, spec, resumeCommand, agent, route, prompt });
-  if (kind === "hc") {
-    const { openHcNotice } = await import("./host-hc.mjs");
-    const worktreePath = deps.worktreePath ?? process.cwd();
-    return openHcNotice({
-      kind: "wake",
-      spec,
-      stage,
-      label: wakeLabel(spec, stage),
-      prompt,
-      agent,
-      deps: { ...deps, write, worktreePath, stallResumeCommand: resumeCommand },
-    });
-  }
-  if (kind === "none") {
-    const reason = "no multiplexer is hosting this conversation";
-    for (const line of buildWakeFallbackLines({ reason, resumeCommand })) write(line);
-    return { path: "fallback", reason, resumeCommand };
-  }
-  const adapterId = agentAdapter(agent); // and an Agent without an adapter too
-  return runSessionHelper({
-    label: wakeLabel(spec, stage), // a bad spec too
-    prompt: buildWakePrompt({ stage, spec, resumeCommand, route }),
+  const worktreePath = deps.worktreePath ?? process.cwd();
+  const result = await host.openAgent({
+    kind: "wake",
+    stage,
+    spec,
+    label,
+    prompt,
+    agent,
+    resumeCommand,
     flags,
-    deps,
-    fallbackExtra: { resumeCommand },
-    create: (context) => createLabeledSession({ adapterId, ...context }),
-    successLine: (result) => `open-wake-session: woke ${result.label} as Kepler session ${result.sessionId}`,
-    fallbackLines: (result) => buildWakeFallbackLines({ reason: result.reason, resumeCommand }),
+    worktreePath,
+    env: deps.env ?? process.env,
+    deps: { ...deps, write, worktreePath, stallResumeCommand: resumeCommand },
   });
+  if (result?.path === "fallback") {
+    const fallback = { ...result, resumeCommand: result.resumeCommand ?? resumeCommand };
+    for (const line of buildWakeFallbackLines({ reason: fallback.reason, resumeCommand: fallback.resumeCommand })) {
+      write(line);
+    }
+    return fallback;
+  }
+  for (const line of host.resultLine("open-wake-session", result) ?? []) write(line);
+  return result;
 }
 
 /** The terminal fallback: the error, then the resume command so it is never lost. */
@@ -209,7 +151,7 @@ export async function main(argv = process.argv.slice(2), deps = {}) {
   const [stage, spec, resumeCommand] = argv;
   if (!stage || spec === undefined || resumeCommand === undefined) {
     throw new Error(
-      "usage: open-wake-session.mjs <stage> <spec> '<resume command>' --agent <agent> --outcome <code> [--repo-id <id> --worktree-id <id> --task-id <id>]"
+      "usage: open-wake-session.mjs <stage> <spec> '<resume command>' --agent <agent> --outcome <code>"
     );
   }
   return openWakeSession({
@@ -218,7 +160,7 @@ export async function main(argv = process.argv.slice(2), deps = {}) {
     resumeCommand,
     agent: parseAgentFlag(argv.slice(3)),
     route: parseOutcomeFlag(argv.slice(3)),
-    flags: parseIdFlags(argv.slice(3)),
+    flags: argv.slice(3),
     deps,
   });
 }

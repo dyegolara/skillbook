@@ -1,12 +1,18 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { AGENT_COMMANDS } from "./agent-commands.mjs";
 import { DEFAULTS, providerAgent } from "./env-defaults.mjs";
-import { buildPauseLines, grillPin, main, withRunPinContext } from "./open-grill-session.mjs";
-import { failureLines, missingProviderError, NO_KEPLER_ADAPTER } from "./launch-stage.mjs";
+import { failureLines } from "./host-place.mjs";
+import {
+  KEPLER_ADAPTERS,
+  NO_KEPLER_ADAPTER,
+  grillPin,
+  keplerAdapterId,
+} from "./host-kepler.mjs";
+import { missingProviderError } from "./chain-wrapper.mjs";
+import { buildPauseLines, main, withRunPinContext } from "./open-grill-session.mjs";
 
 // The grill's default pin, read from the defaults module — no pin literals.
 const GRILL_DEFAULTS = DEFAULTS.stages.GRILL;
@@ -14,7 +20,7 @@ const DEFAULT_PROVIDER = DEFAULTS.stages.DEV_FLOW.model.split("/")[0];
 const RECORDED_GRILL_PIN = {
   model: GRILL_DEFAULTS.model,
   effort: GRILL_DEFAULTS.effort,
-  adapterId: AGENT_COMMANDS[providerAgent(DEFAULT_PROVIDER)].adapterId,
+  adapterId: KEPLER_ADAPTERS[providerAgent(DEFAULT_PROVIDER)],
 };
 // Tests resolve pins hermetically: an explicit env, never the ambient one.
 const NO_ENV = {};
@@ -106,37 +112,18 @@ test("grill re-entry carries per-stage Provider names", () => {
   assert.ok(prompt.includes("DEV_ENV_PROVIDER_DEV_FLOW='opencode-go'"));
 });
 
-test("the grill-session helper delegates to the shared runSessionHelper and resolves its pins from env-defaults", () => {
-  const source = readFileSync(new URL("./open-grill-session.mjs", import.meta.url), "utf8");
-  assert.match(source, /from\s+"\.\/launch-stage\.mjs"/);
-  assert.match(source, /from\s+"\.\/env-defaults\.mjs"/);
-  assert.match(source, /\bparseIdFlags\b/);
-  assert.match(source, /\brunSessionHelper\b/); // the one shared route shell
-  assert.match(source, /\brunSessionCli\b/); // the one shared CLI boot
-  assert.match(source, /\bcreateLabeledSession\b/); // the route's create step
-  assert.match(source, /\bgrillPin\b/); // the resolved pin, not a literal table
-  assert.match(source, /\bbeforeSend\b/); // the grill's route-specific pin step
-  assert.match(source, /\bbuildPauseLines\b/);
-  assert.doesNotMatch(source, /\bGRILL_PIN\b/);
-  assert.doesNotMatch(source, /\breachApi\b/); // the shared shell owns the reach step now
-  assert.doesNotMatch(source, /\bisConnectionError\b/); // and the never-fallback guard
-  assert.doesNotMatch(source, /\bresolveIds\b/);
-  assert.doesNotMatch(source, /\breadKeplerApiBase\b/);
-});
-
-test("the grill helper does not re-export the no-adapter code", async () => {
-  const grill = await import("./open-grill-session.mjs");
-  assert.equal(Object.hasOwn(grill, "NO_KEPLER_ADAPTER"), false); // the launch helper owns the code
-  const launch = await import("./launch-stage.mjs");
-  assert.equal(launch.NO_KEPLER_ADAPTER, "NO_KEPLER_ADAPTER");
-  // The route still catches that one code: a hermes grill carries it.
+test("the Kepler host owns the adapter check and the grill pin's adapter", () => {
+  assert.equal(NO_KEPLER_ADAPTER, "NO_KEPLER_ADAPTER");
+  assert.equal(keplerAdapterId("pi", "unused"), "pi");
   let thrown;
   try {
-    grill.grillPin(HERMES_ENV);
+    keplerAdapterId("hermes", "the grill cannot open a session");
   } catch (error) {
     thrown = error;
   }
-  assert.equal(thrown?.code, "NO_KEPLER_ADAPTER");
+  assert.equal(thrown?.code, NO_KEPLER_ADAPTER);
+  assert.equal(thrown?.message, "hermes has no Kepler adapter — the grill cannot open a session");
+  assert.equal(grillPin(GRILL_ENV).adapterId, RECORDED_GRILL_PIN.adapterId);
 });
 
 test("the full flow creates, renames, pins model and effort, and sends the prompt with run context", async () => {

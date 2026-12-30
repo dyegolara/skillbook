@@ -239,9 +239,9 @@ _Avoid_: loop stop, halt.
 
 **Fresh start**:
 `grill-with-spec`'s from-scratch entry: grill the design, `to-spec` and
-publish the spec, then hand off to `dev-flow`. It bootstraps the
-repo/worktree/task ids, so its stage launch passes all three as explicit
-`--repo-id/--worktree-id/--task-id` flags.
+publish the spec, then hand off to `dev-flow`. Its stage launch uses the same
+command as every other launch, with no id flags; the host resolves what it
+needs.
 _Avoid_: new chain.
 
 **Re-entry**:

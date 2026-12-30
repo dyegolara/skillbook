@@ -8,6 +8,7 @@ import {
   deliverHcGrillSession,
   freeBareShellHcPlace,
   hcPlaceName,
+  host,
   nameTakenError,
   openHcNotice,
   openHcPlace,
@@ -212,8 +213,7 @@ test("deliverHcGrillSession sends the re-entry prompt into a live agent grill", 
     }
     return { status: 0, stdout: "{}" };
   };
-  const lines = [];
-  await deliverHcGrillSession({
+  const result = await deliverHcGrillSession({
     spec: "55",
     label,
     prompt,
@@ -221,7 +221,6 @@ test("deliverHcGrillSession sends the re-entry prompt into a live agent grill", 
       hcRunner: runner,
       worktreePath,
       env: { HC_TERMINAL_ID: "t-host" },
-      write: (line) => lines.push(line),
     },
   });
   const send = calls.find((argv) => argv[0] === "send");
@@ -229,7 +228,7 @@ test("deliverHcGrillSession sends the re-entry prompt into a live agent grill", 
   assert.ok(send.includes("--force"));
   assert.equal(send.at(-1), prompt);
   assert.ok(!calls.some((argv) => argv[0] === "run"));
-  assert.ok(lines.some((line) => line.includes("delivered")));
+  assert.ok(host.resultLine("open-grill-session", result).some((line) => line.includes("delivered")));
 });
 
 test("prepareHcPlaceName leaves a live launch-script holder untouched", async () => {

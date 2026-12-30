@@ -67,8 +67,23 @@ const helper = [
 ].join("\n");
 
 const grillHelper = [
-  'import { keplerAdapterId } from "./launch-stage.mjs";',
-  'import { resolveEffort, resolveModel, resolveProviderSlots } from "./env-defaults.mjs";',
+  'import { chooseHost } from "./host-registry.mjs";',
+  "",
+  "export async function openGrillSession({ spec, prompt, flags, deps = {} }) {",
+  "  const host = await chooseHost(deps);",
+  '  return host.openAgent({ kind: "grill", spec, prompt, flags, deps });',
+  "}",
+  "",
+].join("\n");
+
+const keplerHostHelper = [
+  "export const KEPLER_ADAPTERS = { pi: \"pi\" };",
+  "",
+  "export function keplerAdapterId(agent, consequence) {",
+  "  const adapterId = KEPLER_ADAPTERS[agent];",
+  "  if (adapterId === undefined) throw new Error(`${agent} has no Kepler adapter — ${consequence}`);",
+  "  return adapterId;",
+  "}",
   "",
   "export function grillPin(env = process.env) {",
   '  const slot = resolveProviderSlots("GRILL", env)[0];',
@@ -387,9 +402,9 @@ function ponytailProse(name) {
   return "";
 }
 
-// The Fresh start's decided launch shape: the triple the status snippet echoed
-// rides the three explicit id flags (the fifth decision, item 2).
-const FRESH_START_FLAGS = "--repo-id <repoId> --worktree-id <worktreeId> --task-id <taskId>";
+// The Fresh start's decided launch shape: one three-positional command with no
+// id flags. The old flags remain accepted by the helpers on the command line.
+const LEGACY_ID_FLAGS = "--repo-id <repoId> --worktree-id <worktreeId> --task-id <taskId>";
 
 const readme = [
   "# Skillbook",
@@ -489,17 +504,13 @@ function defaultSkillBody(name, { includeGrillRoute = true } = {}) {
       ? "The terminal stage launches nothing.\n"
       : stages
           .map((stage) => {
-            const flags =
-              (name === "grill-with-spec" || name === "untangle-with-spec") && stage === "dev-flow"
-                ? ` ${FRESH_START_FLAGS}`
-                : "";
             const ponytailLaunch =
               stage === "implement-spec" ? IMPLEMENT_SPEC_PONYTAIL_LAUNCH : "";
             return [
               `Launch ${stage}:`,
               "",
               "```bash",
-              `node "<skill-dir>/scripts/launch-stage.mjs" ${stage} <spec> 'Run the ${stage} skill: read ${stage}/SKILL.md and follow it.${ponytailLaunch}'${flags}`,
+              `node "<skill-dir>/scripts/launch-stage.mjs" ${stage} <spec> 'Run the ${stage} skill: read ${stage}/SKILL.md and follow it.${ponytailLaunch}'`,
               "```",
               "",
             ].join("\n");
@@ -563,6 +574,7 @@ function makeRepo({
   defaultsText = DEFAULTS_SOURCE,
   omitAgentCommands = false,
   agentCommandsText = AGENT_COMMANDS_SOURCE,
+  hostKeplerText = keplerHostHelper,
   omitGrillHelper = false,
   grillHelperText = grillHelper,
   omitWakeHelper = false,
@@ -631,6 +643,7 @@ function makeRepo({
     const bytes = {
       "launch-stage.mjs": omitHelper ? null : helperText,
       "open-wake-session.mjs": omitWakeHelper ? null : wakeHelperText,
+      "host-kepler.mjs": hostKeplerText,
       "env-defaults.mjs": omitDefaults ? null : defaultsText,
       "agent-commands.mjs": omitAgentCommands ? null : agentCommandsText,
     };
@@ -1275,26 +1288,36 @@ test("rejects a grill helper that still carries the GRILL_PIN literal table", ()
   );
 });
 
-test("rejects a grill helper that does not import env-defaults", () => {
-  const importLine =
-    'import { resolveEffort, resolveModel, resolveProviderSlots } from "./env-defaults.mjs";\n\n';
+test("rejects a grill helper that does not import the host registry", () => {
+  const importLine = 'import { chooseHost } from "./host-registry.mjs";\n';
   const problems = verify(makeRepo({ grillHelperText: grillHelper.replace(importLine, "") }));
   assert.ok(
     problems.some((problem) =>
+      problem.includes("skills/software-factory/scripts/open-grill-session.mjs: does not import the host registry")
+    )
+  );
+});
+
+test("rejects a grill helper that does not delegate to the host contract", () => {
+  const problems = verify(
+    makeRepo({ grillHelperText: grillHelper.replace("host.openAgent", "host.open") })
+  );
+  assert.ok(
+    problems.some((problem) =>
       problem.includes(
-        "skills/software-factory/scripts/open-grill-session.mjs: does not import skills/software-factory/scripts/env-defaults.mjs"
+        "skills/software-factory/scripts/open-grill-session.mjs: does not delegate the grill to the host contract"
       )
     )
   );
 });
 
-test("rejects a grill helper that does not import the launch helper's adapter check", () => {
-  const importLine = 'import { keplerAdapterId } from "./launch-stage.mjs";\n';
-  const problems = verify(makeRepo({ grillHelperText: grillHelper.replace(importLine, "") }));
+test("rejects a grill helper that names a host module directly", () => {
+  const direct = `import { deliver } from "./host-hc.mjs";\n${grillHelper}`;
+  const problems = verify(makeRepo({ grillHelperText: direct }));
   assert.ok(
     problems.some((problem) =>
       problem.includes(
-        "skills/software-factory/scripts/open-grill-session.mjs: does not import the launch helper's keplerAdapterId check"
+        "skills/software-factory/scripts/open-grill-session.mjs: names a host module directly instead of the registry"
       )
     )
   );
@@ -1341,36 +1364,44 @@ test("rejects a wake helper that does not parse the give-up outcome", () => {
   ]);
 });
 
-test("rejects a grill helper whose grillPin resolver cannot be read", () => {
-  const problems = verify(makeRepo({ grillHelperText: "export function nothing() {}\n" }));
+test("rejects a host module whose grillPin resolver cannot be read", () => {
+  const problems = verify(
+    makeRepo({
+      hostKeplerText: keplerHostHelper.replace(/export function grillPin[\s\S]*$/, "export function nothing() {}\n"),
+    })
+  );
   assert.ok(
     problems.some((problem) =>
-      problem.includes("skills/software-factory/scripts/open-grill-session.mjs: missing the grillPin resolver")
+      problem.includes("skills/software-factory/scripts/host-kepler.mjs: missing the grillPin resolver")
     )
   );
 });
 
-test("rejects a grillPin resolver that does not hand the launch helper's check the slot's Agent", () => {
+test("rejects a host grillPin resolver that does not hand the adapter check the slot's Agent", () => {
   const problems = verify(
-    makeRepo({ grillHelperText: grillHelper.replace("keplerAdapterId(slot.agent,", 'keplerAdapterId("pi",') })
+    makeRepo({
+      hostKeplerText: keplerHostHelper.replace("keplerAdapterId(slot.agent,", 'keplerAdapterId("pi",'),
+    })
   );
   assert.ok(
     problems.some((problem) =>
       problem.includes(
-        "skills/software-factory/scripts/open-grill-session.mjs: grillPin does not hand the adapter check the slot's Agent"
+        "skills/software-factory/scripts/host-kepler.mjs: grillPin does not hand the adapter check the slot's Agent"
       )
     )
   );
 });
 
-test("rejects a grillPin resolver that carries a literal adapter table", () => {
-  const literal = '"the grill cannot open a session on the " + slot.provider + " Provider"';
+test("rejects a host grillPin resolver that carries a literal adapter table", () => {
+  const literal = 'keplerAdapterId(slot.agent, "the grill cannot open a session on the " + slot.provider + " Provider")';
   const problems = verify(
-    makeRepo({ grillHelperText: grillHelper.replace(`keplerAdapterId(slot.agent, ${literal})`, '"opencode"') })
+    makeRepo({
+      hostKeplerText: keplerHostHelper.replace(literal, '"opencode"'),
+    })
   );
   assert.ok(
     problems.some((problem) =>
-      problem.includes("skills/software-factory/scripts/open-grill-session.mjs: grillPin carries a literal adapter table")
+      problem.includes("skills/software-factory/scripts/host-kepler.mjs: grillPin carries a literal adapter table")
     )
   );
 });
@@ -1526,25 +1557,11 @@ test("accepts the three-position form followed by id flags", () => {
   assert.deepEqual(problems, []);
 });
 
-test("accepts the decided Fresh start launch shape with the echoed id triple", () => {
+test("accepts the Fresh start launch shape without id flags", () => {
   const decided = [
     "Launch dev-flow:",
     "",
     "```bash",
-    `node "<skill-dir>/scripts/launch-stage.mjs" dev-flow <spec> 'Run the dev-flow skill.' ${FRESH_START_FLAGS}`,
-    "```",
-    "",
-  ].join("\n");
-  const body = `${ponytailProse("grill-with-spec")}${decided}\n## Handoff rules\n\nThe chain's rules apply:\n\n${RUNNING_CONVERSATION_RULES}\n`;
-  assert.deepEqual(verify(makeRepo({ skillOverrides: { "grill-with-spec": { body } } })), []);
-});
-
-test("accepts a Fresh start fence when any dev-flow launch carries the id flags", () => {
-  const decided = [
-    "When the status step echoes CHAIN-IDS, run the flagged command. When it prints no triple, run the three-positional command.",
-    "",
-    "```bash",
-    `node "<skill-dir>/scripts/launch-stage.mjs" dev-flow <spec> 'Run the dev-flow skill.' ${FRESH_START_FLAGS}`,
     `node "<skill-dir>/scripts/launch-stage.mjs" dev-flow <spec> 'Run the dev-flow skill.'`,
     "```",
     "",
@@ -1553,93 +1570,15 @@ test("accepts a Fresh start fence when any dev-flow launch carries the id flags"
   assert.deepEqual(verify(makeRepo({ skillOverrides: { "grill-with-spec": { body } } })), []);
 });
 
-test("rejects a Fresh start launch snippet missing the repo-id flag", () => {
-  const problems = verify(
-    makeRepo({
-      skillOverrides: {
-        "grill-with-spec": {
-          body: defaultSkillBody("grill-with-spec").replace("--repo-id <repoId> ", ""),
-        },
-      },
-    })
-  );
-  assert.ok(
-    problems.some((problem) => problem.includes("Fresh start launch snippet lacks the explicit --repo-id"))
-  );
-});
-
-test("rejects a Fresh start launch snippet missing the worktree-id flag", () => {
-  const problems = verify(
-    makeRepo({
-      skillOverrides: {
-        "grill-with-spec": {
-          body: defaultSkillBody("grill-with-spec").replace("--worktree-id <worktreeId> ", ""),
-        },
-      },
-    })
-  );
-  assert.ok(
-    problems.some((problem) =>
-      problem.includes("Fresh start launch snippet lacks the explicit --worktree-id")
-    )
-  );
-});
-
-test("rejects a Fresh start launch snippet missing the task-id flag", () => {
-  const problems = verify(
-    makeRepo({
-      skillOverrides: {
-        "grill-with-spec": {
-          body: defaultSkillBody("grill-with-spec").replace(" --task-id <taskId>", ""),
-        },
-      },
-    })
-  );
-  assert.ok(
-    problems.some((problem) => problem.includes("Fresh start launch snippet lacks the explicit --task-id"))
-  );
-});
-
-test("does not count Fresh start id flags that appear only in comments", () => {
-  const body = [
-    '# node "<skill-dir>/scripts/launch-stage.mjs" dev-flow <spec> \'Run the dev-flow skill.\' --repo-id <repoId> --worktree-id <worktreeId> --task-id <taskId>',
-    "Launch dev-flow:",
-    "",
+test("accepts legacy id flags on a launch command without requiring them", () => {
+  const decided = [
     "```bash",
-    'node "<skill-dir>/scripts/launch-stage.mjs" dev-flow <spec> \'Run the dev-flow skill.\'',
+    `node "<skill-dir>/scripts/launch-stage.mjs" dev-flow <spec> 'Run the dev-flow skill.' ${LEGACY_ID_FLAGS}`,
     "```",
     "",
   ].join("\n");
-  const problems = verify(makeRepo({ skillOverrides: { "grill-with-spec": { body } } }));
-  for (const flag of ["--repo-id", "--worktree-id", "--task-id"]) {
-    assert.ok(problems.some((problem) => problem.includes(`lacks the explicit ${flag} or its value`)));
-  }
-});
-
-test("rejects a Fresh start id flag with no following value", () => {
-  const body = [
-    "Launch dev-flow:",
-    "",
-    "```bash",
-    'node "<skill-dir>/scripts/launch-stage.mjs" dev-flow <spec> \'Run the dev-flow skill.\' --repo-id --worktree-id w --task-id t',
-    "```",
-    "",
-  ].join("\n");
-  const problems = verify(makeRepo({ skillOverrides: { "grill-with-spec": { body } } }));
-  assert.ok(problems.some((problem) => problem.includes("lacks the explicit --repo-id or its value")));
-});
-
-test("rejects an empty Fresh start id flag value", () => {
-  const body = [
-    "Launch dev-flow:",
-    "",
-    "```bash",
-    'node "<skill-dir>/scripts/launch-stage.mjs" dev-flow <spec> \'Run the dev-flow skill.\' --repo-id "" --worktree-id w --task-id t',
-    "```",
-    "",
-  ].join("\n");
-  const problems = verify(makeRepo({ skillOverrides: { "grill-with-spec": { body } } }));
-  assert.ok(problems.some((problem) => problem.includes("lacks the explicit --repo-id or its value")));
+  const body = `${ponytailProse("grill-with-spec")}${decided}\n## Handoff rules\n\nThe chain's rules apply:\n\n${RUNNING_CONVERSATION_RULES}\n`;
+  assert.deepEqual(verify(makeRepo({ skillOverrides: { "grill-with-spec": { body } } })), []);
 });
 
 test("accepts a mid-chain launch in grill-with-spec without the id flags", () => {

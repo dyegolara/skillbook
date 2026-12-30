@@ -1,25 +1,22 @@
 /**
- * host-kepler.mjs — the Kepler peer. The HTTP methods, paths, bodies, and
- * order are the ones launch-stage.mjs used before the split.
+ * host-kepler.mjs — the Kepler host on the shared host contract. Its ids and
+ * adapter ids live only here; the helpers call the contract and name no host.
  */
-import { spawn } from "node:child_process";
-import { readFileSync, realpathSync } from "node:fs";
+import { spawn, spawnSync } from "node:child_process";
+import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { AGENT_COMMANDS } from "./agent-commands.mjs";
-import { confirmStarted, sleep } from "./host-place.mjs";
-import { readTerminalPlaceText } from "./kepler-ws-place-text.mjs";
 import {
   VERIFY_TIMEOUT_MS,
   agentEnvironment,
   buildSlotCommand,
-  buildTerminalInput,
   firstUsableSlot,
+  missingProviderError,
   specNumber,
-  stageSentinel,
-  writeLaunchScript,
 } from "./chain-wrapper.mjs";
+import { resolveEffort, resolveModel, resolveProviderSlots } from "./env-defaults.mjs";
+import { readTerminalPlaceText } from "./kepler-ws-place-text.mjs";
 
 export const KEPLER_DATA_DIR = join(homedir(), ".kepler-server", "data");
 
@@ -29,16 +26,23 @@ export const KEPLER_DATA_DIR = join(homedir(), ".kepler-server", "data");
  */
 export const NO_KEPLER_ADAPTER = "NO_KEPLER_ADAPTER";
 
+/** The Kepler adapter id of every Agent that has one; hermes has none (ADR-0019). */
+export const KEPLER_ADAPTERS = Object.freeze({
+  pi: "pi",
+  opencode: "opencode",
+  codex: "codex",
+  "grok-build": "grok",
+  "claude-code": "claude-code",
+  copilot: "copilot",
+});
+
 /**
- * The Agent row's Kepler adapter id, or the one no-Kepler-adapter error naming
- * the Agent and the caller's consequence. `hermes` has no adapter (ADR-0019),
- * so the grill and the wake share this check and this message shape instead of
- * each keeping a wording of its own. The check takes the Agent and looks its
- * own row up in the launch table: the Agent and its row are one value, so no
- * caller passes a row it already resolved.
+ * The Agent's Kepler adapter id, or the one no-Kepler-adapter error naming
+ * the Agent and the caller's consequence. The check takes the Agent and looks
+ * its own row up here: the Agent and its adapter are one value.
  */
 export function keplerAdapterId(agent, consequence) {
-  const adapterId = AGENT_COMMANDS[agent]?.adapterId;
+  const adapterId = KEPLER_ADAPTERS[agent];
   if (adapterId === undefined) {
     const error = new Error(`${agent} has no Kepler adapter — ${consequence}`);
     error.code = NO_KEPLER_ADAPTER;
@@ -54,6 +58,16 @@ export function readKeplerApiBase({ dataDir = KEPLER_DATA_DIR } = {}) {
     throw new Error(`Kepler server host/port missing in ${dataDir}`);
   }
   return `http://${host}:${port}`;
+}
+
+function keplerFilesReadable(dataDir = KEPLER_DATA_DIR) {
+  try {
+    const host = readFileSync(join(dataDir, "server.host"), "utf8").trim();
+    const port = readFileSync(join(dataDir, "server.port"), "utf8").trim();
+    return host !== "" && port !== "";
+  } catch {
+    return false;
+  }
 }
 
 const CHAIN_LABEL = /^chain #\d+: /;
@@ -112,6 +126,14 @@ function assertCompleteIdFlags(ids) {
   if (present.length !== 0 && present.length !== 3) {
     throw new Error(`id flags must be given together: ${ID_FLAG_HINT}`);
   }
+}
+
+function normalizeIdFlags(flags) {
+  if (flags === undefined || flags === null) return toIdFlags({});
+  if (Array.isArray(flags)) return parseIdFlags(flags);
+  const ids = toIdFlags(flags);
+  assertCompleteIdFlags(ids);
+  return ids;
 }
 
 /**
@@ -202,8 +224,7 @@ export async function requestJson(fetchImpl, url, init) {
  * @returns {Promise<TaskIds>}
  */
 export async function resolveIds({ apiBase, fetchImpl = fetch, worktreePath, flags = {}, spec }) {
-  const explicit = toIdFlags(flags);
-  assertCompleteIdFlags(explicit);
+  const explicit = normalizeIdFlags(flags);
   if (Object.values(explicit).some((value) => value !== undefined)) return explicit;
 
   const terminals = await requestJson(fetchImpl, `${apiBase}/terminal/list`);
@@ -248,31 +269,14 @@ export async function reachApi({ apiBase, dataDir, fetchImpl = fetch, worktreePa
 }
 
 /**
- * The shared hard-error report for the two session routes (`open-grill-session`
- * and `open-wake-session`): the route's tool name and the error's message,
- * plus the created session's id when the failure happened after the session
- * existed — so nothing is lost silently. The tool name is the routes' one
- * difference; the shape lives here once.
- */
-export function failureLines(toolName, error) {
-  const lines = [`${toolName}: ${error.message}`];
-  if (error.sessionId) {
-    lines.push(`${toolName}: session ${error.sessionId} was already created — terminate it or reuse it`);
-  }
-  return lines;
-}
-
-/**
  * The shared session-create orchestration for the two session routes (the
  * grill's pin step and the wake's plain create): create a session on the task
  * with the caller's adapter, rename it to the route's label, run the route's
- * optional pre-send step, then send the route's prompt. The route-specific
- * pieces are exactly the label, the prompt, the adapter and `beforeSend` —
- * the routes keep those in their own modules (ADR-0006's route separation). A
- * missing adapter is a hard error before any request. A create response
- * without a sessionId is a hard error before any session exists; every failure
- * after creation carries the session's id (`error.sessionId`) and is a hard
- * error, so a caller must never fall back once a session exists.
+ * optional pre-send step, then send the route's prompt. A missing adapter is
+ * a hard error before any request. A create response without a sessionId is a
+ * hard error before any session exists; every failure after creation carries
+ * the session's id (`error.sessionId`) and is a hard error, so a caller must
+ * never fall back once a session exists.
  *
  * @param {{ label: string, prompt: string, beforeSend?: (sessionId: string) => Promise<void>, ids: TaskIds, worktreePath: string, apiBase: string, fetchImpl?: typeof fetch, adapterId: string }} options
  * @returns {Promise<{ sessionId: string, label: string }>}
@@ -318,27 +322,10 @@ export async function createLabeledSession({
 }
 
 /**
- * The shared shell for the two session routes (`open-grill-session` and
- * `open-wake-session`): reach the agent API, create the route's labeled
- * session through its own `create` step, emit the route's success line or its
- * fallback lines, and never fall back once a session exists. The route keeps
- * its label, prompt, create step, fallback path/extra and line texts (the
- * route separation of ADR-0006); the twin `openXSession → reachApi → create →
- * fallback` shape lives here once. Emission goes through `deps.write`, like
- * the launch path's injection.
- *
- * @param {{
- *   label: string,
- *   prompt: string,
- *   create: (context: { label: string, prompt: string, ids: TaskIds, worktreePath: string, apiBase: string, fetchImpl: typeof fetch }) => Promise<{ sessionId: string, label: string }>,
- *   flags?: IdFlags,
- *   deps?: Object,
- *   fallbackPath?: string,
- *   fallbackExtra?: Object,
- *   successLine: (result: { label: string, sessionId: string }) => string,
- *   fallbackLines: (result: { label: string, reason: string }) => string[],
- * }} options
- * @returns {Promise<{ path: string, label: string, sessionId?: string, reason?: string }>}
+ * The shared reach/create/fallback shell for the two session routes. It
+ * reaches the agent API, creates the route's labeled session through its own
+ * `create` step, and returns the route's success or fallback result; it never
+ * falls back once a session exists.
  */
 export async function runSessionHelper({
   label,
@@ -348,48 +335,75 @@ export async function runSessionHelper({
   deps = {},
   fallbackPath = "fallback",
   fallbackExtra = {},
-  successLine,
-  fallbackLines,
 }) {
   const { fetchImpl = fetch, worktreePath = process.cwd() } = deps;
-  const write = deps.write ?? ((line) => process.stdout.write(`${line}\n`));
   const fallback = (error) => ({ path: fallbackPath, label, reason: error.message, ...fallbackExtra });
-  const emit = (result) => {
-    if (result.path === "api") write(successLine(result));
-    else for (const line of fallbackLines(result)) write(line);
-    return result;
-  };
-
-  const reached = await reachApi({ apiBase: deps.apiBase, dataDir: deps.dataDir, fetchImpl, worktreePath, flags });
-  if (!reached.ok) return emit(fallback(reached.error));
+  const reached = await reachApi({
+    apiBase: deps.apiBase,
+    dataDir: deps.dataDir,
+    fetchImpl,
+    worktreePath,
+    flags: normalizeIdFlags(flags),
+  });
+  if (!reached.ok) return fallback(reached.error);
   const { apiBase, ids } = reached;
 
   try {
     const created = await create({ label, prompt, ids, worktreePath, apiBase, fetchImpl });
-    return emit({ path: "api", ...created });
+    return { path: "api", ...created };
   } catch (error) {
     // Never fall back once a session exists; failures after creation carry its id.
-    if (isConnectionError(error) && !error.sessionId) return emit(fallback(error));
+    if (isConnectionError(error) && !error.sessionId) return fallback(error);
     throw error;
   }
 }
 
-/**
- * The shared CLI boot for the two session routes: when the route module is the
- * invoked script, run `main` and report a hard error through `failureLines`,
- * so the catch shape exists once. `moduleUrl` is the route's own
- * `import.meta.url` — this module's URL is never the invoked one.
- */
-export function runSessionCli({ toolName, moduleUrl, main }) {
-  if (
-    process.argv[1] &&
-    realpathSync(fileURLToPath(moduleUrl)) === realpathSync(process.argv[1])
-  ) {
-    main().catch((error) => {
-      for (const line of failureLines(toolName, error)) console.error(line);
-      process.exitCode = 1;
-    });
-  }
+/** The grill's resolved pin: model, effort and the first slot Agent's adapter. */
+export function grillPin(env = process.env) {
+  const slots = resolveProviderSlots("GRILL", env);
+  const slot = slots[0];
+  if (!slot) throw missingProviderError("grill-with-spec");
+  return {
+    model: resolveModel("GRILL", env),
+    effort: resolveEffort("GRILL", env),
+    adapterId: keplerAdapterId(
+      slot.agent,
+      `the grill cannot open a session on the ${slot.provider} Provider`
+    ),
+  };
+}
+
+async function createGrillSession({
+  label,
+  prompt,
+  ids,
+  worktreePath,
+  apiBase,
+  fetchImpl = fetch,
+  env = process.env,
+}) {
+  const pin = grillPin(env);
+  return createLabeledSession({
+    adapterId: pin.adapterId,
+    label,
+    prompt,
+    ids,
+    worktreePath,
+    apiBase,
+    fetchImpl,
+    beforeSend: async (sessionId) => {
+      for (const [configId, value] of [
+        ["model", pin.model],
+        ["effort", pin.effort],
+      ]) {
+        await requestJson(fetchImpl, `${apiBase}/agent/session-config-option`, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ sessionId, configId, value }),
+        });
+      }
+    },
+  });
 }
 
 /**
@@ -416,88 +430,211 @@ export async function findLabeledTerminal({ apiBase, fetchImpl = fetch, worktree
   };
 }
 
-/**
- * The reachable-API path: start the labeled terminal with the resolved ids,
- * write the retry wrapper byte-identically to a temp file, then inject the
- * one short `bash <file>` line. Any failure here is a hard error — once
- * `POST /terminal/start` may have created a terminal, the caller must never
- * fall back to `nohup` (that would double-launch the stage).
- *
- * A later `code-review-loop` round reuses an existing labeled terminal when
- * one is already on the worktree (ADR-0024): inject only, no second start.
- *
- * @param {{ stage: string, spec: number|string, label: string, pointers: string, ids: TaskIds, worktreePath: string, apiBase: string, fetchImpl?: typeof fetch, WebSocketImpl?: typeof WebSocket, sleepImpl?: (ms: number) => Promise<void>, env?: Object }} options
- */
-export async function launchInTerminal({
-  stage,
-  spec,
-  label,
-  pointers,
-  ids,
-  worktreePath,
-  apiBase,
-  fetchImpl = fetch,
-  WebSocketImpl,
-  sleepImpl = sleep,
-  env = process.env,
-}) {
-  const reuseReview =
-    stage === "code-review-loop"
-      ? await findLabeledTerminal({ apiBase, fetchImpl, worktreePath, label })
-      : null;
-  const reused = Boolean(reuseReview?.terminalId);
-
-  const startTerminal = async () => {
-    const started = await requestJson(fetchImpl, `${apiBase}/terminal/start`, {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ ...ids, worktreePath, label }),
-    });
-    const terminalId = started?.terminalId;
-    if (!terminalId) throw new Error("Kepler terminal start returned no terminalId");
-    return terminalId;
-  };
-
-  const sentinel = stageSentinel(spec, stage);
-  const scriptPath = writeLaunchScript(stage, spec, pointers, worktreePath, env);
-  const input = buildTerminalInput(scriptPath);
-  const placeOf = (terminalId) => ({ terminalId, placeId: terminalId });
-  const inject = (place) =>
-    requestJson(fetchImpl, `${apiBase}/terminal/input`, {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ terminalId: place.terminalId, input }),
-    });
-  const openPlace = reused
-    ? async () => placeOf(reuseReview.terminalId)
-    : async () => placeOf(await startTerminal());
-  const place = await openPlace();
-  const readPlaceText = (current) =>
-    readTerminalPlaceText({ apiBase, terminalId: current.terminalId, WebSocketImpl, timeoutMs: VERIFY_TIMEOUT_MS });
-  await inject(place);
-  // The wrapper prints the sentinel immediately on execution, so a wait
-  // that times out means the command never started. Closing, not
-  // re-injecting, is what makes no-double-launch structural — except on a
-  // reused reviewer terminal, where close would drop the persistent place.
-  const confirmed = await confirmStarted({
-    place,
-    sentinel,
-    injectedLine: reused ? input : undefined,
-    sleepImpl,
-    readPlaceText,
-    close: reused
-      ? async () => {}
-      : (current) =>
-          requestJson(fetchImpl, `${apiBase}/terminal/close`, {
-            method: "POST",
-            headers: { "content-type": "application/json" },
-            body: JSON.stringify({ terminalId: current.terminalId }),
-          }),
-    openPlace,
-    inject,
-  });
-  return { terminalId: confirmed.terminalId, label, reused };
+function keplerFilesReadableFor(deps = {}) {
+  if (deps.keplerReadable) return deps.keplerReadable();
+  return keplerFilesReadable(deps.dataDir ?? KEPLER_DATA_DIR);
 }
+
+async function openKeplerPlace({
+  kind,
+  label,
+  spec,
+  stage,
+  pointers,
+  flags,
+  existing,
+  relaunch = false,
+  worktreePath = process.cwd(),
+  env = process.env,
+  deps = {},
+}) {
+  if (kind === "status") {
+    const script = fileURLToPath(new URL("./kepler-status.sh", import.meta.url));
+    const run = deps.statusSpawn ?? spawnSync;
+    const result = await run("bash", [script], {
+      cwd: worktreePath,
+      env: { ...(deps.env ?? env), SPEC: String(spec) },
+      encoding: "utf8",
+      stdio: deps.statusSpawn ? "pipe" : "inherit",
+    });
+    if ((result.status ?? 1) !== 0) {
+      const error = new Error(`open-status-place: Kepler status place exited ${result.status ?? 1}`);
+      error.status = result.status ?? 1;
+      throw error;
+    }
+    return { path: "kepler", label };
+  }
+  const normalizedFlags = normalizeIdFlags(flags);
+  const fetchImpl = deps.fetchImpl ?? fetch;
+  if (existing) {
+    const apiBase = deps.apiBase ?? readKeplerApiBase({ dataDir: deps.dataDir });
+    return {
+      path: "api",
+      label,
+      terminalId: existing.terminalId,
+      placeId: existing.terminalId,
+      apiBase,
+      reused: true,
+    };
+  }
+  const reached = await reachApi({
+    apiBase: deps.apiBase,
+    dataDir: deps.dataDir,
+    fetchImpl,
+    worktreePath,
+    flags: normalizedFlags,
+    spec,
+  });
+  if (!reached.ok) {
+    if (relaunch) throw reached.error;
+    const detached = launchDetached({ stage, pointers, spawnImpl: deps.spawnImpl, env });
+    return { detached: true, path: "nohup", ...detached, reason: reached.error.message, label };
+  }
+  const started = await requestJson(fetchImpl, `${reached.apiBase}/terminal/start`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ ...reached.ids, worktreePath, label }),
+  });
+  const terminalId = started?.terminalId;
+  if (!terminalId) throw new Error("Kepler terminal start returned no terminalId");
+  return {
+    path: "api",
+    label,
+    terminalId,
+    placeId: terminalId,
+    apiBase: reached.apiBase,
+    reused: false,
+  };
+}
+
+async function findKeplerPlaceByLabel({ label, worktreePath, flags, deps = {} }) {
+  normalizeIdFlags(flags);
+  let apiBase;
+  try {
+    apiBase = deps.apiBase ?? readKeplerApiBase({ dataDir: deps.dataDir });
+  } catch {
+    return null;
+  }
+  try {
+    return await findLabeledTerminal({
+      apiBase,
+      fetchImpl: deps.fetchImpl ?? fetch,
+      worktreePath,
+      label,
+    });
+  } catch (error) {
+    if (isConnectionError(error)) return null;
+    throw error;
+  }
+}
+
+async function sendKeplerText(place, text, deps = {}) {
+  await requestJson(deps.fetchImpl ?? fetch, `${place.apiBase}/terminal/input`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ terminalId: place.terminalId, input: text }),
+  });
+}
+
+function readKeplerPlaceText(place, deps = {}) {
+  return readTerminalPlaceText({
+    apiBase: place.apiBase,
+    terminalId: place.terminalId,
+    WebSocketImpl: deps.WebSocketImpl,
+    timeoutMs: VERIFY_TIMEOUT_MS,
+  });
+}
+
+async function closeKeplerPlace(place, deps = {}) {
+  await requestJson(deps.fetchImpl ?? fetch, `${place.apiBase}/terminal/close`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ terminalId: place.terminalId }),
+  });
+}
+
+async function openKeplerAgent({
+  kind,
+  label,
+  spec,
+  stage,
+  prompt,
+  agent,
+  resumeCommand,
+  flags,
+  worktreePath = process.cwd(),
+  env = process.env,
+  deps = {},
+}) {
+  const contextDeps = { ...deps, fetchImpl: deps.fetchImpl ?? fetch, worktreePath };
+  if (kind === "grill") {
+    try {
+      grillPin(env);
+    } catch (error) {
+      if (error.code !== NO_KEPLER_ADAPTER) throw error;
+      return { path: "pause", label, reason: error.message };
+    }
+    return runSessionHelper({
+      label,
+      prompt,
+      flags,
+      deps: contextDeps,
+      fallbackPath: "pause",
+      create: (context) => createGrillSession({ ...context, env }),
+    });
+  }
+  const adapterId = keplerAdapterId(agent, "the wake cannot open a session for that Provider");
+  return runSessionHelper({
+    label,
+    prompt,
+    flags,
+    deps: contextDeps,
+    fallbackPath: "fallback",
+    fallbackExtra: { resumeCommand },
+    create: (context) => createLabeledSession({ adapterId, ...context }),
+  });
+}
+
+function keplerResultLine(tool, result) {
+  if (!result) return [];
+  if (tool === "launch-stage" && result.path === "api") {
+    return [
+      result.reused
+        ? `launch-stage: delivered ${result.label} into Kepler terminal ${result.terminalId}`
+        : `launch-stage: launched ${result.label} in Kepler terminal ${result.terminalId}`,
+    ];
+  }
+  if (tool === "launch-stage" && result.path === "nohup") {
+    return [`launch-stage: ${result.reason} — used nohup fallback`];
+  }
+  if (tool === "open-grill-session" && result.path === "api") {
+    return [`open-grill-session: opened ${result.label} as Kepler session ${result.sessionId}`];
+  }
+  if (tool === "open-wake-session" && result.path === "api") {
+    return [`open-wake-session: woke ${result.label} as Kepler session ${result.sessionId}`];
+  }
+  return [];
+}
+
+/** The Kepler host on the shared host contract. */
+export const host = Object.freeze({
+  name: "kepler",
+  detect: (deps) => keplerFilesReadableFor(deps),
+  usable: (deps) => {
+    if (deps?.apiBase !== undefined) return true;
+    return keplerFilesReadableFor(deps);
+  },
+  validateArgs: ({ flags }) => normalizeIdFlags(flags),
+  openPlace: openKeplerPlace,
+  sendText: sendKeplerText,
+  readPlaceText: readKeplerPlaceText,
+  close: closeKeplerPlace,
+  findPlaceByLabel: findKeplerPlaceByLabel,
+  freeFinishedPlaceName: ({ label }) => label,
+  openAgent: openKeplerAgent,
+  reachPlace: () => null,
+  resultLine: keplerResultLine,
+});
 
 /**
  * The fallback path: the detached `nohup` launch of the first filled slot's

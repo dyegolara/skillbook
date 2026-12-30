@@ -15,7 +15,8 @@ import { once } from "node:events";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
-import { buildResumeCommand, launchStage, stageLabel, stageSentinel } from "../scripts/launch-stage.mjs";
+import { buildResumeCommand, stageLabel, stageSentinel } from "../scripts/chain-wrapper.mjs";
+import { launchStage } from "../scripts/launch-stage.mjs";
 import { openGrillSession } from "../scripts/open-grill-session.mjs";
 import { openStatusPlace } from "../scripts/open-status-place.mjs";
 import { openWakeSession, wakeLabel } from "../scripts/open-wake-session.mjs";
@@ -396,10 +397,13 @@ export async function startFlowHost(host, { env, hcTimeoutMs }) {
         },
         async assertClosed(result) {
           assert.ok(relaunched, "the chain relaunched after the stall");
-          assert.equal(result.log, stalledLog);
-          const text = stripAnsi(readFileSync(stalledLog, "utf8"));
-          assert.ok(text.includes(stalledLine), "close left the log in place");
-          assert.ok(sentinelSeen(text, stageSentinel(INTEGRATION_SPEC, "dev-flow")), "the log holds the start line");
+          const stalledText = stripAnsi(readFileSync(stalledLog, "utf8"));
+          assert.ok(stalledText.includes(stalledLine), "close left the stalled log in place");
+          const launchedText = stripAnsi(readFileSync(result.log, "utf8"));
+          assert.ok(
+            sentinelSeen(launchedText, stageSentinel(INTEGRATION_SPEC, "dev-flow")),
+            "the relaunched log holds the start line"
+          );
         },
       };
     },

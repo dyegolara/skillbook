@@ -32,11 +32,9 @@ it watches before it reads the handoff doc; the answer names `owner/repo` and
 the PR number. Opening the next stage follows
 [ADR-0022](../../../docs/adr/0022-the-running-conversation-starts-the-next-assistant.md)
 and the §Handoff rules below — this conversation does not list conversations
-in the folder to derive ids. Mid-chain launches pass no id flags; the pack
-helper anchors on the live chain anchor. On a standalone launch, pass explicit
-`--repo-id/--worktree-id/--task-id` only when the host attached them to this
-conversation; when the host supplied none, say here that the new conversation
-cannot be opened and stop after the handoff.
+in the folder to derive ids. The pack helper resolves the launch on the host.
+When the host cannot open the new conversation, say here that it cannot be
+opened and stop after the handoff.
 
 **Ponytail**: This stage does not load ponytail.
 

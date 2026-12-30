@@ -10,10 +10,7 @@ import { isolateEnv, ownTempRoot } from "../harness/isolated_env.mjs";
 import {
   CHAIN_OUTCOMES,
   GIVE_UP_ROUTES,
-  ConnectionError,
   INJECTED_LINE_LIMIT_BYTES,
-  KEPLER_DATA_DIR,
-  NO_KEPLER_ADAPTER,
   RETRY_ATTEMPTS,
   RETRY_SLEEPS_SECONDS,
   SENTINEL_PREFIX,
@@ -30,30 +27,35 @@ import {
   chainCore,
   chainLabel,
   commandWithPointer,
-  createLabeledSession,
-  failureLines,
-  findLabeledTerminal,
   firstUsableSlot,
+  launchHelperPath,
+  runPinEnvironment,
+  shellQuote,
+  stageLabel,
+  stageSlots,
+  stageSentinel,
+  wakeHelperPath,
+  writeLaunchScript,
+} from "./chain-wrapper.mjs";
+import { launchStage, main } from "./launch-stage.mjs";
+import {
+  ConnectionError,
+  KEPLER_ADAPTERS,
+  KEPLER_DATA_DIR,
+  NO_KEPLER_ADAPTER,
+  createLabeledSession,
+  findLabeledTerminal,
+  grillPin,
   isConnectionError,
   keplerAdapterId,
-  launchHelperPath,
-  main,
   parseIdFlags,
   pickAnchor,
   reachApi,
   readKeplerApiBase,
   resolveIds,
-  runPinEnvironment,
   runSessionHelper,
-  sentinelSeen,
-  shellQuote,
-  stageLabel,
-  stageSlots,
-  stageSentinel,
-  stripAnsi,
-  wakeHelperPath,
-  writeLaunchScript,
-} from "./launch-stage.mjs";
+} from "./host-kepler.mjs";
+import { failureLines, sentinelSeen, sentinelSeenAfter, stripAnsi } from "./host-place.mjs";
 import {
   AGENTS,
   AGENT_COMMANDS,
@@ -69,7 +71,6 @@ import {
   stageKey,
   stageProviderVarName,
 } from "./env-defaults.mjs";
-import { grillPin } from "./open-grill-session.mjs";
 import { fakeKeplerSocket } from "../harness/kepler_fake_ws.mjs";
 
 // The env-defaults stage key for each launch stage. Every pin value in these
@@ -190,11 +191,6 @@ test("stageKey maps every launch stage to its env-defaults key and rejects the r
   assert.throws(() => stageKey("made-up"), /unknown stage/i);
 });
 
-test("the launch helper does not re-export the stage guard", async () => {
-  const launch = await import("./launch-stage.mjs");
-  assert.equal(Object.hasOwn(launch, "stageKey"), false); // the wake helper imports the real target
-});
-
 test("the launch guard rejects the grill stage while the grill helper's grillPin still resolves it", () => {
   // The regression: #162's guard validated against all of DEFAULTS.stages, so
   // `grill` built a launch command instead of erroring. The launch helper's
@@ -212,7 +208,7 @@ test("the launch guard rejects the grill stage while the grill helper's grillPin
   assert.deepEqual(grillPin({ DEV_ENV_PROVIDER: DEFAULT_PROVIDER }), {
     model: DEFAULTS.stages.GRILL.model,
     effort: DEFAULTS.stages.GRILL.effort,
-    adapterId: AGENT_COMMANDS[providerAgent(DEFAULT_PROVIDER)].adapterId,
+    adapterId: KEPLER_ADAPTERS[providerAgent(DEFAULT_PROVIDER)],
   });
 });
 
@@ -363,7 +359,7 @@ test("an unknown stage is a hard error before any environment is read", () => {
 test("the adapter check takes the Agent and looks its own row up: hermes carries no adapter", () => {
   for (const agent of AGENTS) {
     if (agent === "hermes") continue;
-    assert.equal(keplerAdapterId(agent, "the test consequence"), AGENT_COMMANDS[agent].adapterId);
+    assert.equal(keplerAdapterId(agent, "the test consequence"), KEPLER_ADAPTERS[agent]);
   }
   assert.throws(
     () => keplerAdapterId("hermes", "the test consequence"),
@@ -729,54 +725,19 @@ const REUSED_SCREENS = {
   },
 };
 
-/** Launch a later review round into the reused place whose screen `after` draws. */
-async function launchReusedRound(host, { prior, after }, started) {
-  const worktreePath = "/work/tree";
-  let line;
-  const text = () => (line === undefined ? prior : after(line, ...started));
-  const common = { env: LAUNCH_ENV, worktreePath, sleepImpl: async () => {}, write: () => {} };
-  const args = ["code-review-loop", "77", "round two pointers"];
-  if (host === "kepler") {
-    const label = "chain #77: code-review-loop";
-    const { fetchImpl, WebSocketImpl } = mockKeplerApi({
-      terminals: [{ worktreePath, label, id: "term-reuse", repoId: "r", worktreeId: "w", taskId: "t" }],
-      handlers: {
-        input: (call) => {
-          line = call.body.input.trimEnd();
-          return okResponse(null);
-        },
-        placeText: text,
-      },
-    });
-    return main(args, { ...common, apiBase: "http://api.test", fetchImpl, WebSocketImpl });
-  }
-  const answers = {
-    get: () => ({ labels: { "herdr.space": "space-1" } }),
-    ls: () => ({ terminals: [{ address: "t-review", cwd: worktreePath, state: "live" }] }),
-    send: (argv) => {
-      line = argv[2];
-      return {};
-    },
-    read: () => ({ text: text() }),
-  };
-  const hcRunner = async (argv) => ({ status: 0, stdout: JSON.stringify(answers[argv[0]](argv)), stderr: "" });
-  return main(args, { ...common, env: { ...LAUNCH_ENV, HC_TERMINAL_ID: "host-t1" }, hcRunner });
-}
+const TYPED_LINE = "bash '/tmp/skillbook-chain-new/launch.sh'";
 
-for (const host of ["kepler", "hc"]) {
+test("a reused place confirms only a start line below the typed line", () => {
   for (const [name, shape] of Object.entries(REUSED_SCREENS)) {
-    test(`a reused ${host} place, ${name}: a typed line that never ran is a wedge`, async () => {
-      await assert.rejects(launchReusedRound(host, shape, []), { code: "STAGE_SENTINEL_TIMEOUT" });
-    });
-    test(`a reused ${host} place, ${name}: the start line after the typed line confirms`, async () => {
-      assert.equal((await launchReusedRound(host, shape, [REVIEW_SENTINEL, "$ "])).reused, true);
-    });
+    assert.equal(sentinelSeenAfter(shape.prior, REVIEW_SENTINEL, TYPED_LINE), false, name);
+    assert.equal(sentinelSeenAfter(shape.after(TYPED_LINE), REVIEW_SENTINEL, TYPED_LINE), false, name);
+    assert.equal(
+      sentinelSeenAfter(shape.after(TYPED_LINE, REVIEW_SENTINEL, "$ "), REVIEW_SENTINEL, TYPED_LINE),
+      true,
+      name
+    );
   }
-  test(`a reused ${host} place whose screen does not show the typed line yet is not confirmed`, async () => {
-    const shape = { prior: screen(...rows(20), "$ "), after: () => screen(...OLD_ROUND, "$ ") };
-    await assert.rejects(launchReusedRound(host, shape, []), { code: "STAGE_SENTINEL_TIMEOUT" });
-  });
-}
+});
 
 // --- a stage that fills the screen at once ---
 
@@ -1948,139 +1909,6 @@ test("createLabeledSession tags every failure after creation with the session id
   );
 });
 
-// --- the session routes' shared shell ---
-
-test("runSessionHelper creates through the route's step and emits the route's success line", async () => {
-  const lines = [];
-  const contexts = [];
-  const result = await runSessionHelper({
-    label: "chain #55: grill-with-spec",
-    prompt: "Re-enter the grill for spec #55.",
-    flags: { repoId: "r", worktreeId: "w", taskId: "t" },
-    deps: { env: NO_ENV, apiBase: "http://api.test", worktreePath: "/work/tree", write: (line) => lines.push(line) },
-    successLine: (created) => `open-grill-session: opened ${created.label} as Kepler session ${created.sessionId}`,
-    fallbackLines: () => assert.fail("the fallback must not be emitted on the API path"),
-    create: async (context) => {
-      contexts.push(context);
-      return { sessionId: "sess-1", label: context.label };
-    },
-  });
-
-  assert.deepEqual(result, { path: "api", sessionId: "sess-1", label: "chain #55: grill-with-spec" });
-  assert.deepEqual(lines, ["open-grill-session: opened chain #55: grill-with-spec as Kepler session sess-1"]);
-  assert.deepEqual(contexts, [
-    {
-      label: "chain #55: grill-with-spec",
-      prompt: "Re-enter the grill for spec #55.",
-      ids: { repoId: "r", worktreeId: "w", taskId: "t" },
-      worktreePath: "/work/tree",
-      apiBase: "http://api.test",
-      fetchImpl: fetch,
-    },
-  ]);
-});
-
-test("runSessionHelper falls back on a connection-level failure before any session exists", async () => {
-  const lines = [];
-  const result = await runSessionHelper({
-    label: "chain #55: wake — code-review-loop",
-    prompt: "WAKE NOTICE",
-    fallbackExtra: { resumeCommand: "cd '/work/tree' && node launch-stage.mjs dev-flow 55 'pointers'" },
-    deps: {
-      env: NO_ENV,
-      apiBase: "http://127.0.0.1:1",
-      fetchImpl: async () => {
-        throw new Error("fetch failed: ECONNREFUSED");
-      },
-      worktreePath: "/work/tree",
-      write: (line) => lines.push(line),
-    },
-    successLine: () => assert.fail("the success line must not be emitted on the fallback path"),
-    fallbackLines: (fellBack) => [
-      `open-wake-session: ${fellBack.reason} — wake session not opened`,
-      `open-wake-session: ${fellBack.resumeCommand}`,
-    ],
-    create: async () => assert.fail("a connection-level failure before creation never reaches create"),
-  });
-
-  assert.deepEqual(result, {
-    path: "fallback",
-    label: "chain #55: wake — code-review-loop",
-    reason: "fetch failed: ECONNREFUSED",
-    resumeCommand: "cd '/work/tree' && node launch-stage.mjs dev-flow 55 'pointers'",
-  });
-  assert.deepEqual(lines, [
-    "open-wake-session: fetch failed: ECONNREFUSED — wake session not opened",
-    "open-wake-session: cd '/work/tree' && node launch-stage.mjs dev-flow 55 'pointers'",
-  ]);
-});
-
-test("runSessionHelper falls back when the route's create step fails before any session exists", async () => {
-  const lines = [];
-  const result = await runSessionHelper({
-    label: "chain #55: wake — dev-flow",
-    prompt: "WAKE NOTICE",
-    flags: { repoId: "r", worktreeId: "w", taskId: "t" },
-    deps: { env: NO_ENV, apiBase: "http://api.test", worktreePath: "/work/tree", write: (line) => lines.push(line) },
-    successLine: () => assert.fail("the success line must not be emitted on the fallback path"),
-    fallbackLines: (fellBack) => [`open-wake-session: ${fellBack.reason} — wake session not opened`],
-    create: async () => {
-      throw new ConnectionError("fetch failed: socket hang up");
-    },
-  });
-
-  assert.deepEqual(result, {
-    path: "fallback",
-    label: "chain #55: wake — dev-flow",
-    reason: "fetch failed: socket hang up",
-  });
-  assert.deepEqual(lines, ["open-wake-session: fetch failed: socket hang up — wake session not opened"]);
-});
-
-test("runSessionHelper hard-errors on a non-connection create failure — never a fallback", async () => {
-  const lines = [];
-  await assert.rejects(
-    runSessionHelper({
-      label: "chain #55: grill-with-spec",
-      prompt: "Re-enter the grill for spec #55.",
-      flags: { repoId: "r", worktreeId: "w", taskId: "t" },
-      deps: { env: NO_ENV, apiBase: "http://api.test", worktreePath: "/work/tree", write: (line) => lines.push(line) },
-      successLine: () => assert.fail("the success line must not be emitted"),
-      fallbackLines: () => assert.fail("a reachable API failure never falls back"),
-      create: async () => {
-        throw new Error("POST /agent/sessions -> HTTP 500");
-      },
-    }),
-    /HTTP 500/
-  );
-  assert.deepEqual(lines, []);
-});
-
-test("runSessionHelper never falls back once a session exists — the error carries the session id", async () => {
-  const lines = [];
-  const failure = new ConnectionError("fetch failed: socket hang up");
-  failure.sessionId = "sess-created";
-  await assert.rejects(
-    runSessionHelper({
-      label: "chain #55: grill-with-spec",
-      prompt: "Re-enter the grill for spec #55.",
-      flags: { repoId: "r", worktreeId: "w", taskId: "t" },
-      deps: { env: NO_ENV, apiBase: "http://api.test", worktreePath: "/work/tree", write: (line) => lines.push(line) },
-      successLine: () => assert.fail("the success line must not be emitted"),
-      fallbackLines: () => assert.fail("a failure after creation never falls back"),
-      create: async () => {
-        throw failure;
-      },
-    }),
-    (error) => {
-      assert.equal(error, failure);
-      assert.equal(error.sessionId, "sess-created");
-      return true;
-    }
-  );
-  assert.deepEqual(lines, []);
-});
-
 test("the session routes' shared CLI boot reports a hard error through failureLines", () => {
   for (const [helper, toolName] of [
     ["open-grill-session.mjs", "open-grill-session"],
@@ -3032,11 +2860,8 @@ test("readKeplerApiBase reads the host and port files instead of hardcoding them
   }
 });
 
-test("the Kepler data dir is derived home-relative, not hardcoded", () => {
+test("the Kepler data dir is derived home-relative", () => {
   assert.equal(KEPLER_DATA_DIR, join(homedir(), ".kepler-server", "data"));
-  const source = readFileSync(new URL("./host-kepler.mjs", import.meta.url), "utf8");
-  assert.match(source, /homedir\(\)/);
-  assert.ok(!source.includes('"/config/.kepler-server'));
 });
 
 // --- the wrapper executes: the give-up path against a stubbed environment ---

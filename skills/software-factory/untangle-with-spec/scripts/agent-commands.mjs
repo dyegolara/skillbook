@@ -4,12 +4,11 @@
  *
  * Plain ESM per ADR-0002, zero dependencies beyond Node. The launch helper
  * (`launch-stage.mjs`), the wake helper (`open-wake-session.mjs`) and the
- * contract generator import it directly: every Agent's binary, Kepler adapter
- * and argv build from here, and the model-id emission formats live beside the
- * table (ADR-0011). The grill helper (`open-grill-session.mjs`) resolves its
- * adapter through the launch helper's `keplerAdapterId` check with the slot's
- * Agent. The pin definition and its resolution stay in `env-defaults.mjs`
- * (ADR-0021); this module re-exports none of them.
+ * contract generator import it directly: every Agent's binary and argv build
+ * from here, and the model-id emission formats live beside the table
+ * (ADR-0011). A host keeps its own adapter ids in its own module. The pin
+ * definition and its resolution stay in `env-defaults.mjs` (ADR-0021); this
+ * module re-exports none of them.
  */
 
 /**
@@ -64,21 +63,19 @@ function flag(name, value, shape) {
 }
 
 /**
- * The agent→launch table: each row names the CLI binary, Kepler's adapter id,
- * the doc that verifies its flags, its model-id emission format (ADR-0011)
- * and builds the argv after the binary from the stage pins (`provider`,
- * `model`, `effort`, `pointers`). `modelIdFormat` is one of
- * `MODEL_ID_FORMATS`'s keys: `provider/model` for the agents whose `--model`
- * flag takes the canonical id, `bare` for those that take a bare model id.
- * `buildAgentCommand` applies the row's rule before `args` sees the model, so
- * a new agent extends this table with its format instead of adding a second
- * model representation. `buildAgentCommand` prepends the binary. Binaries
- * verified 2026-10-16 (ticket #161): `pi→pi`, `opencode→opencode` (v2),
- * `codex→codex`, `claude-code→claude`; and 2026-12-08 (ticket #259):
- * `grok-build→grok` (unified 2.x, ADR-0017), `copilot→copilot`, `hermes→hermes`.
- * Kepler adapterIds verified against the local `GET /agent/adapters` registry:
- * pi, opencode, codex, claude-code, grok, copilot (2026-12-08). `hermes` has
- * no adapter there, so its row carries none (ADR-0019).
+ * The agent→launch table: each row names the CLI binary, the doc that verifies
+ * its flags, its model-id emission format (ADR-0011) and builds the argv after
+ * the binary from the stage pins (`provider`, `model`, `effort`, `pointers`).
+ * `modelIdFormat` is one of `MODEL_ID_FORMATS`'s keys: `provider/model` for
+ * the agents whose `--model` flag takes the canonical id, `bare` for those
+ * that take a bare model id. `buildAgentCommand` applies the row's rule before
+ * `args` sees the model, so a new agent extends this table with its format
+ * instead of adding a second model representation. `buildAgentCommand`
+ * prepends the binary. Binaries verified 2026-10-16 (ticket #161): `pi→pi`,
+ * `opencode→opencode` (v2), `codex→codex`, `claude-code→claude`; and
+ * 2026-12-08 (ticket #259): `grok-build→grok` (unified 2.x, ADR-0017),
+ * `copilot→copilot`, `hermes→hermes`. Host adapter ids live in the host's own
+ * module; `hermes` has no adapter (ADR-0019).
  */
 export const AGENT_COMMANDS = {
   // Today's exact pinned shape: `pi --print --provider <p> --model <m>
@@ -88,7 +85,6 @@ export const AGENT_COMMANDS = {
   // Provider. A missing model or effort drops its flag.
   pi: {
     binary: "pi",
-    adapterId: "pi",
     docs: ["pi --help (pi 1.3.0)"],
     // ADR-0011: pi emits the canonical provider/model id.
     modelIdFormat: "provider/model",
@@ -121,7 +117,6 @@ export const AGENT_COMMANDS = {
   // passed.
   opencode: {
     binary: "opencode",
-    adapterId: "opencode",
     docs: ["https://opencode.ai/docs/cli/", "https://opencode.ai/docs/models/"],
     // ADR-0011: the model flag takes the `provider/model` id (see above).
     modelIdFormat: "provider/model",
@@ -144,7 +139,6 @@ export const AGENT_COMMANDS = {
   // and https://developers.openai.com/codex/config-reference.
   codex: {
     binary: "codex",
-    adapterId: "codex",
     docs: [
       "https://developers.openai.com/codex/cli/reference",
       "https://developers.openai.com/codex/config-reference",
@@ -168,7 +162,6 @@ export const AGENT_COMMANDS = {
   // Docs (2026-10-16): https://docs.claude.com/en/docs/claude-code/cli-reference.
   "claude-code": {
     binary: "claude",
-    adapterId: "claude-code",
     docs: ["https://docs.claude.com/en/docs/claude-code/cli-reference"],
     // ADR-0011: the model flag takes a bare model id or alias.
     modelIdFormat: "bare",
@@ -192,7 +185,6 @@ export const AGENT_COMMANDS = {
   // https://docs.grok.com/build/whats-new.
   "grok-build": {
     binary: "grok",
-    adapterId: "grok",
     docs: [
       "https://docs.x.ai/build/cli/headless-scripting",
       "https://docs.x.ai/build/cli/reference",
@@ -219,7 +211,6 @@ export const AGENT_COMMANDS = {
   // approval flag: permissions stay the operator's configuration.
   copilot: {
     binary: "copilot",
-    adapterId: "copilot",
     docs: ["https://docs.github.com/en/copilot/how-tos/copilot-cli", "copilot --help (GitHub Copilot CLI 1.0.122)"],
     // ADR-0011: the model flag takes a bare model id or alias.
     modelIdFormat: "bare",
@@ -241,9 +232,9 @@ export const AGENT_COMMANDS = {
   // flag because the Hermes docs document none, so a slot's present Effort
   // drops deliberately and the program runs at its own default effort: the
   // drop is neither a slot failure nor a step (ADR-0019 records the decision
-  // and its rejected alternatives). No Kepler adapter exists in the local
-  // registry, so this row carries no `adapterId` (ADR-0019): a grill or wake
-  // for this Provider fails the slot instead of inventing one.
+  // and its rejected alternatives). The host keeps no adapter id for this
+  // Agent (ADR-0019): a grill or wake for this Provider fails the slot instead
+  // of inventing one.
   hermes: {
     binary: "hermes",
     docs: ["https://github.com/NousResearch/hermes-agent"],
@@ -293,7 +284,7 @@ export function buildAgentCommand(agent, pin) {
   return buildArgvFromRow(AGENT_COMMANDS[agent], agent, pin, "print");
 }
 
-/** hc grill and wake argv: interactive agent with the prompt on the command line (ADR-0006). */
+/** Interactive agent argv: the prompt on the command line (ADR-0006). */
 export function buildAgentCommandInteractive(agent, pin) {
   return buildArgvFromRow(AGENT_COMMANDS[agent], agent, pin, "interactive");
 }
