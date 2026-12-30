@@ -4366,23 +4366,24 @@ exit 0`,
 });
 
 test("a usage-limit wait relaunch gets its own wraparound on exit 0 without a record", () => {
-  const { dir, log, env } = wraparoundStubEnvironment(
-    `if [ "$n" -eq 1 ]; then exit 0; fi
+  const { dir, log, env } = stubEnvironment({
+    logArgs: true,
+    piBody: `if [ "$n" -eq 1 ]; then exit 0; fi
 if [ "$n" -eq 2 ]; then
   echo "HTTP 429 rate limit exceeded"
   exit 1
 fi
 if [ "$n" -eq 3 ]; then exit 0; fi
 ${recordStageEndingShell()}
-exit 0`
-  );
+exit 0`,
+  });
   const worktree = join(dir, "worktree");
   mkdirSync(worktree, { recursive: true });
   try {
     const result = runWrapper("dev-flow", "55", "pointers", env, { workBegunSeconds: 60, worktree });
     assert.equal(result.status, 0, result.stderr);
     const logText = readFileSync(log, "utf8");
-    const piLines = logText.split("\n").filter((line) => line.startsWith("pi "));
+    const piLines = readPiLines(logText);
     assert.equal(piLines.length, 4, "the attempt, its wraparound, the wait relaunch, and the relaunch's own wraparound");
     assert.ok(piLines[1].includes(ENDED_WITHOUT_HANDOFF_NOTICE), piLines[1]);
     assert.ok(!piLines[2].includes(ENDED_WITHOUT_HANDOFF_NOTICE), piLines[2]);
