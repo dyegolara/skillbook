@@ -17,14 +17,24 @@ The software-factory chain starts and resumes here. It is the only interactive
 stage: every other stage runs headless and comes back when a finding cannot be
 resolved from the code, the task or the spec.
 
-**Model pin**: `opencode-go/glm-5.3`, effort max. Run this stage as a Kepler
-session — rich input and output are the point.
+**Model pin**: `opencode-go/glm-5.3`, effort max. Run this stage interactively
+in a place the host opens — rich input and output are the point.
 
 **Chain position**: `grill-with-spec → dev-flow → implement-spec →
 code-review-loop → (dev-flow | create-pr → babysit-pr | this skill)`. The full map is in
 [`../README.md`](../README.md).
 
 **Ponytail**: Ponytail is not used in this stage.
+
+## Where you run
+
+This stage runs in whatever environment the chain was started in, and the installed pack carries only this skill text and its scripts. Before the first launch, run the preflight from the shared worktree; it prints the detected environment and host, why it was chosen, how a person reaches the stage there, the filled Provider slots and Agent binaries, the packs the chain calls, the chain files folder, the issue tracker check, and the permissions table plus the Claude Code settings block:
+
+```bash
+node "<skill-dir>/scripts/preflight.mjs" [spec]
+```
+
+The long form — one section per environment, the pack install commands, the minimum variables and the permissions table — is the environment guide in the skillbook repo at `skills/software-factory/docs/environments.md`.
 
 ## Status place
 

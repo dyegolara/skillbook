@@ -62,10 +62,11 @@ opened it (ADR-0022).
 _Avoid_: session, terminal, tab
 
 **Multiplexer host**:
-The program that opens places for a chain: hc, Kepler, tmux, or none when
-the stage runs detached with a log. Each is one module behind the host
+The program that opens places for a chain, or none when the stage runs
+detached with a log. A multiplexer host is one module behind the host
 contract, and the helpers name none of them (ADR-0032). `SKILLBOOK_HOST`
-picks one; unset, the registry detects it.
+picks one; unset, the registry detects it. The environment guide covers each
+environment.
 _Avoid_: backend, driver; bare "host" (copilot-review-smart uses it for a
 different thing).
 
@@ -124,7 +125,7 @@ _Avoid_: model vendor, engine.
 The API key that authenticates one provider for one docker. The variable
 name lives in `PROVIDER_KEY_VARS` in
 `skills/software-factory/scripts/env-defaults.mjs`. The chain never sends
-the key to kepler-server or to a launched agent.
+the key to the host or to a launched agent.
 _Avoid_: api secret, key file.
 
 **Model id**:
@@ -232,10 +233,12 @@ _Avoid_: blocking finding, critical finding.
 
 **Loop pause**:
 The state of a chain while `grill-with-spec` waits on the user over
-decision-forcing findings. On hc, a decision-forcing route delivers the
-re-entry prompt into a live Agent grill place as a new turn, or frees a
-bare-shell grill holder and opens a new interactive grill with the same
-name. The chain resumes when grill-with-spec hands off to dev-flow.
+decision-forcing findings. A host that keeps places by name may deliver the
+re-entry prompt into a live Agent grill place as a new turn, or free a
+bare-shell grill holder and open a new interactive grill with the same name;
+on hosts where nobody may be attached, the pause also prints in the launching
+conversation with the finding, the handoff path and the exact resume command
+(ADR-0032). The chain resumes when grill-with-spec hands off to dev-flow.
 _Avoid_: loop stop, halt.
 
 **Fresh start**:
@@ -256,16 +259,19 @@ _Avoid_: resume, decision form.
 An unread session on the task, opened on the Agent of the Provider slot the
 stage was on when it gave up, carrying that stage's exact resume command. A
 notice on the task, not a stage: it pins no model or effort. The retry wrapper
-actuates it. On hc the wake starts that Agent interactively with the wake prompt
-on the argv (never print mode with an empty prompt) and stays open as a visible
-notice.
+actuates it. On a host with interactive places, the wake starts that Agent
+interactively with the wake prompt on the argv (never print mode with an empty
+prompt) and stays open as a visible notice; on hosts where nobody may be
+attached, it also prints in the launching conversation with the resume command
+(ADR-0032).
 _Avoid_: alert, notification (the wake is a session on the task, not a ping).
 
 **Finished place**:
 A place whose stage has ended and whose foreground is a bare shell with
-no agent and no running launch script. A host that keeps places by name (hc,
-tmux) may send `exit`, wait until the place is finished, and reuse its name
-for the next launch of that stage (ADR-0025, ADR-0032). An agent or running launch script is not a finished place.
+no agent and no running launch script. A host that keeps places by name may
+send `exit`, wait until the place is finished, and reuse its name for the next
+launch of that stage (ADR-0025, ADR-0032). An agent or running launch script is
+not a finished place.
 _Avoid_: stale tab, empty session.
 
 **Usage-limit wait**:

@@ -78,9 +78,9 @@
  *      weaken trust-boundary validation, data-loss handling, security, or
  *      accessibility.
  *  15. reviewer reuse (spec #349, ADR-0024): later code-review-loop rounds
- *      reuse the labeled reviewer place on hc and Kepler; handoff rules and
- *      code-review-loop prose document the ADR-0022 exception; forbidden
- *      running-conversation regressions stay enforced.
+ *      reuse the labeled reviewer place on hosts that keep places by name;
+ *      handoff rules and code-review-loop prose document the ADR-0022
+ *      exception; forbidden running-conversation regressions stay enforced.
  *  16. review convergence (spec #367, ADR-0024): round 1 reviews the whole
  *      branch; later rounds review the delta since the last reviewed HEAD and
  *      the findings ledger; follow-ups and the three-round stall rule stay in
@@ -88,11 +88,25 @@
  *  17. create-pr finish body (#356): every step-5 path that finishes the PR
  *      applies the written body with `gh pr edit … --body-file`; draft runs
  *      that edit before `gh pr ready`; the ready path must not skip the edit.
+ *  18. environment docs and host-name leaks (spec #444, ADR-0032): a
+ *      multiplexer name (hc, Kepler, tmux) appears only in its host module,
+ *      the registry, the guide/host notes under docs/**, tests, and historical
+ *      records outside the pack — never in a stage skill, the pack README,
+ *      GLOSSARY.md or a helper; every stage skill carries the same short
+ *      "## Where you run" section pointing to preflight.mjs; the environment
+ *      guide exists with one section per environment, the three pack install
+ *      commands, the minimum variables, detection order, tmux session/attach
+ *      names, the chain-files container note, and a permissions table and
+ *      Claude Code settings block matching permissions.mjs's renderers.
  */
-import { existsSync, readFileSync } from "node:fs";
-import { dirname, join, resolve } from "node:path";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { parseFrontmatter } from "./verify-pstack.mjs";
+import {
+  renderClaudeCodeSettings,
+  renderPermissionsTable,
+} from "../skills/software-factory/scripts/permissions.mjs";
 
 const DESCRIPTION_LIMIT = 1024;
 
@@ -148,6 +162,8 @@ export const PACKAGED_HELPERS = [
 ];
 const ADR_FILE = "docs/adr/0006-chain-skills-cross-model-handoffs.md";
 const PACK_README_FILE = "skills/software-factory/README.md";
+const GLOSSARY_FILE = "GLOSSARY.md";
+export const ENVIRONMENT_GUIDE_FILE = "skills/software-factory/docs/environments.md";
 // The grill stage is not a launch stage (LAUNCH_STAGES omits it), yet ADR-0006
 // documents its pin row and the pack README's chain map repeats it; the
 // expected pin-row set for both surfaces is this row plus the map.
@@ -513,6 +529,9 @@ export function verifySoftwareFactoryPack(packDir) {
   checkShortcutDebtProse(problems, packDir);
   checkCreatePrHandoff(problems, packDir);
   checkCreatePrFinishBody(problems, packDir);
+  checkMultiplexerNames(problems, packDir, repoRoot);
+  checkWhereYouRun(problems, packDir);
+  checkEnvironmentGuide(problems, repoRoot);
 
   if (!existsSync(join(packDir, "README.md"))) {
     problems.push(`${PACK_README_FILE}: missing`);
@@ -1590,6 +1609,227 @@ function checkCreatePrFinishBody(problems, packDir) {
   if (!/--body-file/.test(noPrBullet) || !/gh pr create/.test(noPrBullet)) {
     problems.push(
       `${label}: no-open-PR finish path omits gh pr create … --body-file`
+    );
+  }
+}
+
+const MULTIPLEXER_NAME = /\b(?:hc|kepler|tmux)\b/i;
+const MULTIPLEXER_HOST_FILES = new Set([
+  "host-hc.mjs",
+  "host-kepler.mjs",
+  "host-tmux.mjs",
+  "kepler-ws-place-text.mjs",
+  "host-registry.mjs",
+]);
+
+const WHERE_YOU_RUN_HEADING = "Where you run";
+const WHERE_YOU_RUN_REQUIRED = [
+  "preflight.mjs",
+  'node "<skill-dir>/scripts/preflight.mjs" [spec]',
+  "installed pack",
+  "skills/software-factory/docs/environments.md",
+];
+
+const GUIDE_ENVIRONMENTS = [
+  "hc on a dev-server",
+  "Kepler",
+  "tmux only",
+  "No multiplexer (CI or a cloud container)",
+];
+const GUIDE_ENVIRONMENT_PARTS = [
+  "### Starting the chain",
+  "### Seeing the stages",
+  "### Answering a pause",
+  "### What does not exist there",
+];
+const GUIDE_INSTALL_COMMANDS = [
+  "npx skills@latest add dyegolara/skillbook -g -a <agent> -s '*' -y",
+  "npx skills@latest add mattpocock/skills -g -a <agent> -s '*' -y",
+  "npx skills@latest add caldoai/skills -g -a <agent> -s '*' -y",
+];
+const GUIDE_REQUIRED_PHRASES = [
+  "-g -a <agent> -s '*' -y",
+  "DEV_ENV_PROVIDER",
+  "DEV_ENV_MODEL_<STAGE>",
+  "DEV_ENV_PROVIDER_FALLBACK_1",
+  "no default Provider",
+  'node "<skill-dir>/scripts/preflight.mjs" [spec]',
+  "SKILLBOOK_HOST",
+  "hc when its terminal variable names a live terminal",
+  "tmux when the process runs inside a tmux session",
+  "Kepler when its data directory is readable",
+  "tmux when only the binary is on PATH",
+  "skillbook-chain-<spec>",
+  "tmux attach -t skillbook-chain-<spec>",
+  ".scratch/software-factory/",
+  "one module",
+  "one registry entry",
+  "conformance test",
+  "renderPermissionsTable()",
+  "renderClaudeCodeSettings()",
+];
+
+function walkFiles(dir, visit) {
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    if (entry.name === "node_modules") continue;
+    const full = join(dir, entry.name);
+    if (entry.isDirectory()) walkFiles(full, visit);
+    else visit(full, entry.name);
+  }
+}
+
+function multiplexerScanFiles(packDir, repoRoot) {
+  const files = [];
+  const add = (full) => {
+    const rel = relative(repoRoot, full).replace(/\\/g, "/");
+    files.push({ path: full, label: rel });
+  };
+  walkFiles(packDir, (full, name) => {
+    if (name === "SKILL.md") {
+      add(full);
+      return;
+    }
+    const relFromPack = relative(packDir, full).replace(/\\/g, "/");
+    if (relFromPack === "README.md") {
+      add(full);
+      return;
+    }
+    if (!name.endsWith(".mjs") || name.endsWith(".test.mjs")) return;
+    if (!relFromPack.split("/").includes("scripts")) return;
+    if (MULTIPLEXER_HOST_FILES.has(name)) return;
+    add(full);
+  });
+  const glossary = join(repoRoot, GLOSSARY_FILE);
+  if (existsSync(glossary)) add(glossary);
+  return files;
+}
+
+/**
+ * Host names live only in the host modules, the registry, the guide/host
+ * notes (docs/**), tests, and historical records outside the pack. A stage
+ * skill, pack README, GLOSSARY or helper naming one is the coupling regression
+ * ADR-0032 guards.
+ */
+function checkMultiplexerNames(problems, packDir, repoRoot) {
+  for (const file of multiplexerScanFiles(packDir, repoRoot)) {
+    const text = readFileSync(file.path, "utf8");
+    const match = MULTIPLEXER_NAME.exec(text);
+    if (match !== null) {
+      problems.push(
+        `${file.label}: names a multiplexer host ("${match[0]}") outside its host module, the registry, the guide and the tests`
+      );
+    }
+  }
+}
+
+function whereYouRunSection(text) {
+  const lines = text.split("\n");
+  const start = lines.findIndex((line) => line.trim() === `## ${WHERE_YOU_RUN_HEADING}`);
+  if (start === -1) return null;
+  const section = [lines[start]];
+  for (let i = start + 1; i < lines.length; i += 1) {
+    if (/^#{1,2}\s/.test(lines[i])) break;
+    section.push(lines[i]);
+  }
+  return section.join("\n").replace(/\s+$/, "");
+}
+
+function checkWhereYouRun(problems, packDir) {
+  const sections = new Map();
+  for (const skill of CHAIN_SKILLS) {
+    const label = `skills/software-factory/${skill.name}/SKILL.md`;
+    const file = join(packDir, skill.name, "SKILL.md");
+    if (!existsSync(file)) continue;
+    const section = whereYouRunSection(readFileSync(file, "utf8"));
+    if (section === null) {
+      problems.push(`${label}: missing the "## ${WHERE_YOU_RUN_HEADING}" section`);
+      continue;
+    }
+    sections.set(label, section);
+    const normalized = section.replace(/\s+/g, " ");
+    for (const phrase of WHERE_YOU_RUN_REQUIRED) {
+      if (!normalized.includes(phrase.replace(/\s+/g, " "))) {
+        problems.push(`${label}: "## ${WHERE_YOU_RUN_HEADING}" section omits "${phrase}"`);
+      }
+    }
+  }
+  if (sections.size !== CHAIN_SKILLS.length) return;
+  const [[firstLabel, firstSection], ...rest] = [...sections.entries()];
+  for (const [label, section] of rest) {
+    if (firstSection !== section) {
+      problems.push(`${firstLabel}: "## ${WHERE_YOU_RUN_HEADING}" section differs from ${label}`);
+    }
+  }
+}
+
+function levelTwoSection(text, heading) {
+  const lines = text.split("\n");
+  const start = lines.findIndex((line) => line.trim() === `## ${heading}`);
+  if (start === -1) return null;
+  const body = [];
+  for (let i = start + 1; i < lines.length; i += 1) {
+    if (/^#{1,2}\s/.test(lines[i])) break;
+    body.push(lines[i]);
+  }
+  return body.join("\n");
+}
+
+function checkEnvironmentGuide(problems, repoRoot) {
+  const path = join(repoRoot, ENVIRONMENT_GUIDE_FILE);
+  if (!existsSync(path)) {
+    problems.push(`${ENVIRONMENT_GUIDE_FILE}: missing`);
+    return;
+  }
+  const text = readFileSync(path, "utf8");
+  for (const heading of GUIDE_ENVIRONMENTS) {
+    const section = levelTwoSection(text, heading);
+    if (section === null) {
+      problems.push(`${ENVIRONMENT_GUIDE_FILE}: environment guide omits the "${heading}" section`);
+      continue;
+    }
+    for (const part of GUIDE_ENVIRONMENT_PARTS) {
+      if (!section.split("\n").some((line) => line.trim() === part)) {
+        problems.push(`${ENVIRONMENT_GUIDE_FILE}: "${heading}" section omits "${part}"`);
+      }
+    }
+  }
+  const normalizedText = text.replace(/\s+/g, " ");
+  const addingHost = levelTwoSection(text, "Adding a host");
+  if (addingHost === null) {
+    problems.push(`${ENVIRONMENT_GUIDE_FILE}: environment guide omits the "Adding a host" section`);
+  } else {
+    const normalizedHost = addingHost.replace(/\s+/g, " ");
+    for (const phrase of ["one module", "one registry entry", "conformance test"]) {
+      if (!normalizedHost.includes(phrase)) {
+        problems.push(`${ENVIRONMENT_GUIDE_FILE}: "Adding a host" section omits "${phrase}"`);
+      }
+    }
+  }
+  for (const command of GUIDE_INSTALL_COMMANDS) {
+    if (!text.includes(command)) {
+      problems.push(
+        `${ENVIRONMENT_GUIDE_FILE}: environment guide omits the install command "${command}"`
+      );
+    }
+  }
+  for (const phrase of GUIDE_REQUIRED_PHRASES) {
+    if (!normalizedText.toLowerCase().includes(phrase.replace(/\s+/g, " ").toLowerCase())) {
+      problems.push(`${ENVIRONMENT_GUIDE_FILE}: environment guide omits "${phrase}"`);
+    }
+  }
+  if (!/ephemeral container/i.test(text) || !/\bpushed\b/i.test(text)) {
+    problems.push(`${ENVIRONMENT_GUIDE_FILE}: environment guide omits the ephemeral-container statement`);
+  }
+  const expectedTable = renderPermissionsTable();
+  if (!text.includes(expectedTable)) {
+    problems.push(
+      `${ENVIRONMENT_GUIDE_FILE}: environment guide permissions table does not match renderPermissionsTable() in skills/software-factory/scripts/permissions.mjs`
+    );
+  }
+  const expectedSettings = `\`\`\`json\n${renderClaudeCodeSettings()}\n\`\`\``;
+  if (!text.includes(expectedSettings)) {
+    problems.push(
+      `${ENVIRONMENT_GUIDE_FILE}: environment guide Claude Code settings block does not match renderClaudeCodeSettings() in skills/software-factory/scripts/permissions.mjs`
     );
   }
 }
