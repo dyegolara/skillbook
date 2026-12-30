@@ -27,6 +27,9 @@ export const STAGE_ENDING_ENV = Object.freeze({
   worktree: "SKILLBOOK_CHAIN_WORKTREE",
 });
 
+/** The three ending values a stage ending record may carry. */
+export const STAGE_ENDINGS = Object.freeze(["next-stage", "pause", "done"]);
+
 /** The stage ending record's path relative to the shared worktree. */
 export function stageEndingRelPath(spec) {
   return chainFilesRelPath(`stage-ending-${specNumber(spec)}.json`);
@@ -72,22 +75,25 @@ export function stageEndingEnvironment(identity) {
 /**
  * Write the stage ending record for one attempt identity
  * `{ worktreePath, spec, stage, attempt }`. `ending` names the helper route
- * that ended the stage: `next-stage`, `pause`, or `done`.
+ * that ended the stage and must be one of `STAGE_ENDINGS`.
  */
-export function writeStageEnding(identity, { ending = "next-stage", ...details } = {}) {
+export function writeStageEnding(identity, { ending, ...details } = {}) {
   const { worktreePath, spec, stage, attempt } = identity ?? {};
   if (!worktreePath || !spec || !stage || !attempt) {
     throw new Error("writeStageEnding requires worktreePath, spec, stage and attempt");
   }
+  if (!STAGE_ENDINGS.includes(ending)) {
+    throw new Error(`writeStageEnding requires ending to be one of: ${STAGE_ENDINGS.join(", ")}`);
+  }
   const number = specNumber(spec);
   const path = stageEndingPath(worktreePath, number);
   const body = {
+    ...details,
     spec: String(number),
     stage: String(stage),
     attempt: String(attempt),
-    ending: String(ending),
+    ending,
     at: new Date().toISOString(),
-    ...details,
   };
   mkdirSync(dirname(path), { recursive: true });
   writeFileSync(path, `${JSON.stringify(body, null, 2)}\n`, "utf8");
@@ -98,7 +104,7 @@ export function writeStageEnding(identity, { ending = "next-stage", ...details }
  * Write the stage ending for the running attempt read from `env`. A helper
  * run outside a launched stage has no attempt identity and writes no record.
  */
-export function writeStageEndingForEnv({ env = process.env, worktreePath, ending = "next-stage", ...details } = {}) {
+export function writeStageEndingForEnv({ env = process.env, worktreePath, ending, ...details } = {}) {
   const identity = attemptIdentityFromEnv(env);
   if (!identity) return null;
   const target = identity.worktreePath ?? worktreePath;
@@ -106,7 +112,7 @@ export function writeStageEndingForEnv({ env = process.env, worktreePath, ending
   return writeStageEnding({ ...identity, worktreePath: target }, { ending, ...details });
 }
 
-/** Whether the record on disk belongs to this exact attempt identity. */
+/** Whether the record on disk belongs to this exact attempt identity and carries a valid ending. */
 export function hasStageEnding(identity) {
   const { worktreePath, spec, stage, attempt } = identity ?? {};
   let body;
@@ -120,7 +126,8 @@ export function hasStageEnding(identity) {
     typeof body === "object" &&
     String(body.spec) === String(spec) &&
     body.stage === stage &&
-    body.attempt === attempt
+    body.attempt === attempt &&
+    STAGE_ENDINGS.includes(body.ending)
   );
 }
 
