@@ -386,7 +386,10 @@ describe("mux integration", { concurrency: 1 }, () => {
       t.after(() => rmSync(root, { recursive: true, force: true }));
       // Before any launch: without a HOME here, the stage would read the login home.
       assert.ok(host !== "none" || env.HOME, "the no-host stage env carries a HOME");
-      writeExecutable(join(bin, "grok"), `#!/bin/sh\nenv > '${dumps}'/$$\nexit 1\n`);
+      writeExecutable(
+        join(bin, "grok"),
+        `#!/bin/sh\nenv > '${operator.root}'/dump.$$\nmv '${operator.root}'/dump.$$ '${dumps}'/$$\nexit 1\n`
+      );
 
       const observer = await startFlowHost(host, { env });
       // The give-up path writes its stalled marker in the worktree.
