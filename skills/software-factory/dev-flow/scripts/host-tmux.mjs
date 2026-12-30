@@ -17,7 +17,7 @@ import {
   preparePlaceName,
   sleep,
 } from "./host-place.mjs";
-import { pathsMatch, personPauseLines, runCommand } from "./host-shared.mjs";
+import { HOST_ENV_VAR, pathsMatch, personPauseLines, runCommand } from "./host-shared.mjs";
 
 const WINDOW_FORMAT =
   "#{window_id}|#{session_name}|#{window_name}|#{@skillbook_label}|#{@skillbook_worktree}|#{pane_id}|#{pane_pid}|#{pane_current_command}|#{pane_tty}";
@@ -191,12 +191,11 @@ async function placeFromRow(row, deps = {}) {
   };
 }
 
-const HOST_ENV = "SKILLBOOK_HOST";
 const HOST_NAME = "tmux";
 
 async function createTmuxWindow({ sessionName, windowName, worktreePath, deps = {} }) {
   const format = "#{window_id}|#{pane_id}";
-  const hostEnv = ["-e", `${HOST_ENV}=${HOST_NAME}`];
+  const hostEnv = ["-e", `${HOST_ENV_VAR}=${HOST_NAME}`];
   const windowArgs = ["-n", windowName, "-c", worktreePath, ...hostEnv, "-P", "-F", format, "--", "bash"];
   const inSession = insideSession(deps);
   const sessionExists = inSession || (await listSessions(deps)).includes(sessionName);
@@ -350,7 +349,7 @@ async function listTmuxPlaces({ worktreePath, deps = {} }) {
 
 /** The environment a command inside a tmux window uses to select tmux. */
 function tmuxPlaceEnv() {
-  return { [HOST_ENV]: HOST_NAME };
+  return { [HOST_ENV_VAR]: HOST_NAME };
 }
 
 async function openTmuxNotice({ kind, spec, stage, label, prompt, agent, env, worktreePath, deps = {} }) {

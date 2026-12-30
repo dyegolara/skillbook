@@ -29,7 +29,7 @@ import {
 } from "./kepler-ids.mjs";
 import { readTerminalPlaceText } from "./kepler-ws-place-text.mjs";
 import { failedStagesFromPlaces } from "./host-place.mjs";
-import { keepFinishedPlaceName } from "./host-shared.mjs";
+import { HOST_ENV_VAR, keepFinishedPlaceName } from "./host-shared.mjs";
 
 /**
  * The one no-Kepler-adapter error code: the grill's route reads it to take
@@ -450,9 +450,9 @@ export const host = Object.freeze({
   operateGuidance: () => "Run launch, status, grill and wake helpers from the shared worktree; stages open as Kepler terminals or sessions on the task, and the status place refreshes every 30 seconds.",
   placeEnv: ({ env = process.env, deps = {} } = {}) => {
     try {
-      return { SKILLBOOK_HOST: "kepler", [KEPLER_API_BASE_ENV]: keplerApiBaseFor({ ...deps, env }) };
+      return { [HOST_ENV_VAR]: "kepler", [KEPLER_API_BASE_ENV]: keplerApiBaseFor({ ...deps, env }) };
     } catch {
-      return { SKILLBOOK_HOST: "kepler" };
+      return { [HOST_ENV_VAR]: "kepler" };
     }
   },
   resultLine: keplerResultLine,

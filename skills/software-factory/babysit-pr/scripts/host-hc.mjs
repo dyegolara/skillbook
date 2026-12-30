@@ -13,7 +13,7 @@ import {
   preparePlaceName,
   recordStalledPlace,
 } from "./host-place.mjs";
-import { pathsMatch, runCommand } from "./host-shared.mjs";
+import { HOST_ENV_VAR, pathsMatch, runCommand } from "./host-shared.mjs";
 
 export const MISSING_SPACE_LINE = "launch-stage: hosting terminal has no herdr.space label";
 export const HC_FREE_WAIT_MS = 10_000;
@@ -81,7 +81,7 @@ async function listHcPlaces({ worktreePath, deps = {} }) {
 
 /** The environment a command inside an hc place uses to select and reach hc. */
 function hcPlaceEnv({ env = process.env } = {}) {
-  const placeEnv = { SKILLBOOK_HOST: "hc" };
+  const placeEnv = { [HOST_ENV_VAR]: "hc" };
   for (const name of ["HC_TERMINAL_ID", "HC_SOCKET", "HC_SESSION", "HC_SCOPE", "HC_TERMINAL_SOCKET"]) {
     if (env?.[name] !== undefined) placeEnv[name] = env[name];
   }
