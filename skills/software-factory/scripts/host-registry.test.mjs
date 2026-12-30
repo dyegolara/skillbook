@@ -7,6 +7,7 @@ import {
   hostByName,
   resolveHost,
 } from "./host-registry.mjs";
+import { host as keplerHost } from "./host-kepler.mjs";
 
 const HC_LIVE = {
   env: { SKILLBOOK_HOST: "hc", HC_TERMINAL_ID: "t-host" },
@@ -61,7 +62,7 @@ test("host contract conformance: the registry lists hosts in detection order and
       assert.equal(typeof guidance, "string", `${host.name} ${operation} returns a string`);
       assert.ok(guidance.trim() !== "", `${host.name} ${operation} is not empty`);
     }
-    const lines = host.resultLine("launch-stage", { path: "unknown", label: "chain #1: dev-flow" });
+    const lines = host.resultLine("launch-stage", { kind: "unknown", label: "chain #1: dev-flow" });
     assert.ok(lines === null || Array.isArray(lines), `${host.name} resultLine returns a line list`);
     const pause = host.pauseLines({
       kind: "grill",
@@ -87,7 +88,7 @@ test("host contract conformance: the registry lists hosts in detection order and
   }
 });
 
-test("SKILLBOOK_HOST picks the host and wins over detection and injected Kepler seams", async () => {
+test("SKILLBOOK_HOST picks the host and wins over detection", async () => {
   const hc = await chooseHost({
     ...HC_LIVE,
     keplerReadable: async () => true,
@@ -289,15 +290,22 @@ test("hc and Kepler supply no new pause lines; tmux and none do", async () => {
   }
 });
 
-test("injected test seams keep precedence: deps.host first, then Kepler deps", async () => {
+test("deps.host injection wins over SKILLBOOK_HOST and detection; Kepler deps alone do not override detection", async () => {
   const injected = { name: "injected" };
   assert.equal(await chooseHost({ host: injected, env: { SKILLBOOK_HOST: "none" } }), injected);
-  const kepler = await chooseHost({
+  const explicitKepler = await chooseHost({
+    env: { HC_TERMINAL_ID: "t-host" },
+    hcRunner: async () => ({ status: 0, stdout: "{}" }),
+    apiBase: "http://api.test",
+    host: keplerHost,
+  });
+  assert.equal(explicitKepler.name, "kepler");
+  const detected = await chooseHost({
     env: { HC_TERMINAL_ID: "t-host" },
     hcRunner: async () => ({ status: 0, stdout: "{}" }),
     apiBase: "http://api.test",
   });
-  assert.equal(kepler.name, "kepler");
+  assert.equal(detected.name, "hc");
 });
 
 test("hosts whose places have no name to free share the no-op freeFinishedPlaceName", async () => {

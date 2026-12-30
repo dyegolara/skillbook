@@ -155,8 +155,10 @@ that slot and names the model and the Provider.
   after that stays on its Provider for 5 attempts with exponential backoff (a
   ~10-minute window). On the last failure it leaves a loud FAILED marker in
   the place text (Provider, launch error, stage, spec, the exact resume
-  command) and actuates a wake on that slot's Agent — a notice on the task or
-  an interactive place carrying that resume command. A launch that never
+  command) and actuates a wake on that slot's Agent — an interactive notice
+  place on a host that has one, or a printed pause in the launching
+  conversation carrying that resume command where a person cannot reach the
+  place. A launch that never
   executes is caught by the helper's post-injection check, which confirms the
   wrapper started after injection and recovers. A connection-level failure
   before a place exists takes the host's own fallback and reports which path

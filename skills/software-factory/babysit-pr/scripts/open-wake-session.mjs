@@ -16,7 +16,7 @@ import { GIVE_UP_ROUTES, stageLabel } from "./chain-wrapper.mjs";
 import { AGENTS } from "./agent-commands.mjs";
 import { stageKey } from "./env-defaults.mjs";
 import { chooseHost } from "./host-registry.mjs";
-import { emitPauseLines, extractHandoffPath, parseHandoffFlag, runSessionCli } from "./host-shared.mjs";
+import { emitPauseLines, extractHandoffPath, parseHandoffFlag, runCli } from "./host-shared.mjs";
 
 /** The session label: the chain spec plus the failed stage, not another stage's name. */
 export function wakeLabel(spec, stage) {
@@ -130,21 +130,20 @@ export async function openWakeSession({ stage, spec, resumeCommand, agent, route
     env,
     deps: { ...deps, write, worktreePath, stallResumeCommand: resumeCommand },
   });
-  const fallback = result?.path === "fallback" ? { ...result, resumeCommand: result.resumeCommand ?? resumeCommand } : null;
-  const pauseLines =
-    (await host.pauseLines({
-      kind: "wake",
-      spec,
-      stage,
-      label: result?.label ?? label,
-      failure,
-      prompt,
-      handoffPath,
-      resumeCommand: fallback?.resumeCommand ?? resumeCommand,
-      reason: result?.path === "fallback" ? result.reason : undefined,
-      worktreePath,
-      env,
-    })) ?? [];
+  const fallback = result.kind === "fallback" ? { ...result, resumeCommand: result.resumeCommand ?? resumeCommand } : null;
+  const pauseLines = await host.pauseLines({
+    kind: "wake",
+    spec,
+    stage,
+    label: result.label ?? label,
+    failure,
+    prompt,
+    handoffPath,
+    resumeCommand: fallback?.resumeCommand ?? resumeCommand,
+    reason: result.kind === "fallback" ? result.reason : undefined,
+    worktreePath,
+    env,
+  });
   if (fallback) {
     emitPauseLines({
       write,
@@ -156,7 +155,7 @@ export async function openWakeSession({ stage, spec, resumeCommand, agent, route
     });
     return fallback;
   }
-  for (const line of host.resultLine("open-wake-session", result) ?? []) write(line);
+  for (const line of host.resultLine("open-wake-session", result)) write(line);
   for (const line of pauseLines) write(line);
   return result;
 }
@@ -188,4 +187,4 @@ export async function main(argv = process.argv.slice(2), deps = {}) {
   });
 }
 
-runSessionCli({ toolName: "open-wake-session", moduleUrl: import.meta.url, main });
+runCli({ toolName: "open-wake-session", moduleUrl: import.meta.url, main });

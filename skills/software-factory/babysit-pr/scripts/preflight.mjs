@@ -24,18 +24,17 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
-  realpathSync,
   rmdirSync,
   rmSync,
   statSync,
 } from "node:fs";
 import { homedir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
 import { AGENT_COMMANDS } from "./agent-commands.mjs";
 import { chainFilesDir } from "./chain-files.mjs";
 import { DEFAULTS, resolveProviderSlots } from "./env-defaults.mjs";
 import { resolveHost } from "./host-registry.mjs";
+import { runCli } from "./host-shared.mjs";
 import {
   STAGE_PERMISSIONS,
   renderClaudeCodeSettings,
@@ -302,9 +301,8 @@ export async function runPreflight({ spec, deps = {} } = {}) {
   let operate = reach;
   if (hostSelection) {
     const context = { spec, env, deps, worktreePath };
-    reach = (await hostSelection.host.reachGuidance?.(context)) ?? "The host supplied no reach guidance.";
-    operate =
-      (await hostSelection.host.operateGuidance?.(context)) ?? "The host supplied no operation guidance.";
+    reach = await hostSelection.host.reachGuidance(context);
+    operate = await hostSelection.host.operateGuidance(context);
   }
   for (const issue of binaryIssues.values()) {
     missing.push(
@@ -382,12 +380,4 @@ export async function main(argv = process.argv.slice(2), deps = {}) {
   return result;
 }
 
-if (
-  process.argv[1] &&
-  realpathSync(fileURLToPath(import.meta.url)) === realpathSync(process.argv[1])
-) {
-  main().catch((error) => {
-    console.error(`preflight: ${error.message}`);
-    process.exitCode = 1;
-  });
-}
+runCli({ toolName: "preflight", moduleUrl: import.meta.url, main });

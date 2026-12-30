@@ -13,36 +13,29 @@
  *   node skills/software-factory/scripts/open-grill-session.mjs <spec> '<re-entry prompt>'
  */
 import { fileURLToPath } from "node:url";
-import { runPinEnvironment, shellQuote, stageLabel } from "./chain-wrapper.mjs";
+import {
+  pinEnvironmentAssignments,
+  resumeCommandPrefix,
+  runPinEnvironment,
+  shellQuote,
+  stageLabel,
+} from "./chain-wrapper.mjs";
 import { chooseHost } from "./host-registry.mjs";
-import { emitPauseLines, extractHandoffPath, parseHandoffFlag, runSessionCli } from "./host-shared.mjs";
+import { emitPauseLines, extractHandoffPath, parseHandoffFlag, runCli } from "./host-shared.mjs";
+
+const GRILL_HELPER_PATH = fileURLToPath(new URL("./open-grill-session.mjs", import.meta.url));
 
 /** Handoff path embedded in a decision-forcing re-entry prompt, if present. */
 export function extractGrillHandoffPath(prompt) {
   return extractHandoffPath(prompt) ?? undefined;
 }
 
-/** The allowlisted run pins as one `NAME='value'` assignment string. */
-function pinAssignments(pins) {
-  return Object.entries(pins)
-    .map(([name, value]) => `${name}=${shellQuote(value)}`)
-    .join(" ");
-}
-
-/** The resume-command prefix: worktree, run-pin exports and this helper. */
-function resumeCommandPrefix({ worktreePath, env = process.env }) {
-  const assignments = pinAssignments(runPinEnvironment(env));
-  const script = fileURLToPath(new URL("./open-grill-session.mjs", import.meta.url));
-  return (
-    `cd ${shellQuote(worktreePath)} && ` +
-    `${assignments ? `export ${assignments} && ` : ""}` +
-    `node ${shellQuote(script)}`
-  );
-}
-
 /** The exact resume command for a paused grill: this helper, prompt, pins and worktree. */
 export function buildGrillResumeCommand({ spec, prompt, worktreePath, env = process.env }) {
-  return `${resumeCommandPrefix({ worktreePath, env })} ${spec} ${shellQuote(prompt)}`;
+  return (
+    `${resumeCommandPrefix({ worktreePath, env, scriptPath: GRILL_HELPER_PATH })} ` +
+    `${spec} ${shellQuote(prompt)}`
+  );
 }
 
 /** Stall-marker fields for a grill name collision during launch. */
@@ -57,7 +50,7 @@ export function grillStallMarkerDeps({ spec, prompt, worktreePath, env = process
   if (handoffPath) return { stallHandoffPath: handoffPath };
   return {
     stallResumeCommand:
-      `${resumeCommandPrefix({ worktreePath, env })} ` +
+      `${resumeCommandPrefix({ worktreePath, env, scriptPath: GRILL_HELPER_PATH })} ` +
       `${spec} '<re-entry prompt from the stalled code-review-loop output>'`,
   };
 }
@@ -65,7 +58,7 @@ export function grillStallMarkerDeps({ spec, prompt, worktreePath, env = process
 /** Add only the allowlisted, non-secret run pins to a grill re-entry prompt. */
 export function withRunPinContext(prompt, env = process.env) {
   const pins = runPinEnvironment(env);
-  const assignments = pinAssignments(pins);
+  const assignments = pinEnvironmentAssignments(env);
   return (
     `${prompt}\n\n` +
     "Run pin configuration for this chain (empty values intentionally select shared defaults):\n" +
@@ -118,20 +111,19 @@ export async function openGrillSession({ spec, prompt, flags, deps = {} }) {
       ...grillStallMarkerDeps({ spec, prompt: reEntryPrompt, worktreePath, env: deps.env, deps }),
     },
   });
-  const pauseLines =
-    (await host.pauseLines({
-      kind: "grill",
-      spec,
-      stage: "grill-with-spec",
-      label: result?.label ?? label,
-      finding: prompt,
-      handoffPath,
-      resumeCommand,
-      reason: result?.path === "pause" ? result.reason : undefined,
-      worktreePath,
-      env,
-    })) ?? [];
-  if (result?.path === "pause") {
+  const pauseLines = await host.pauseLines({
+    kind: "grill",
+    spec,
+    stage: "grill-with-spec",
+    label: result.label ?? label,
+    finding: prompt,
+    handoffPath,
+    resumeCommand,
+    reason: result.kind === "pause" ? result.reason : undefined,
+    worktreePath,
+    env,
+  });
+  if (result.kind === "pause") {
     emitPauseLines({
       write,
       pauseLines,
@@ -142,7 +134,7 @@ export async function openGrillSession({ spec, prompt, flags, deps = {} }) {
       }),
     });
   } else {
-    for (const line of host.resultLine("open-grill-session", result) ?? []) write(line);
+    for (const line of host.resultLine("open-grill-session", result)) write(line);
     for (const line of pauseLines) write(line);
   }
   return result;
@@ -156,4 +148,4 @@ export async function main(argv = process.argv.slice(2), deps = {}) {
   return openGrillSession({ spec, prompt, flags: argv.slice(2), deps });
 }
 
-runSessionCli({ toolName: "open-grill-session", moduleUrl: import.meta.url, main });
+runCli({ toolName: "open-grill-session", moduleUrl: import.meta.url, main });

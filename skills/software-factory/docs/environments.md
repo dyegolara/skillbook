@@ -62,7 +62,9 @@ starts no Agent.
 usable in the process is a hard error before any launch. With `SKILLBOOK_HOST`
 unset, the detection order is: hc when its terminal variable names a live
 terminal; tmux when the process runs inside a tmux session; Kepler when its
-data directory is readable; tmux when only the binary is on PATH; none.
+data directory is readable; tmux when only the binary is on PATH; none. The
+registry's `resolveHost(deps)` also accepts a caller-injected host in
+`deps.host` for tests and flow observers; it is not an environment setting.
 
 ### Chain files
 
@@ -221,8 +223,8 @@ finished place's name, open an interactive Agent, say how a person reaches a
 place and how to operate there, supply the place environment, its own result
 line, and any person-pause lines). The registry adds the host to detection
 order; the host's own ids, vocabulary and words stay inside its module and its
-`<name>-*` support modules. The verifier derives the host names and packaged
-host modules from the registry imports. A host name outside its own module and
+`<name>-*` support modules. The verifier derives the host names, packaged host
+modules and their `<name>-*` support modules from the registry imports. A host name outside its own module and
 support modules, the registry, this guide/host notes and the tests fails the
 verifier. The conformance test runs against every registered host; a new host
 must pass it, the contract flows, and the tmux-style real-program checks where

@@ -161,8 +161,8 @@ three-round stall rule above are handled in this stage — they do not route to
   ships the verified branch.
 - **Decision-forcing findings** — the fix is not obvious, or the needed
   decision cannot be derived from the code, the task or the spec. Route to
-  `grill-with-spec`, which opens the grilling conversation on the task and
-  pauses the chain on the maintainer. Classify conservatively: if the resolution
+  `grill-with-spec`, which opens the grilling conversation and pauses the
+  chain on the maintainer. Classify conservatively: if the resolution
   would overturn a decision the user already made, it is decision-forcing.
   A finding is decision-forcing also when the fix would change one of the
   project's commitments — what the project *is* or *promises* — instead of
@@ -208,25 +208,30 @@ It points at the review report, the spec issue, the tickets and the PR.
   node "<skill-dir>/scripts/open-grill-session.mjs" <spec> 'Run the grill-with-spec skill for spec #<n>: read ~/.claude/skills/grill-with-spec/SKILL.md or ~/.agents/skills/grill-with-spec/SKILL.md and follow the Re-entry section. Do not call the Skill tool for grill-with-spec. Read the handoff doc at <path>, the review report at <path>, the spec issue #<n> and the decision-forcing finding.'
   ```
 
-  The helper creates, on the task, a session on that Provider slot's Agent, labels it
-  `chain #<spec>: grill-with-spec`, pins its model and effort, and sends the re-entry
-  prompt — so a fresh grilling session lands `unread` on the maintainer's
-  task. The re-entry prompt tells that session to read
+  The helper hands the re-entry prompt to the selected host's interactive
+  grill on that Provider slot's Agent, labels it
+  `chain #<spec>: grill-with-spec`, pins the grill's model and effort, and
+  sends the re-entry prompt; where the host has no interactive grill or a
+  person cannot reach the place, the host's pause route applies. The
+  re-entry prompt tells that grill conversation to read
   ~/.claude/skills/grill-with-spec/SKILL.md or
   ~/.agents/skills/grill-with-spec/SKILL.md and follow the Re-entry section.
   It does not call the Skill tool for grill-with-spec. The prompt carries
   the pointers: the handoff doc path, the review report path, the spec
   issue and the decision-forcing finding.
-  When the helper reports a connection-level failure it prints the pause — the
-  manual re-entry route — with those pointers in the prompt; the maintainer
-  re-enters with `/grill-with-spec` in the launching conversation. The pause
-  ends when grill-with-spec hands off to dev-flow.
+  The helper prints the pause — the finding, the handoff path and the exact
+  resume command — in the launching conversation wherever the selected host
+  cannot guarantee a person reaches the grill place; the maintainer can
+  answer in the grill place or re-enter with `/grill-with-spec` in the
+  launching conversation. The pause ends when grill-with-spec hands off to
+  dev-flow. The environment guide and the host's own notes describe how each
+  host opens the grill and answers the pause.
 
 Every route but the last opens the next stage as a new conversation. The route
-to grill-with-spec opens the pause itself: the grilling conversation is
-created on the task, and the durable report plus the handoff doc are the state
-it resumes from. Only when the helper cannot reach the API does the pause fall
-back to a printed notice waiting on a manual `/grill-with-spec` re-entry.
+to grill-with-spec opens the pause itself: the grilling conversation opens,
+and the durable report plus the handoff doc are the state it resumes from.
+Where the host cannot show the place to a person, the pause also prints in the
+launching conversation for a manual `/grill-with-spec` re-entry.
 
 ## Handoff rules
 

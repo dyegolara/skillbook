@@ -143,8 +143,7 @@ not run `to-spec` and do not write a new spec.
 
 Call the Skill tool for `handoff-step` for a fresh dev-flow conversation, then
 launch dev-flow through the pack helper from the shared worktree like every
-mid-chain launch, with no id flags. The stage launch anchors on the live
-`chain #<spec>: status` place that step 1 guarantees. Use the same
+mid-chain launch, with no id flags. Use the same
 `launch-stage.mjs` dev-flow prompt as Fresh start step 4 — read
 `~/.claude/skills/dev-flow/SKILL.md` or `~/.agents/skills/dev-flow/SKILL.md`
 and do not call the Skill tool for dev-flow — with the handoff doc path

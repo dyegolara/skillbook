@@ -7,10 +7,11 @@
  * conversation's `KEPLER_SESSION_ID`; a mid-chain launch prefers an anchor
  * terminal on the worktree.
  */
-import { readFileSync, realpathSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { specNumber } from "./chain-wrapper.mjs";
+import { pathsMatch } from "./host-shared.mjs";
 
 export const KEPLER_DATA_DIR = join(homedir(), ".kepler-server", "data");
 
@@ -172,17 +173,6 @@ export async function requestJson(fetchImpl, url, init) {
     throw new ConnectionError(cause?.message ?? String(cause), { cause });
   }
   return text === "" ? null : JSON.parse(text);
-}
-
-/** Path equality with a symlink-tolerant fallback for the worktree match. */
-function pathsMatch(a, b) {
-  if (!a || !b) return false;
-  if (a === b) return true;
-  try {
-    return realpathSync(a) === realpathSync(b);
-  } catch {
-    return false;
-  }
 }
 
 /**

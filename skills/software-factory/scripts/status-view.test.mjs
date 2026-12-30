@@ -10,7 +10,8 @@ import { host as hcHost } from "./host-hc.mjs";
 import { host as keplerHost } from "./host-kepler.mjs";
 import { host as tmuxHost, tmuxExec, tmuxOnPath } from "./host-tmux.mjs";
 import { host as noneHost } from "./host-none.mjs";
-import { statusViewLines, hasFailedMarker, main } from "./status-view.mjs";
+import { hasFailedMarker } from "./host-place.mjs";
+import { statusViewLines, main } from "./status-view.mjs";
 
 ownTempRoot();
 
@@ -105,7 +106,7 @@ test("one line of the status view covers branch log, fix tickets, chain places a
     });
     const text = viewText(lines);
     assert.match(text, /^== chain #55 \(software-factory\) ==\n-- branch:\n[0-9a-f]{7,} initial work\n/);
-    assert.match(text, /\n-- fix tickets:\n#61 OPEN First ticket\n#64 OPEN Second ticket\n\n-- chain terminals:\n/);
+    assert.match(text, /\n-- fix tickets:\n#61 OPEN First ticket\n#64 OPEN Second ticket\n\n-- chain places:\n/);
     assert.ok(text.includes("  chain #55: dev-flow"), text);
     assert.ok(text.includes("  chain #55: status"), text);
     assert.equal(text.includes("chain #55: other"), false);
@@ -208,7 +209,7 @@ test("the status view on none prints the branch log and tickets with no chain pl
     const text = viewText(lines);
     assert.match(text, /^== chain #55 \(software-factory\) ==\n-- branch:\n[0-9a-f]{7,} initial work\n/);
     assert.match(text, /\n-- fix tickets:\n#61 OPEN First ticket\n#64 OPEN Second ticket\n/);
-    assert.match(text, /\n-- chain terminals:\n {2}\(none\)\n/);
+    assert.match(text, /\n-- chain places:\n {2}\(none\)\n/);
     assert.match(text, /-- failed stages:\n {2}\(none\)$/);
   } finally {
     wt.cleanup();
@@ -247,7 +248,7 @@ test("the status view on none reports failed stages from its stage logs", async 
       deps: { host: noneHost, worktreePath: wt.path, env: envWith(bin) },
     });
     const text = viewText(lines);
-    assert.match(text, /-- chain terminals:\n {2}\(none\)/);
+    assert.match(text, /-- chain places:\n {2}\(none\)/);
     assert.match(text, /-- failed stages:\n {2}chain #55: dev-flow$/);
     assert.equal(text.includes("create-pr"), false);
     assert.equal(text.includes("chain #56"), false);
@@ -314,7 +315,7 @@ test("unreadable places and an unreadable place list are reported, not skipped",
         env: envWith(bin),
       },
     });
-    assert.match(viewText(unreadableList), /-- chain terminals:\n {2}\(unreadable\)\n\n-- failed stages:\n {2}\(unreadable\)$/);
+    assert.match(viewText(unreadableList), /-- chain places:\n {2}\(unreadable\)\n\n-- failed stages:\n {2}\(unreadable\)$/);
   } finally {
     wt.cleanup();
   }

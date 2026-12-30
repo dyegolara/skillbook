@@ -7,6 +7,7 @@ import { join } from "node:path";
 import { isolateEnv, ownTempRoot } from "../harness/isolated_env.mjs";
 import { startFakeKeplerApi } from "../harness/fake_kepler_api.mjs";
 import { host as noneHost, noneStageLogsDir } from "./host-none.mjs";
+import { host as keplerHost } from "./host-kepler.mjs";
 import { tmuxExec, tmuxOnPath } from "./host-tmux.mjs";
 import { buildStatusLoop, openStatusPlace } from "./open-status-place.mjs";
 
@@ -74,7 +75,7 @@ test("opening the status place on none prints the status command and stage logs 
         write: (line) => lines.push(line),
       },
     });
-    assert.equal(result.path, "none");
+    assert.equal(result.kind, "none");
     assert.equal(result.label, "chain #55: status");
     assert.match(result.command, /^node '.*\/status-view\.mjs' 55$/);
     const chainFiles = join(wt.path, ".scratch", "software-factory");
@@ -158,7 +159,7 @@ test("opening the status place on hc types the 30 second loop once and reuses th
       write: () => {},
     };
     const result = await openStatusPlace({ spec: "55", deps });
-    assert.equal(result.path, "hc");
+    assert.equal(result.kind, "place");
     assert.equal(result.label, "chain #55: status");
     assert.equal(result.placeId, "t-status");
     const place = places.get("t-status");
@@ -185,9 +186,9 @@ test("opening the status place on Kepler starts one labelled place, types the lo
     anchor: { ...ids, worktreePath: wt.path, label: "chain #55: dev-flow" },
   });
   try {
-    const deps = { env: wt.env, apiBase: api.apiBase, worktreePath: wt.path, write: () => {} };
+    const deps = { env: wt.env, host: keplerHost, apiBase: api.apiBase, worktreePath: wt.path, write: () => {} };
     const result = await openStatusPlace({ spec: "55", deps });
-    assert.equal(result.path, "api");
+    assert.equal(result.kind, "api");
     assert.equal(result.label, "chain #55: status");
     assert.ok(result.terminalId);
     const started = api.calls.filter((call) => call.method === "POST" && call.path === "/terminal/start");
@@ -218,12 +219,13 @@ test("opening a fresh status place on Kepler resolves its ids from KEPLER_SESSIO
   try {
     const deps = {
       env: { ...wt.env, KEPLER_SESSION_ID: "sess-fresh" },
+      host: keplerHost,
       apiBase: api.apiBase,
       worktreePath: wt.path,
       write: () => {},
     };
     const result = await openStatusPlace({ spec: "55", deps });
-    assert.equal(result.path, "api");
+    assert.equal(result.kind, "api");
     assert.equal(result.label, "chain #55: status");
     const started = api.calls.filter((call) => call.method === "POST" && call.path === "/terminal/start");
     assert.equal(started.length, 1);
@@ -249,6 +251,7 @@ test("opening the status place on Kepler with no anchor place fails hard instead
           spec: "55",
           deps: {
             env: wt.env,
+            host: keplerHost,
             apiBase: api.apiBase,
             worktreePath: wt.path,
             write: () => {},
@@ -288,13 +291,13 @@ test("opening the status place on tmux opens a window whose loop prints the stat
     wt.cleanup();
   });
   const result = await openStatusPlace({ spec: "55", deps });
-  assert.equal(result.path, "tmux");
+  assert.equal(result.kind, "place");
   assert.equal(result.label, "chain #55: status");
   const text = await eventually(async () => {
     const captured = await tmuxExec(["capture-pane", "-p", "-J", "-S", "-", "-t", result.terminalId], { env });
     return captured.stdout.includes("== chain #55 (software-factory) ==") && captured.stdout;
   }, "the status view in the tmux status window");
-  assert.match(text, /-- chain terminals:\n {2}chain #55: status/);
+  assert.match(text, /-- chain places:\n {2}chain #55: status/);
   assert.match(text, /-- failed stages:\n {2}\(none\)/);
   assert.match(text, /#1 OPEN Stub ticket/);
 

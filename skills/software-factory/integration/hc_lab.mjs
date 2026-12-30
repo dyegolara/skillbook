@@ -75,7 +75,7 @@ export function startThrowawayHc(bin, { env: extra = {}, timeoutMs = HC_TIMEOUT_
     assert.equal(out.status, 0, `hc ${argv[0]}: ${out.stderr}`);
     return out.stdout.trim() ? JSON.parse(out.stdout) : {};
   };
-  // `detectHost` reads a rejected `hc get` as "no hc here", so `stop` throws the rejection again.
+  // Host detection reads a rejected `hc get` as "no hc here", so `stop` throws the rejection again.
   let chainError;
   const stop = () => {
     // A started core outlives the test unless stopped; end it before the dir goes.

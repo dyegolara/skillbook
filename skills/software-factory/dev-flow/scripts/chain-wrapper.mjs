@@ -244,10 +244,31 @@ export function runPinEnvironment(env = process.env) {
   );
 }
 
-function pinEnvironmentAssignments(env) {
-  return Object.entries(runPinEnvironment(env))
+/** Join `NAME='value'` shell assignments, optionally omitting empty values. */
+export function shellEnvironmentAssignments(values, { omitEmpty = false } = {}) {
+  return Object.entries(values ?? {})
+    .filter(([, value]) => !omitEmpty || (value !== undefined && value !== null && value !== ""))
     .map(([name, value]) => `${name}=${shellQuote(value)}`)
     .join(" ");
+}
+
+/** The allowlisted run pins as one `NAME='value'` assignment string. */
+export function pinEnvironmentAssignments(env = process.env) {
+  return shellEnvironmentAssignments(runPinEnvironment(env));
+}
+
+/** The resume-command prefix: worktree, run-pin exports and this helper. */
+export function resumeCommandPrefix({
+  worktreePath,
+  env = process.env,
+  scriptPath = launchHelperPath(),
+}) {
+  const assignments = pinEnvironmentAssignments(env);
+  return (
+    `cd ${shellQuote(worktreePath)} && ` +
+    `${assignments ? `export ${assignments} && ` : ""}` +
+    `node ${shellQuote(scriptPath)}`
+  );
 }
 
 /**
@@ -257,12 +278,7 @@ function pinEnvironmentAssignments(env) {
  * the bare pinned command.
  */
 export function buildResumeCommand({ stage, spec, pointers, worktreePath, env = process.env }) {
-  const assignments = pinEnvironmentAssignments(env);
-  return (
-    `cd ${shellQuote(worktreePath)} && ` +
-    `${assignments ? `export ${assignments} && ` : ""}` +
-    `node ${shellQuote(launchHelperPath())} ${stage} ${spec} ${shellQuote(pointers)}`
-  );
+  return `${resumeCommandPrefix({ worktreePath, env })} ${stage} ${spec} ${shellQuote(pointers)}`;
 }
 
 /**

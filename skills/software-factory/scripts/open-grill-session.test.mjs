@@ -10,6 +10,7 @@ import {
   KEPLER_ADAPTERS,
   NO_KEPLER_ADAPTER,
   grillPin,
+  host as keplerHost,
   keplerAdapterId,
 } from "./host-kepler.mjs";
 import { missingProviderError, runPinEnvironment, shellQuote } from "./chain-wrapper.mjs";
@@ -133,10 +134,10 @@ test("the full flow creates, renames, pins model and effort, and sends the promp
 
   const result = await main(
     ["55", RE_ENTRY_PROMPT, "--repo-id", "r", "--worktree-id", "w", "--task-id", "t"],
-    { env: GRILL_ENV, apiBase: "http://api.test", fetchImpl, worktreePath: "/work/tree", write: (line) => lines.push(line) }
+    { env: GRILL_ENV, host: keplerHost, apiBase: "http://api.test", fetchImpl, worktreePath: "/work/tree", write: (line) => lines.push(line) }
   );
 
-  assert.equal(result.path, "api");
+  assert.equal(result.kind, "api");
   assert.equal(result.sessionId, "sess-new");
   assert.equal(result.label, "chain #55: grill-with-spec");
   assert.deepEqual(lines, ["open-grill-session: opened chain #55: grill-with-spec as Kepler session sess-new"]);
@@ -187,7 +188,7 @@ test("a DEV_ENV_-set environment creates the session with the resolved adapterId
 
   await main(["55", RE_ENTRY_PROMPT, "--repo-id", "r", "--worktree-id", "w", "--task-id", "t"], {
     env,
-    apiBase: "http://api.test",
+    host: keplerHost, apiBase: "http://api.test",
     fetchImpl,
     write: () => {},
   });
@@ -219,13 +220,13 @@ test("with no id flags the create body reuses the chain-labeled anchor terminal'
 
   const result = await main(["55", RE_ENTRY_PROMPT], {
     env: GRILL_ENV,
-    apiBase: "http://api.test",
+    host: keplerHost, apiBase: "http://api.test",
     fetchImpl,
     worktreePath,
     write: () => {},
   });
 
-  assert.equal(result.path, "api");
+  assert.equal(result.kind, "api");
   assert.equal(calls[0].url, "http://api.test/terminal/list");
   assert.equal(calls[0].method, "GET");
   const create = calls.find((call) => call.url.endsWith("/agent/sessions"));
@@ -249,7 +250,7 @@ test("explicit id flags bootstrap a fresh run with no terminal/list call", async
 
   await main(["55", RE_ENTRY_PROMPT, "--repo-id", "r", "--worktree-id", "w", "--task-id", "t"], {
     env: GRILL_ENV,
-    apiBase: "http://api.test",
+    host: keplerHost, apiBase: "http://api.test",
     fetchImpl,
     write: () => {},
   });
@@ -271,7 +272,7 @@ test("a partial id set is a hard usage error before any fetch", async () => {
   await assert.rejects(
     main(["55", RE_ENTRY_PROMPT, "--repo-id", "r"], {
       env: GRILL_ENV,
-      apiBase: "http://api.test",
+      host: keplerHost, apiBase: "http://api.test",
       fetchImpl: async () => {
         fetched = true;
       },
@@ -287,7 +288,7 @@ test("an invalid spec argument is a hard error before any fetch", async () => {
   await assert.rejects(
     main(["spec-55", RE_ENTRY_PROMPT], {
       env: GRILL_ENV,
-      apiBase: "http://api.test",
+      host: keplerHost, apiBase: "http://api.test",
       fetchImpl: async () => {
         fetched = true;
       },
@@ -303,7 +304,7 @@ test("an invalid grill pin fails before API discovery or the offline pause fallb
   await assert.rejects(
     main(["55", RE_ENTRY_PROMPT], {
       env: { DEV_ENV_PROVIDER: DEFAULT_PROVIDER, DEV_ENV_EFFORT_GRILL: "high; rm -rf" },
-      apiBase: "http://127.0.0.1:1",
+      host: keplerHost, apiBase: "http://127.0.0.1:1",
       fetchImpl: async () => {
         fetched = true;
         throw new Error("fetch failed");
@@ -320,7 +321,7 @@ test("a hermes grill falls back to the manual pause before any fetch", async () 
   let fetched = false;
   const result = await main(["55", RE_ENTRY_PROMPT], {
     env: HERMES_ENV,
-    apiBase: "http://api.test",
+    host: keplerHost, apiBase: "http://api.test",
     fetchImpl: async () => {
       fetched = true;
       throw new Error("fetch must not be called for a hermes grill");
@@ -329,7 +330,7 @@ test("a hermes grill falls back to the manual pause before any fetch", async () 
   });
 
   assert.equal(fetched, false);
-  assert.equal(result.path, "pause");
+  assert.equal(result.kind, "pause");
   assert.match(result.reason, /hermes has no Kepler adapter/);
   assert.deepEqual(
     lines,
@@ -353,7 +354,7 @@ test("a reachable API with no anchor and no flags is a hard error — no pause f
   await assert.rejects(
     main(["55", RE_ENTRY_PROMPT], {
       env: GRILL_ENV,
-      apiBase: "http://api.test",
+      host: keplerHost, apiBase: "http://api.test",
       fetchImpl,
       worktreePath: "/work/tree",
       write: () => {},
@@ -378,12 +379,12 @@ test("a fresh Kepler grill resolves ids from KEPLER_SESSION_ID with no anchor", 
   });
   const result = await main(["55", RE_ENTRY_PROMPT], {
     env: { ...GRILL_ENV, KEPLER_SESSION_ID: "sess-fresh" },
-    apiBase: "http://api.test",
+    host: keplerHost, apiBase: "http://api.test",
     fetchImpl,
     worktreePath: "/work/tree",
     write: () => {},
   });
-  assert.equal(result.path, "api");
+  assert.equal(result.kind, "api");
   assert.ok(calls.some((call) => call.method === "GET" && call.url.endsWith("/agent/sessions")));
   const create = calls.find((call) => call.method === "POST" && call.url.endsWith("/agent/sessions"));
   assert.deepEqual(
@@ -406,13 +407,13 @@ test("a connection-level failure resolving ids falls back to the pause and prese
 
   const result = await main(["55", RE_ENTRY_PROMPT], {
     env: GRILL_ENV,
-    apiBase: "http://127.0.0.1:1",
+    host: keplerHost, apiBase: "http://127.0.0.1:1",
     fetchImpl,
     worktreePath: "/work/tree",
     write: (line) => lines.push(line),
   });
 
-  assert.equal(result.path, "pause");
+  assert.equal(result.kind, "pause");
   assert.equal(result.reason, "fetch failed: ECONNREFUSED");
   assert.deepEqual(
     lines,
@@ -438,12 +439,12 @@ test("a connection-level failure creating the session falls back to the pause wi
 
   const result = await main(["55", RE_ENTRY_PROMPT, "--repo-id", "r", "--worktree-id", "w", "--task-id", "t"], {
     env: GRILL_ENV,
-    apiBase: "http://api.test",
+    host: keplerHost, apiBase: "http://api.test",
     fetchImpl,
     write: (line) => lines.push(line),
   });
 
-  assert.equal(result.path, "pause");
+  assert.equal(result.kind, "pause");
   assert.equal(result.reason, "fetch failed: socket hang up");
   assert.deepEqual(lines, [
     "open-grill-session: fetch failed: socket hang up — grill session not opened",
@@ -458,11 +459,12 @@ test("a missing Kepler data dir falls back to the pause with the read error's me
   try {
     const result = await main(["55", RE_ENTRY_PROMPT], {
       env: GRILL_ENV,
+      host: keplerHost,
       dataDir,
       write: (line) => lines.push(line),
     });
 
-    assert.equal(result.path, "pause");
+    assert.equal(result.kind, "pause");
     assert.match(result.reason, /ENOENT/);
     assert.match(lines[0], /ENOENT/);
     assert.match(lines[1], /paused\. Re-enter with \/grill-with-spec/);
@@ -494,7 +496,7 @@ test("on the none host the grill pause prints the finding, handoff path and exac
     write: (line) => lines.push(line),
   });
 
-  assert.equal(result.path, "pause");
+  assert.equal(result.kind, "pause");
   assert.deepEqual(lines.slice(0, 5), [
     "open-grill-session: no multiplexer is hosting this conversation",
     "open-grill-session: paused chain #55: grill-with-spec for the person",
@@ -548,7 +550,7 @@ test("on hc the grill prints only its existing result line and no person pause",
     worktreePath: "/work/tree",
     write: (line) => lines.push(line),
   });
-  assert.equal(result.path, "hc");
+  assert.equal(result.kind, "place");
   assert.deepEqual(lines, ["open-grill-session: opened chain #55: grill-with-spec in hc terminal t-grill"]);
 });
 
@@ -561,7 +563,7 @@ test("an HTTP error creating the session is a hard error — no pause fallback",
   await assert.rejects(
     main(["55", RE_ENTRY_PROMPT, "--repo-id", "r", "--worktree-id", "w", "--task-id", "t"], {
       env: GRILL_ENV,
-      apiBase: "http://api.test",
+      host: keplerHost, apiBase: "http://api.test",
       fetchImpl,
       write: (line) => lines.push(line),
     }),
@@ -578,7 +580,7 @@ test("a malformed create response is a hard error — no pause fallback", async 
   await assert.rejects(
     main(["55", RE_ENTRY_PROMPT, "--repo-id", "r", "--worktree-id", "w", "--task-id", "t"], {
       env: GRILL_ENV,
-      apiBase: "http://api.test",
+      host: keplerHost, apiBase: "http://api.test",
       fetchImpl,
       write: () => {},
     })
@@ -591,7 +593,7 @@ test("a create response without a sessionId is a hard error", async () => {
   await assert.rejects(
     main(["55", RE_ENTRY_PROMPT, "--repo-id", "r", "--worktree-id", "w", "--task-id", "t"], {
       env: GRILL_ENV,
-      apiBase: "http://api.test",
+      host: keplerHost, apiBase: "http://api.test",
       fetchImpl,
       write: () => {},
     }),
@@ -609,7 +611,7 @@ test("a failure after the session exists is a hard error carrying the session id
   await assert.rejects(
     main(["55", RE_ENTRY_PROMPT, "--repo-id", "r", "--worktree-id", "w", "--task-id", "t"], {
       env: GRILL_ENV,
-      apiBase: "http://api.test",
+      host: keplerHost, apiBase: "http://api.test",
       fetchImpl,
       write: (line) => lines.push(line),
     }),
@@ -640,7 +642,7 @@ test("a connection-level failure after the session exists is still a hard error 
   await assert.rejects(
     main(["55", RE_ENTRY_PROMPT, "--repo-id", "r", "--worktree-id", "w", "--task-id", "t"], {
       env: GRILL_ENV,
-      apiBase: "http://api.test",
+      host: keplerHost, apiBase: "http://api.test",
       fetchImpl,
       write: (line) => lines.push(line),
     }),

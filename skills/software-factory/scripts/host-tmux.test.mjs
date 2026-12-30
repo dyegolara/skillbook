@@ -72,7 +72,7 @@ test("a tmux place is a window named after the label, opens in a detached sessio
     worktreePath: fx.worktreePath,
     deps: fx.deps,
   });
-  assert.equal(place.path, "tmux");
+  assert.equal(place.kind, "place");
   assert.equal(place.windowName, "chain-55-dev-flow");
   assert.equal(place.windowName, "chain #55: dev-flow".toLowerCase().replace(/[^a-z0-9_-]+/g, "-"));
   assert.equal(place.sessionName, tmuxSessionName("55"));
@@ -193,7 +193,7 @@ if (path) writeFileSync(path, "# stub agent handoff\\n" + process.argv.slice(2).
     flags: [],
     deps,
   });
-  assert.equal(result.path, "tmux");
+  assert.equal(result.kind, "place");
   assert.equal(result.label, "chain #55: dev-flow");
   assert.equal(result.reused, false);
   assert.equal(result.reach, "tmux attach -t skillbook-chain-55");
@@ -280,7 +280,7 @@ test("a finished tmux bare-shell window frees its name; an agent or running laun
     worktreePath: fx.worktreePath,
     deps: { ...fx.deps, env },
   });
-  assert.equal(wake.path, "tmux");
+  assert.equal(wake.kind, "place");
   await eventually(
     async () => (await tmuxWindowInfo(wake.terminalId, fx.deps))?.foregroundKind === "agent",
     "the wake agent foreground"
@@ -341,7 +341,7 @@ setInterval(() => {}, 1000);
     worktreePath: fx.worktreePath,
     deps,
   });
-  assert.equal(first.path, "tmux");
+  assert.equal(first.kind, "place");
   await eventually(
     async () => (await tmuxWindowInfo(first.terminalId, deps))?.foregroundKind === "agent",
     "the grill agent foreground"
@@ -389,7 +389,7 @@ test("the grill decision-forcing route on tmux opens the place and prints the pa
     deps: { ...fx.deps, env, worktreePath: fx.worktreePath, write: (line) => lines.push(line) },
   });
 
-  assert.equal(result.path, "tmux");
+  assert.equal(result.kind, "place");
   const info = await tmuxWindowInfo(result.terminalId, fx.deps);
   assert.ok(info, "the grill window is open");
   assert.equal(info.label, "chain #55: grill-with-spec");
@@ -432,7 +432,7 @@ test("the wake on tmux opens the place and prints the pause in the launching con
     deps: { ...fx.deps, env, worktreePath: fx.worktreePath, write: (line) => lines.push(line) },
   });
 
-  assert.equal(result.path, "tmux");
+  assert.equal(result.kind, "place");
   const info = await tmuxWindowInfo(result.terminalId, fx.deps);
   assert.ok(info, "the wake window is open");
   assert.equal(info.label, "chain #55: wake — dev-flow");

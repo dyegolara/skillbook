@@ -93,8 +93,9 @@
  *      in its host module, the registry, its host-owned `<name>-*` support
  *      modules, the guide/host notes under docs/**, tests, and historical
  *      records outside the pack — never in a stage skill, the pack README,
- *      GLOSSARY.md or a helper; the registry's host modules are checked as
- *      packaged helpers too; every stage skill carries the same short
+ *      GLOSSARY.md or a helper; the registry's host modules and their
+ *      `<name>-*` support modules are checked as packaged helpers and sized
+ *      modules too; every stage skill carries the same short
  *      "## Where you run" section pointing to preflight.mjs; the environment
  *      guide exists with one section per environment, the three pack install
  *      commands, the minimum variables, detection order, tmux session/attach
@@ -792,7 +793,7 @@ function checkLaunchSnippets(problems, label, text, skill, launchStages) {
 }
 
 function checkPackagedHelpers(problems, packDir, skill, text) {
-  const helpers = [...new Set([...PACKAGED_HELPERS, ...registryHostModuleFiles(packDir)])];
+  const helpers = [...new Set([...PACKAGED_HELPERS, ...registryHostHelperFiles(packDir)])];
   if (GRILL_ROUTE_SKILLS.includes(skill)) helpers.push("open-grill-session.mjs");
   if (PR_STATUS_SKILLS.includes(skill)) helpers.push("pr-status.mjs");
   if (LIST_SHORTCUTS_SKILLS.includes(skill)) helpers.push(...LIST_SHORTCUTS_HELPERS);
@@ -1633,6 +1634,48 @@ function registryHostModulesFromText(text) {
   return [...files];
 }
 
+/**
+ * The host support modules (`<name>-*`) the registry's host modules import,
+ * directly or through another support module. A new host's ids/vocabulary
+ * helpers are packaged and size-checked without a verifier name list.
+ */
+function registryHostSupportFiles(packDir) {
+  const scriptsDir = join(packDir, "scripts");
+  const pending = [];
+  for (const hostFile of registryHostModuleFiles(packDir)) {
+    const path = join(scriptsDir, hostFile);
+    if (!existsSync(path)) continue;
+    const text = readFileSync(path, "utf8");
+    const fromFile = /^host-(.+)\.mjs$/i.exec(hostFile)?.[1];
+    const declared = /\bname\s*:\s*["']([^"']+)["']/.exec(text)?.[1];
+    const names = [fromFile, declared].filter(Boolean);
+    pending.push({ file: hostFile, names, text });
+  }
+  const seen = new Set();
+  const support = new Set();
+  while (pending.length > 0) {
+    const { file, names, text } = pending.shift();
+    if (seen.has(file)) continue;
+    seen.add(file);
+    for (const match of String(text).matchAll(/from\s+["']\.\/([a-z0-9-]+\.mjs)["']/gi)) {
+      const imported = match[1];
+      if (!names.some((name) => imported.startsWith(`${name}-`))) continue;
+      if (support.has(imported)) continue;
+      support.add(imported);
+      const importedPath = join(scriptsDir, imported);
+      if (existsSync(importedPath)) {
+        pending.push({ file: imported, names, text: readFileSync(importedPath, "utf8") });
+      }
+    }
+  }
+  return [...support];
+}
+
+/** The registry's host modules and their `<name>-*` support modules. */
+function registryHostHelperFiles(packDir) {
+  return [...new Set([...registryHostModuleFiles(packDir), ...registryHostSupportFiles(packDir)])];
+}
+
 function escapeRegExp(value) {
   return String(value).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
@@ -1964,7 +2007,7 @@ function logicLineCount(text) {
 }
 
 function checkModuleSize(problems, packDir) {
-  const sized = new Set([...SIZED_MODULES, ...registryHostModuleFiles(packDir)]);
+  const sized = new Set([...SIZED_MODULES, ...registryHostHelperFiles(packDir)]);
   for (const name of sized) {
     const path = join(packDir, "scripts", name);
     if (!existsSync(path)) continue;
