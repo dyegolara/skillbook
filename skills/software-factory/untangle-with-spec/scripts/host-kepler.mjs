@@ -46,11 +46,7 @@ export const KEPLER_ADAPTERS = Object.freeze({
  */
 export function keplerAdapterId(agent, consequence) {
   const adapterId = KEPLER_ADAPTERS[agent];
-  if (adapterId === undefined) {
-    const error = new Error(`${agent} has no Kepler adapter — ${consequence}`);
-    error.code = NO_KEPLER_ADAPTER;
-    throw error;
-  }
+  if (adapterId === undefined) throw Object.assign(new Error(`${agent} has no Kepler adapter — ${consequence}`), { code: NO_KEPLER_ADAPTER });
   return adapterId;
 }
 
