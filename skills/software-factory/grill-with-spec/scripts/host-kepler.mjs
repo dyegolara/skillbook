@@ -28,6 +28,7 @@ import {
 } from "./kepler-ids.mjs";
 import { readTerminalPlaceText } from "./kepler-ws-place-text.mjs";
 import { failedStagesFromPlaces } from "./host-place.mjs";
+import { keepFinishedPlaceName } from "./host-shared.mjs";
 
 /**
  * The one no-Kepler-adapter error code: the grill's route reads it to take
@@ -440,7 +441,7 @@ export const host = Object.freeze({
   findPlaceByLabel: findKeplerPlaceByLabel,
   listPlaces: listKeplerPlaces,
   failedStages: (options) => failedStagesFromPlaces({ ...options, host }),
-  freeFinishedPlaceName: ({ label }) => label,
+  freeFinishedPlaceName: keepFinishedPlaceName,
   openAgent: openKeplerAgent,
   reachPlace: () => null,
   reachGuidance: ({ spec } = {}) => `Open Kepler on this task and pick the place labelled \`chain #${spec === undefined || spec === null || String(spec).trim() === "" ? "<spec>" : specNumber(spec)}: <stage>\`.`,
