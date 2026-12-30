@@ -442,6 +442,3 @@ export function buildTerminalInput(scriptPath) {
 export function stageLabel(spec, stage) {
   return chainLabel(spec, stage);
 }
-
-/** The one spec-number guard, re-exported from its own module for existing callers. */
-export { specNumber };

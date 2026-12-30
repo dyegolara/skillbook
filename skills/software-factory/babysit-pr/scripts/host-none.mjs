@@ -7,10 +7,11 @@
 import { spawn } from "node:child_process";
 import { mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, relative } from "node:path";
-import { agentEnvironment, specNumber } from "./chain-wrapper.mjs";
+import { agentEnvironment } from "./chain-wrapper.mjs";
 import { chainFilesDir, chainFilesRelPath } from "./chain-files.mjs";
 import { hasFailedMarker, printedFailedStage, stripAnsi } from "./host-place.mjs";
 import { HOST_ENV_VAR, keepFinishedPlaceName, personPauseLines } from "./host-shared.mjs";
+import { specNumber } from "./spec-number.mjs";
 
 /**
  * Where none stage logs live: a stage-logs folder under the shared worktree's

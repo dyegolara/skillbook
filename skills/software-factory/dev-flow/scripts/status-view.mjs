@@ -13,11 +13,11 @@ import { spawnSync } from "node:child_process";
 import {
   ENDED_WITHOUT_HANDOFF_MARKER_REASON,
   ENDED_WITHOUT_HANDOFF_REASON,
-  specNumber,
   stageLabel,
 } from "./chain-wrapper.mjs";
 import { chooseHost } from "./host-registry.mjs";
 import { runCli } from "./host-shared.mjs";
+import { specNumber } from "./spec-number.mjs";
 import { stalledMarkerStage } from "./stalled-marker.mjs";
 
 function run(command, args, { cwd, env }) {
