@@ -285,14 +285,14 @@ export async function deliverHcGrillSession({ spec, label, prompt, deps = {} }) 
   return openHcNotice({ kind: "grill", spec, label, prompt, deps });
 }
 
-async function hcHostLive(deps = {}) {
+async function hcDetectReason(deps = {}) {
   const id = (deps.env ?? process.env)?.HC_TERMINAL_ID;
-  if (!id) return false;
+  if (!id) return null;
   try {
     const got = await hcExec(["get", id, "--json"], deps);
-    return got.status === 0;
+    return got.status === 0 ? "HC_TERMINAL_ID names a live hc terminal" : null;
   } catch {
-    return false;
+    return null;
   }
 }
 
@@ -332,8 +332,10 @@ function hcResultLine(tool, result) {
 /** The hc host on the shared host contract. */
 export const host = Object.freeze({
   name: "hc",
-  detect: (deps) => hcHostLive(deps),
-  usable: (deps) => hcHostLive(deps),
+  detect: async (deps) => (await hcDetectReason(deps)) !== null,
+  detectReason: (deps) => hcDetectReason(deps),
+  installedReason: () => null,
+  usable: async (deps) => (await hcDetectReason(deps)) !== null,
   validateArgs: () => {},
   openPlace: openHcContractPlace,
   sendText: (place, text, deps = {}) => hcSend(place.placeId ?? place.terminalId, text, deps),
@@ -354,6 +356,10 @@ export const host = Object.freeze({
     return openHcNotice({ kind, spec, stage, label, prompt, agent, deps: merged });
   },
   reachPlace: () => null,
+  reachGuidance: () =>
+    "hc places open in the hosting application; list them with `hc ls --json` and read one with `hc read <address> --json`.",
+  operateGuidance: () =>
+    "Run launch, status, grill and wake helpers from the shared worktree; stages open as hc places in the hosting application, and the status place refreshes every 30 seconds.",
   placeEnv: hcPlaceEnv,
   resultLine: (tool, result) => hcResultLine(tool, result),
   pauseLines: () => [],

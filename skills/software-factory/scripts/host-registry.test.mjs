@@ -5,6 +5,7 @@ import {
   HOST_CONTRACT_OPERATIONS,
   chooseHost,
   hostByName,
+  resolveHost,
 } from "./host-registry.mjs";
 
 const HC_LIVE = {
@@ -48,6 +49,18 @@ test("host contract conformance: the registry lists hosts in detection order and
     }
     assert.equal(typeof (await host.detect(noHostDeps)), "boolean", `${host.name} detect returns a boolean`);
     assert.equal(typeof (await host.usable(noHostDeps)), "boolean", `${host.name} usable returns a boolean`);
+    for (const operation of ["detectReason", "installedReason"]) {
+      const reason = await host[operation](noHostDeps);
+      assert.ok(
+        reason === null || typeof reason === "string",
+        `${host.name} ${operation} returns a reason string or null`
+      );
+    }
+    for (const operation of ["reachGuidance", "operateGuidance"]) {
+      const guidance = await host[operation]({ spec: "1" });
+      assert.equal(typeof guidance, "string", `${host.name} ${operation} returns a string`);
+      assert.ok(guidance.trim() !== "", `${host.name} ${operation} is not empty`);
+    }
     const lines = host.resultLine("launch-stage", { path: "unknown", label: "chain #1: dev-flow" });
     assert.ok(lines === null || Array.isArray(lines), `${host.name} resultLine returns a line list`);
     const pause = host.pauseLines({
@@ -187,6 +200,69 @@ test("automatic detection follows the host order: live hc, tmux session, Kepler,
     ...NO_TMUX,
   });
   assert.equal(none.name, "none");
+});
+
+test("resolveHost reports why a forced or detected host was chosen", async () => {
+  const forced = await resolveHost({ ...HC_LIVE });
+  assert.equal(forced.host.name, "hc");
+  assert.match(forced.reason, /forced by SKILLBOOK_HOST=hc/);
+
+  const autoHc = await resolveHost({
+    env: { HC_TERMINAL_ID: "t-host" },
+    hcRunner: async () => ({ status: 0, stdout: "{}" }),
+    keplerReadable: async () => true,
+    ...TMUX_BIN,
+  });
+  assert.equal(autoHc.host.name, "hc");
+  assert.match(autoHc.reason, /HC_TERMINAL_ID names a live hc terminal/);
+
+  const autoTmuxSession = await resolveHost({
+    env: { TMUX: INSIDE_TMUX },
+    hcRunner: async () => {
+      throw new Error("hc is not installed");
+    },
+    keplerReadable: async () => true,
+    ...TMUX_BIN,
+  });
+  assert.equal(autoTmuxSession.host.name, "tmux");
+  assert.match(autoTmuxSession.reason, /inside a tmux session/);
+
+  const autoKepler = await resolveHost({
+    env: {},
+    hcRunner: async () => {
+      throw new Error("hc is not installed");
+    },
+    keplerReadable: async () => true,
+    ...TMUX_BIN,
+  });
+  assert.equal(autoKepler.host.name, "kepler");
+  assert.match(autoKepler.reason, /Kepler.*readable/);
+
+  const autoTmuxBinary = await resolveHost({
+    env: {},
+    hcRunner: async () => {
+      throw new Error("hc is not installed");
+    },
+    keplerReadable: async () => false,
+    ...TMUX_BIN,
+  });
+  assert.equal(autoTmuxBinary.host.name, "tmux");
+  assert.match(autoTmuxBinary.reason, /binary is on PATH/);
+
+  const autoNone = await resolveHost({
+    env: {},
+    hcRunner: async () => {
+      throw new Error("hc is not installed");
+    },
+    keplerReadable: async () => false,
+    ...NO_TMUX,
+  });
+  assert.equal(autoNone.host.name, "none");
+  assert.match(autoNone.reason, /no multiplexer host matched/);
+
+  const injected = await resolveHost({ host: { name: "stub" }, env: { SKILLBOOK_HOST: "none" } });
+  assert.equal(injected.host.name, "stub");
+  assert.match(injected.reason, /injected by the caller/);
 });
 
 test("hc and Kepler supply no new pause lines; tmux and none do", async () => {

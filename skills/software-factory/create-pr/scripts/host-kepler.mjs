@@ -46,20 +46,14 @@ export const KEPLER_ADAPTERS = Object.freeze({
  */
 export function keplerAdapterId(agent, consequence) {
   const adapterId = KEPLER_ADAPTERS[agent];
-  if (adapterId === undefined) {
-    const error = new Error(`${agent} has no Kepler adapter — ${consequence}`);
-    error.code = NO_KEPLER_ADAPTER;
-    throw error;
-  }
+  if (adapterId === undefined) throw Object.assign(new Error(`${agent} has no Kepler adapter — ${consequence}`), { code: NO_KEPLER_ADAPTER });
   return adapterId;
 }
 
 export function readKeplerApiBase({ dataDir = KEPLER_DATA_DIR } = {}) {
   const host = readFileSync(join(dataDir, "server.host"), "utf8").trim();
   const port = readFileSync(join(dataDir, "server.port"), "utf8").trim();
-  if (host === "" || port === "") {
-    throw new Error(`Kepler server host/port missing in ${dataDir}`);
-  }
+  if (host === "" || port === "") throw new Error(`Kepler server host/port missing in ${dataDir}`);
   return `http://${host}:${port}`;
 }
 
@@ -228,10 +222,7 @@ export async function resolveIds({ apiBase, fetchImpl = fetch, worktreePath, fla
 
   const terminals = await requestJson(fetchImpl, `${apiBase}/terminal/list`);
   const anchor = pickAnchor(terminals, worktreePath, spec);
-  if (!anchor) {
-    const specHint = spec === undefined ? "" : ` matching spec #${spec}`;
-    throw new Error(`no terminal${specHint} on ${worktreePath} and no ${ID_FLAG_HINT} flags — cannot derive ids`);
-  }
+  if (!anchor) throw new Error(`no terminal${spec === undefined ? "" : ` matching spec #${spec}`} on ${worktreePath} and no ${ID_FLAG_HINT} flags — cannot derive ids`);
   // The anchor is an external `GET /terminal/list` entry: construct it like
   // every other triple.
   return toIdFlags(anchor);
@@ -435,10 +426,11 @@ function keplerApiBaseFor(deps = {}) {
   return env[KEPLER_API_BASE_ENV] || readKeplerApiBase({ dataDir: deps.dataDir });
 }
 
-function keplerFilesReadableFor(deps = {}) {
-  if (deps.keplerReadable) return deps.keplerReadable();
-  if (deps.apiBase !== undefined || (deps.env ?? process.env)[KEPLER_API_BASE_ENV]) return true;
-  return keplerFilesReadable(deps.dataDir ?? KEPLER_DATA_DIR);
+async function keplerDetectReason(deps = {}) {
+  if (deps.keplerReadable) return (await deps.keplerReadable()) ? "the Kepler data source is readable" : null;
+  const env = deps.env ?? process.env;
+  if (deps.apiBase !== undefined || env?.[KEPLER_API_BASE_ENV]) return "the Kepler API base is set";
+  return keplerFilesReadable(deps.dataDir ?? KEPLER_DATA_DIR) ? "the Kepler data directory is readable" : null;
 }
 
 async function listKeplerPlaces({ worktreePath, deps = {} }) {
@@ -617,8 +609,10 @@ function keplerResultLine(tool, result) {
 /** The Kepler host on the shared host contract. */
 export const host = Object.freeze({
   name: "kepler",
-  detect: (deps) => keplerFilesReadableFor(deps),
-  usable: (deps) => keplerFilesReadableFor(deps),
+  detect: async (deps = {}) => (await keplerDetectReason(deps)) !== null,
+  detectReason: (deps = {}) => keplerDetectReason(deps),
+  installedReason: () => null,
+  usable: async (deps = {}) => (await keplerDetectReason(deps)) !== null,
   validateArgs: ({ flags }) => normalizeIdFlags(flags),
   openPlace: openKeplerPlace,
   sendText: sendKeplerText,
@@ -629,6 +623,8 @@ export const host = Object.freeze({
   freeFinishedPlaceName: ({ label }) => label,
   openAgent: openKeplerAgent,
   reachPlace: () => null,
+  reachGuidance: ({ spec } = {}) => `Open Kepler on this task and pick the place labelled \`chain #${spec === undefined || spec === null || String(spec).trim() === "" ? "<spec>" : specNumber(spec)}: <stage>\`.`,
+  operateGuidance: () => "Run launch, status, grill and wake helpers from the shared worktree; stages open as Kepler terminals or sessions on the task, and the status place refreshes every 30 seconds.",
   placeEnv: ({ env = process.env, deps = {} } = {}) => {
     try {
       return { SKILLBOOK_HOST: "kepler", [KEPLER_API_BASE_ENV]: keplerApiBaseFor({ ...deps, env }) };
