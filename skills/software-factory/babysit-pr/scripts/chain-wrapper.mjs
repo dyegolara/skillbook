@@ -12,6 +12,8 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { buildAgentCommand } from "./agent-commands.mjs";
 import { chainFilesDir } from "./chain-files.mjs";
+import { specNumber } from "./spec-number.mjs";
+import { STAGE_ENDING_ENV } from "./stage-ending.mjs";
 import {
   DEFAULTS,
   PROVIDER_SLOTS,
@@ -392,10 +394,9 @@ export function buildRetryWrapper(
     `${nodeBin} ${endingCli} check --worktree ${quotedWorktree} --spec ${quotedSpec} ` +
     `--stage ${quotedStage} --attempt "$1" >/dev/null 2>&1`;
   const attemptExport = (value) =>
-    `export SKILLBOOK_CHAIN_SPEC=${quotedSpec} SKILLBOOK_CHAIN_STAGE=${quotedStage} ` +
-    `SKILLBOOK_CHAIN_ATTEMPT="${value}" SKILLBOOK_CHAIN_WORKTREE=${quotedWorktree}; `;
-  const unsetIdentity =
-    "unset SKILLBOOK_CHAIN_SPEC SKILLBOOK_CHAIN_STAGE SKILLBOOK_CHAIN_ATTEMPT SKILLBOOK_CHAIN_WORKTREE; ";
+    `export ${STAGE_ENDING_ENV.spec}=${quotedSpec} ${STAGE_ENDING_ENV.stage}=${quotedStage} ` +
+    `${STAGE_ENDING_ENV.attempt}="${value}" ${STAGE_ENDING_ENV.worktree}=${quotedWorktree}; `;
+  const unsetIdentity = `unset ${Object.values(STAGE_ENDING_ENV).join(" ")}; `;
   // The printf format comes from the JS line so the wording has one source.
   const retryLine =
     `printf ${shellQuote(`${endedWithoutHandoffRetryLine(spec, stage, "%s")}\\n`)} "$chain_provider"; `;
@@ -568,14 +569,8 @@ export function stageLabel(spec, stage) {
   return chainLabel(spec, stage);
 }
 
-/** The one spec-number guard: the label, the sentinel and the FAILED marker all carry it. */
-export function specNumber(spec) {
-  const text = String(spec ?? "");
-  if (!/^\d+$/.test(text)) {
-    throw new Error(`spec must be a number — got "${spec}"`);
-  }
-  return text;
-}
+/** The one spec-number guard, re-exported from its own module for existing callers. */
+export { specNumber };
 
 /** Remove credential-like variables from the environment inherited by agents. */
 export function agentEnvironment(env = process.env) {

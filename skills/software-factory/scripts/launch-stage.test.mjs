@@ -70,6 +70,7 @@ import {
   STAGE_ENDING_ENV,
   attemptIdentityFromEnv,
   hasStageEnding,
+  readStageEnding,
   stageEndingPath,
   writeStageEnding,
   writeStageEndingForEnv,
@@ -168,12 +169,15 @@ function wrapperGiveUpIncludesWake(stdout) {
 
 /** Shell snippet a stub stage runs to leave the stage ending record for its attempt. */
 function recordStageEndingShell() {
-  return [
-    'if [ -n "$SKILLBOOK_CHAIN_SPEC" ] && [ -n "$SKILLBOOK_CHAIN_STAGE" ] && [ -n "$SKILLBOOK_CHAIN_ATTEMPT" ] && [ -n "$SKILLBOOK_CHAIN_WORKTREE" ]; then',
-    '  mkdir -p "$SKILLBOOK_CHAIN_WORKTREE/.scratch/software-factory"',
-    `  printf '{"spec":"%s","stage":"%s","attempt":"%s","ending":"next-stage"}\\n' "$SKILLBOOK_CHAIN_SPEC" "$SKILLBOOK_CHAIN_STAGE" "$SKILLBOOK_CHAIN_ATTEMPT" > "$SKILLBOOK_CHAIN_WORKTREE/.scratch/software-factory/stage-ending-$SKILLBOOK_CHAIN_SPEC.json"`,
-    "fi",
-  ].join("\n");
+  const endingCli = fileURLToPath(new URL("./stage-ending.mjs", import.meta.url));
+  return `${shellQuote(process.execPath)} ${shellQuote(endingCli)} write --ending next-stage`;
+}
+
+/** Shell expansion of the stage attempt identity env names, read from the shared table. */
+function identityShellVars() {
+  return Object.values(STAGE_ENDING_ENV)
+    .map((name) => `$${name}`)
+    .join(" ");
 }
 
 /** Tests resolve pins hermetically: an explicit `{}` env, never the ambient one. */
@@ -2736,7 +2740,7 @@ test("a confirmed next stage launch writes the current attempt's stage ending re
       hasStageEnding({ worktreePath: worktree, spec: "55", stage: "dev-flow", attempt: "another-attempt" }),
       false
     );
-    const record = JSON.parse(readFileSync(stageEndingPath(worktree, "55"), "utf8"));
+    const record = readStageEnding(worktree, "55");
     assert.equal(record.spec, "55");
     assert.equal(record.stage, "dev-flow");
     assert.equal(record.attempt, "attempt-1");
@@ -2981,7 +2985,7 @@ test("stage-done writes the launched attempt's stage ending record inside a laun
       hasStageEnding({ worktreePath: worktree, spec: "55", stage: "babysit-pr", attempt: "done-attempt" }),
       true
     );
-    const record = JSON.parse(readFileSync(stageEndingPath(worktree, "55"), "utf8"));
+    const record = readStageEnding(worktree, "55");
     assert.equal(record.ending, "done");
     assert.equal(record.spec, "55");
     assert.equal(record.stage, "babysit-pr");
@@ -3036,6 +3040,39 @@ test("a stage-done record from an earlier attempt or run never satisfies a later
   }
 });
 
+test("the stage-ending write command writes the launched attempt's record from the environment", () => {
+  const worktree = mkdtempSync(join(tmpdir(), "stage-ending-write-cli-"));
+  const stageEnding = fileURLToPath(new URL("./stage-ending.mjs", import.meta.url));
+  const env = isolateEnv({
+    ...process.env,
+    [STAGE_ENDING_ENV.spec]: "55",
+    [STAGE_ENDING_ENV.stage]: "dev-flow",
+    [STAGE_ENDING_ENV.attempt]: "cli-attempt",
+    [STAGE_ENDING_ENV.worktree]: worktree,
+  });
+  try {
+    const result = spawnSync(process.execPath, [stageEnding, "write", "--ending", "next-stage"], {
+      encoding: "utf8",
+      env,
+      cwd: worktree,
+    });
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(
+      hasStageEnding({ worktreePath: worktree, spec: "55", stage: "dev-flow", attempt: "cli-attempt" }),
+      true
+    );
+    const rejected = spawnSync(process.execPath, [stageEnding, "write", "--ending", "next"], {
+      encoding: "utf8",
+      env,
+      cwd: worktree,
+    });
+    assert.equal(rejected.status, 1);
+    assert.match(rejected.stderr, /ending/);
+  } finally {
+    rmSync(worktree, { recursive: true, force: true });
+  }
+});
+
 test("stage endings name exactly the three recorded ending values", () => {
   assert.deepEqual(STAGE_ENDINGS, ["next-stage", "pause", "done"]);
   assert.equal(Object.isFrozen(STAGE_ENDINGS), true);
@@ -3048,7 +3085,7 @@ test("each valid stage ending can be written and read back", () => {
       const identity = { worktreePath: worktree, spec: "55", stage: "dev-flow", attempt: `attempt-${ending}` };
       writeStageEnding(identity, { ending });
       assert.equal(hasStageEnding(identity), true, ending);
-      const record = JSON.parse(readFileSync(stageEndingPath(worktree, "55"), "utf8"));
+      const record = readStageEnding(worktree, "55");
       assert.equal(record.ending, ending);
     }
   } finally {
@@ -3114,7 +3151,7 @@ test("caller details cannot override the stage ending record's fixed fields", ()
       at: "1999-01-01T00:00:00.000Z",
       nextStage: "babysit-pr",
     });
-    const record = JSON.parse(readFileSync(stageEndingPath(worktree, "55"), "utf8"));
+    const record = readStageEnding(worktree, "55");
     assert.equal(record.spec, "55");
     assert.equal(record.stage, "dev-flow");
     assert.equal(record.attempt, "attempt-1");
@@ -3132,7 +3169,7 @@ test("caller details cannot override the stage ending record's fixed fields", ()
       attempt: "other-attempt",
       at: "1999-01-01T00:00:00.000Z",
     });
-    const envRecord = JSON.parse(readFileSync(stageEndingPath(worktree, "55"), "utf8"));
+    const envRecord = readStageEnding(worktree, "55");
     assert.equal(envRecord.spec, "55");
     assert.equal(envRecord.stage, "dev-flow");
     assert.equal(envRecord.attempt, "attempt-1");
@@ -3524,7 +3561,7 @@ function stubEnvironment({
           : `${recordStageEndingShell()}\n`;
   const argsLine =
     (logIdentity
-      ? `echo "identity $SKILLBOOK_CHAIN_SPEC $SKILLBOOK_CHAIN_STAGE $SKILLBOOK_CHAIN_ATTEMPT $SKILLBOOK_CHAIN_WORKTREE" >> ${shellQuote(log)}\n`
+      ? `echo "identity ${identityShellVars()}" >> ${shellQuote(log)}\n`
       : "") +
     (logArgs
       ? `args=$(printf '%s' "$*" | tr '\\n' ' ')\necho "pi attempt $n $args" >> ${shellQuote(log)}\n`
@@ -3986,7 +4023,7 @@ test("a stage that pauses on the person succeeds after one launch with no FAILED
   const { dir, log, env } = stubEnvironment({
     logArgs: true,
     endingScript:
-      `cd "$SKILLBOOK_CHAIN_WORKTREE" && SKILLBOOK_HOST=none ` +
+      `cd "$${STAGE_ENDING_ENV.worktree}" && SKILLBOOK_HOST=none ` +
       `node ${shellQuote(openGrill)} 55 ${shellQuote("Re-enter the grill for spec #55 on a decision-forcing finding.")} >/dev/null 2>&1\n`,
   });
   const worktree = join(dir, "worktree");
@@ -4005,7 +4042,7 @@ test("a stage that pauses on the person succeeds after one launch with no FAILED
     assert.ok(!result.stdout.includes("FAILED:"), result.stdout);
     assert.ok(!readFileSync(log, "utf8").split("\n").some((line) => line.startsWith("wake ")));
     assert.equal(existsSync(join(worktree, ".scratch", "software-factory", "stalled-55.json")), false);
-    const record = JSON.parse(readFileSync(stageEndingPath(worktree, "55"), "utf8"));
+    const record = readStageEnding(worktree, "55");
     assert.equal(record.ending, "pause");
     assert.equal(record.stage, "code-review-loop");
     assert.ok(record.attempt);
@@ -4040,7 +4077,7 @@ test("a last stage that declares done succeeds after one launch with no FAILED m
     assert.ok(!result.stdout.includes("FAILED:"), result.stdout);
     assert.ok(!readFileSync(log, "utf8").split("\n").some((line) => line.startsWith("wake ")));
     assert.equal(existsSync(join(worktree, ".scratch", "software-factory", "stalled-55.json")), false);
-    const record = JSON.parse(readFileSync(stageEndingPath(worktree, "55"), "utf8"));
+    const record = readStageEnding(worktree, "55");
     assert.equal(record.ending, "done");
     assert.equal(record.stage, "babysit-pr");
     assert.ok(record.attempt);

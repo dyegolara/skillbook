@@ -1,12 +1,12 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { DEFAULTS, providerAgent } from "./env-defaults.mjs";
 import { extractHandoffPath, failureLines } from "./host-shared.mjs";
-import { STAGE_ENDING_ENV, hasStageEnding, stageEndingPath } from "./stage-ending.mjs";
+import { STAGE_ENDING_ENV, hasStageEnding, readStageEnding, stageEndingPath } from "./stage-ending.mjs";
 import {
   KEPLER_ADAPTERS,
   NO_KEPLER_ADAPTER,
@@ -573,7 +573,7 @@ function assertPauseRecord(worktree) {
     hasStageEnding({ worktreePath: worktree, spec: "55", stage: "code-review-loop", attempt: "another-attempt" }),
     false
   );
-  const record = JSON.parse(readFileSync(stageEndingPath(worktree, "55"), "utf8"));
+  const record = readStageEnding(worktree, "55");
   assert.equal(record.ending, "pause");
   assert.equal(record.spec, "55");
   assert.equal(record.stage, "code-review-loop");
