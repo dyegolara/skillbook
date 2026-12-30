@@ -95,6 +95,61 @@ test("opening the status place on none prints the status command and stage logs 
   }
 });
 
+test("the status helper runs the loop for place and api kinds without place fields", async () => {
+  for (const kind of ["place", "api"]) {
+    const sent = [];
+    const host = {
+      name: "injected",
+      async findPlaceByLabel() {
+        return null;
+      },
+      async openPlace() {
+        return { kind, label: "chain #55: status" };
+      },
+      placeEnv: () => ({ SKILLBOOK_HOST: "injected" }),
+      async sendText(place, text) {
+        sent.push(text);
+      },
+      resultLine: () => [],
+    };
+    const wt = worktree();
+    try {
+      const result = await openStatusPlace({
+        spec: "55",
+        deps: { host, env: {}, worktreePath: wt.path, write: () => {} },
+      });
+      assert.equal(result.kind, kind);
+      assert.equal(sent.length, 1, `${kind} ran the status loop`);
+      assert.match(sent[0], /status-view\.mjs/);
+      assert.match(sent[0], /sleep 30/);
+      assert.match(result.command, /^node '.*\/status-view\.mjs' 55$/);
+    } finally {
+      wt.cleanup();
+    }
+  }
+});
+
+test("the status helper trusts an existing place's kind instead of synthesizing one", async () => {
+  const host = {
+    name: "injected",
+    async findPlaceByLabel() {
+      return { label: "chain #55: status", terminalId: "existing-1" };
+    },
+    resultLine: () => [],
+  };
+  const wt = worktree();
+  try {
+    const result = await openStatusPlace({
+      spec: "55",
+      deps: { host, env: {}, worktreePath: wt.path, write: () => {} },
+    });
+    assert.equal(result.kind, undefined);
+    assert.equal(result.reused, true);
+  } finally {
+    wt.cleanup();
+  }
+});
+
 test("opening the status place on hc types the 30 second loop once and reuses the live place", async () => {
   const places = new Map();
   const calls = [];

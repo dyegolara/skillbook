@@ -56,10 +56,7 @@ async function launchStageWithHost({ stage, spec, pointers, flags, deps = {} }) 
     existing !== null && existing !== undefined
       ? await host.openPlace({ ...context, existing })
       : await host.openPlace({ ...context, existing: null, relaunch: false });
-  if (place?.detached) {
-    const { detached: _detached, ...fallbackResult } = place;
-    return { result: fallbackResult, host };
-  }
+  if (place?.kind === "nohup") return { result: place, host };
 
   const reused = Boolean(existing) || Boolean(place?.reused);
   const openPlace = () =>
@@ -82,7 +79,7 @@ async function launchStageWithHost({ stage, spec, pointers, flags, deps = {} }) 
 
   const result = {
     ...confirmed,
-    kind: confirmed.kind ?? place.kind ?? "unknown",
+    kind: confirmed.kind,
     label,
     terminalId: confirmed.terminalId ?? confirmed.placeId ?? place.terminalId ?? place.placeId,
     reused,

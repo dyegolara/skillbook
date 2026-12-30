@@ -256,7 +256,8 @@ _Avoid_: new chain.
 `grill-with-spec`'s decision-forcing entry, entered from `code-review-loop`:
 grill the decision, write new ADRs, refine the original spec's scope in
 comments — no `to-spec`, no new spec — then hand off to `dev-flow`. Its
-stage launch anchors like every mid-chain launch: no id flags.
+stage launch uses the same command as every other launch, with no id flags;
+the host resolves what it needs.
 _Avoid_: resume, decision form.
 
 **Wake**:

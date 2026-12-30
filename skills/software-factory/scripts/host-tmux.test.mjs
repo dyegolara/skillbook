@@ -447,3 +447,22 @@ test("the wake on tmux opens the place and prints the pause in the launching con
     resumeCommand,
   ]);
 });
+
+test("the result line takes its attach command from tmuxReach, not a copied reach field", () => {
+  const place = {
+    kind: "place",
+    label: "chain #55: dev-flow",
+    windowName: "chain-55-dev-flow",
+    terminalId: "%1",
+    detachedSession: true,
+    sessionName: "skillbook-chain-55",
+  };
+  assert.equal(
+    host.resultLine("launch-stage", place)[0],
+    "launch-stage: launched chain #55: dev-flow in tmux window chain-55-dev-flow (%1); attach with tmux attach -t skillbook-chain-55"
+  );
+  assert.equal(
+    host.resultLine("launch-stage", { ...place, detachedSession: false, reach: "tmux attach -t stale" })[0],
+    "launch-stage: launched chain #55: dev-flow in tmux window chain-55-dev-flow (%1)"
+  );
+});

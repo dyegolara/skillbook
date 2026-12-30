@@ -16,10 +16,10 @@
  * Every `openPlace` and `openAgent` result carries a `kind` naming its route:
  * `place` (a multiplexer place), `api` (a host API place or session), `nohup`
  * (a detached launch), `none` (no place), `pause` (the grill could not open),
- * or `fallback` (the wake could not open). A detached launch result also
- * carries `detached: true` so the launch helper returns it without injection
- * or confirmation. Hosts may add their own fields for their `resultLine`; the
- * launch helper adds `reach` from the host's `reachPlace`.
+ * or `fallback` (the wake could not open). The launch helper returns a `nohup`
+ * result without injection or confirmation; the status helper sends its loop
+ * only for `place` or `api`. Hosts may add their own fields for their
+ * `resultLine`; the launch helper adds `reach` from the host's `reachPlace`.
  */
 import { host as hcHost } from "./host-hc.mjs";
 import { host as tmuxHost } from "./host-tmux.mjs";
