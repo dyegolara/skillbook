@@ -178,9 +178,9 @@ export function stripAnsi(text) {
  * post-injection check relaunches once.
  */
 export class SentinelTimeoutError extends Error {
-  constructor({ terminalId, sentinel, timeoutMs, relaunched }) {
+  constructor({ placeId, sentinel, timeoutMs, relaunched }) {
     super(
-      `terminal ${terminalId} did not show "${sentinel}" within ${timeoutMs}ms` +
+      `terminal ${placeId} did not show "${sentinel}" within ${timeoutMs}ms` +
         (relaunched ? " after one relaunch" : "") +
         " — the stage launch is wedged"
     );
@@ -221,7 +221,7 @@ export async function confirmStarted({
   for (let relaunches = 0; ; relaunches += 1) {
     try {
       const polls = Math.max(1, Math.ceil(timeoutMs / pollIntervalMs));
-      const id = current.terminalId ?? current.placeId;
+      const id = current.placeId;
       let seen = false;
       for (let poll = 0; poll < polls; poll += 1) {
         if (poll > 0) await sleepImpl(pollIntervalMs);
@@ -237,7 +237,7 @@ export async function confirmStarted({
       }
       if (!seen) {
         throw new SentinelTimeoutError({
-          terminalId: id,
+          placeId: id,
           sentinel,
           timeoutMs,
           relaunched: relaunches > 0,

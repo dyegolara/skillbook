@@ -286,15 +286,15 @@ export async function startFlowHost(host, { env, hcTimeoutMs }) {
       worktreePath: deps.worktreePath,
       lines,
       startLine: (result, sentinel) =>
-        keplerStartLine({ apiBase, terminalId: result.terminalId, sentinel }),
+        keplerStartLine({ apiBase, terminalId: result.placeId, sentinel }),
       placesLabelled: async (label) =>
         (await getJson("/terminal/list")).filter((entry) => entry.label === label && !entry.exited),
-      placeText: (result) => readTerminalPlaceText({ apiBase, terminalId: result.terminalId }),
+      placeText: (result) => readTerminalPlaceText({ apiBase, terminalId: result.placeId }),
       async placeLabel(result) {
         if (result.sessionId) {
           return (await getJson("/agent/sessions")).find((entry) => entry.id === result.sessionId)?.label;
         }
-        return (await getJson("/terminal/list")).find((entry) => entry.id === result.terminalId)?.label;
+        return (await getJson("/terminal/list")).find((entry) => entry.id === result.placeId)?.label;
       },
       // The first place never gets its input, so the chain closes it and opens another.
       stallFirstLaunch() {
@@ -316,9 +316,9 @@ export async function startFlowHost(host, { env, hcTimeoutMs }) {
           deps: { ...deps, fetchImpl, sleepImpl: (ms) => sleep(relaunched ? ms : 0) },
           async assertClosed(result) {
             assert.ok(relaunched, "the chain relaunched after the stall");
-            assert.notEqual(result.terminalId, stalledId);
+            assert.notEqual(result.placeId, stalledId);
             assert.equal(await isOpen(stalledId), false, "the chain closed the stalled place");
-            assert.equal(await isOpen(result.terminalId), true, "the relaunched place stays open");
+            assert.equal(await isOpen(result.placeId), true, "the relaunched place stays open");
           },
         };
       },
@@ -356,11 +356,11 @@ export async function startFlowHost(host, { env, hcTimeoutMs }) {
       lines,
       startLine: (result, sentinel) =>
         eventually(async () => {
-          const text = stripAnsi(await hcRead(result.terminalId, deps));
+          const text = stripAnsi(await hcRead(result.placeId, deps));
           return sentinelSeen(text, sentinel) && text;
-        }, `start line "${sentinel}" in hc place ${result.terminalId}`),
-      placeText: async (result) => stripAnsi(await hcRead(result.terminalId, deps)),
-      placeLabel: async (result) => (await hcGetTerminal(result.terminalId ?? result.placeId, deps)).terminal?.labels?.title,
+        }, `start line "${sentinel}" in hc place ${result.placeId}`),
+      placeText: async (result) => stripAnsi(await hcRead(result.placeId, deps)),
+      placeLabel: async (result) => (await hcGetTerminal(result.placeId, deps)).terminal?.labels?.title,
       // The first place never gets its input, so the chain closes it and opens another.
       stallFirstLaunch() {
         let stalledId = null;
@@ -381,10 +381,10 @@ export async function startFlowHost(host, { env, hcTimeoutMs }) {
           deps: { ...deps, hcRunner, sleepImpl: (ms) => sleep(relaunched ? ms : 0) },
           async assertClosed(result) {
             assert.ok(relaunched, "the chain relaunched after the stall");
-            assert.notEqual(result.terminalId, stalledId);
+            assert.notEqual(result.placeId, stalledId);
             // A close removes the place. One that only finished is still listed.
             assert.equal(await stateOf(stalledId), undefined, "the chain closed the stalled place");
-            assert.equal(await stateOf(result.terminalId), "live", "the relaunched place stays open");
+            assert.equal(await stateOf(result.placeId), "live", "the relaunched place stays open");
           },
         };
       },
@@ -434,10 +434,10 @@ export async function startFlowHost(host, { env, hcTimeoutMs }) {
         eventually(async () => {
           const text = stripAnsi(await tmuxHost.readPlaceText(result, deps));
           return sentinelSeen(text, sentinel) && text;
-        }, `start line "${sentinel}" in tmux window ${result.terminalId}`),
+        }, `start line "${sentinel}" in tmux window ${result.placeId}`),
       placeText: async (result) => stripAnsi(await tmuxHost.readPlaceText(result, deps)),
       placeLabel: async (result) =>
-        (await tmuxWindowInfo(result.terminalId ?? result.placeId, deps))?.label,
+        (await tmuxWindowInfo(result.placeId, deps))?.label,
       // The first place never gets its input, so the chain closes it and opens another.
       stallFirstLaunch() {
         let stalledId = null;
@@ -445,7 +445,7 @@ export async function startFlowHost(host, { env, hcTimeoutMs }) {
         const proxy = {
           ...tmuxHost,
           async sendText(place, text, sendDeps) {
-            const id = place.terminalId ?? place.placeId;
+            const id = place.placeId;
             if (stalledId === null) {
               stalledId = id;
               assert.ok(await tmuxWindowInfo(id, deps), "the stalled place is open before the chain closes it");
@@ -459,9 +459,9 @@ export async function startFlowHost(host, { env, hcTimeoutMs }) {
           deps: { ...deps, host: proxy, sleepImpl: (ms) => sleep(relaunched ? ms : 0) },
           async assertClosed(result) {
             assert.ok(relaunched, "the chain relaunched after the stall");
-            assert.notEqual(result.terminalId, stalledId);
+            assert.notEqual(result.placeId, stalledId);
             assert.equal(await tmuxWindowInfo(stalledId, deps), null, "the chain closed the stalled place");
-            assert.ok(await tmuxWindowInfo(result.terminalId, deps), "the relaunched place stays open");
+            assert.ok(await tmuxWindowInfo(result.placeId, deps), "the relaunched place stays open");
           },
         };
       },
@@ -700,7 +700,7 @@ async function assertKeplerStatusPlace(observer, label) {
   const [{ id, repoId, worktreeId, taskId, worktreePath }] = places;
   assert.deepEqual({ repoId, worktreeId, taskId, worktreePath }, { ...observer.flags, worktreePath: observer.worktreePath });
 
-  const screen = await waitForStatusView(observer, { terminalId: id }, spec, "a pass of the status view in the Kepler status place");
+  const screen = await waitForStatusView(observer, { placeId: id }, spec, "a pass of the status view in the Kepler status place");
   assertStatusViewPass(screen, spec);
 
   const again = await openStatusPlace({ spec, deps: observer.deps });
@@ -728,22 +728,22 @@ async function assertHcStatusPlace(observer, place, label) {
   else assert.ok(typed.includes("sleep 30"));
   const again = await openStatusPlace({ spec, deps: observer.deps });
   assert.equal(again.reused, true);
-  assert.equal(again.terminalId, place.terminalId);
+  assert.equal(again.placeId, place.placeId);
 }
 
 /** The tmux status place: a window named after the label running the status view. */
 async function assertTmuxStatusPlace(observer, place, label) {
   const spec = INTEGRATION_SPEC;
   assert.equal(place.kind, "place");
-  const info = await tmuxWindowInfo(place.terminalId, observer.deps);
-  assert.ok(info, `the tmux status window is open: ${place.terminalId}`);
+  const info = await tmuxWindowInfo(place.placeId, observer.deps);
+  assert.ok(info, `the tmux status window is open: ${place.placeId}`);
   assert.equal(info.label, label);
   assert.equal(info.windowName, placeName(label));
   const screen = await waitForStatusView(observer, place, spec, "a pass of the status view in the tmux status place");
   assertStatusViewPass(screen, spec);
   const again = await openStatusPlace({ spec, deps: observer.deps });
   assert.equal(again.reused, true);
-  assert.equal(again.terminalId, place.terminalId);
+  assert.equal(again.placeId, place.placeId);
 }
 
 /**
@@ -799,7 +799,7 @@ export async function runFlow(host, flowName, handoffPath) {
         const again = await launchAndWitness(observer, "code-review-loop", handoffPath);
         if (host !== "none") {
           assert.equal(again.reused, true);
-          assert.equal(again.terminalId, first.terminalId);
+          assert.equal(again.placeId, first.placeId);
         }
         break;
       }

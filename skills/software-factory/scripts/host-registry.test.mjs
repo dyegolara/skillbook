@@ -1,5 +1,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import {
   HOSTS,
   HOST_CONTRACT_OPERATIONS,
@@ -72,7 +75,7 @@ test("host contract conformance: the registry lists multiplexer hosts in detecti
       resumeCommand: "resume",
     });
     assert.ok(Array.isArray(pause), `${host.name} pauseLines returns a line list`);
-    const reach = host.reachPlace({ placeId: "p1", terminalId: "p1" });
+    const reach = host.reachPlace({ placeId: "p1" });
     assert.ok(reach === null || typeof reach === "string", `${host.name} reaches a place with a command or nothing`);
     const places = await host.listPlaces({ worktreePath: "/work/tree", deps: CONFORMANCE_LIST_DEPS[host.name] });
     assert.ok(Array.isArray(places), `${host.name} listPlaces returns an array`);
@@ -85,6 +88,68 @@ test("host contract conformance: the registry lists multiplexer hosts in detecti
     const env = host.placeEnv({ spec: "1", worktreePath: "/work/tree", env: {}, deps: CONFORMANCE_LIST_DEPS[host.name] });
     assert.ok(env && typeof env === "object" && !Array.isArray(env), `${host.name} placeEnv returns an environment`);
     assert.equal(env.SKILLBOOK_HOST, host.name, `${host.name} placeEnv selects its host`);
+  }
+});
+
+test("every multiplexer host carries one canonical placeId in its place records, not a duplicated terminalId", async () => {
+  const worktreePath = "/work/tree";
+  const chainLabel = "chain #1: dev-flow";
+  const listed = {
+    hc: await hostByName("hc").listPlaces({
+      worktreePath,
+      deps: {
+        env: {},
+        hcRunner: async () => ({
+          status: 0,
+          stdout: JSON.stringify({
+            terminals: [{ address: "p1", state: "live", cwd: worktreePath, labels: { title: chainLabel } }],
+          }),
+          stderr: "",
+        }),
+      },
+    }),
+    tmux: await hostByName("tmux").listPlaces({
+      worktreePath,
+      deps: {
+        env: {},
+        tmuxRunner: async () => ({
+          status: 0,
+          stdout: `w1|sess|chain-1-dev-flow|${encodeURIComponent(chainLabel)}|${encodeURIComponent(worktreePath)}|pane1|1|bash|/dev/tty1\n`,
+          stderr: "",
+        }),
+      },
+    }),
+    kepler: await hostByName("kepler").listPlaces({
+      worktreePath,
+      deps: {
+        env: {},
+        apiBase: "http://api.test",
+        fetchImpl: async () => ({
+          ok: true,
+          status: 200,
+          text: async () => JSON.stringify([{ id: "p1", worktreePath, label: chainLabel }]),
+        }),
+      },
+    }),
+  };
+  const expected = { hc: "p1", tmux: "w1", kepler: "p1" };
+  for (const [name, places] of Object.entries(listed)) {
+    assert.equal(places.length, 1, `${name} lists the chain place`);
+    assert.equal(places[0].placeId, expected[name], `${name} carries the place id in placeId`);
+    assert.equal("terminalId" in places[0], false, `${name} carries no duplicated terminalId field`);
+  }
+  const dir = mkdtempSync(join(tmpdir(), "none-place-"));
+  try {
+    const place = await hostByName("none").openPlace({
+      kind: "launch",
+      label: chainLabel,
+      worktreePath: dir,
+      deps: { env: {} },
+    });
+    assert.ok(place.placeId, "none carries the place id in placeId");
+    assert.equal("terminalId" in place, false, "none carries no duplicated terminalId field");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
   }
 });
 

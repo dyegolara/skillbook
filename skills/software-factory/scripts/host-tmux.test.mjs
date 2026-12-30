@@ -73,6 +73,7 @@ test("a tmux place is a window named after the label, opens in a detached sessio
     deps: fx.deps,
   });
   assert.equal(place.kind, "place");
+  assert.equal("terminalId" in place, false);
   assert.equal(place.windowName, "chain-55-dev-flow");
   assert.equal(place.windowName, "chain #55: dev-flow".toLowerCase().replace(/[^a-z0-9_-]+/g, "-"));
   assert.equal(place.sessionName, tmuxSessionName("55"));
@@ -80,7 +81,7 @@ test("a tmux place is a window named after the label, opens in a detached sessio
   assert.equal(place.detachedSession, true);
   assert.equal(await host.reachPlace(place), "tmux attach -t skillbook-chain-55");
 
-  const info = await tmuxWindowInfo(place.terminalId, fx.deps);
+  const info = await tmuxWindowInfo(place.placeId, fx.deps);
   assert.ok(info, "the window is open");
   assert.equal(info.windowName, "chain-55-dev-flow");
   assert.equal(info.label, label);
@@ -88,7 +89,8 @@ test("a tmux place is a window named after the label, opens in a detached sessio
   assert.equal(info.worktreePath, fx.worktreePath);
 
   const found = await host.findPlaceByLabel({ label, worktreePath: fx.worktreePath, deps: fx.deps });
-  assert.equal(found?.terminalId, place.terminalId);
+  assert.equal(found?.placeId, place.placeId);
+  assert.equal("terminalId" in found, false);
   assert.equal(await host.findPlaceByLabel({ label, worktreePath: "/elsewhere", deps: fx.deps }), null);
 
   const lines = host.resultLine("launch-stage", { ...place, reused: false });
@@ -97,7 +99,7 @@ test("a tmux place is a window named after the label, opens in a detached sessio
   assert.match(lines[0], /attach with tmux attach -t skillbook-chain-55/);
 
   await host.close(place, fx.deps);
-  assert.equal(await tmuxWindowInfo(place.terminalId, fx.deps), null);
+  assert.equal(await tmuxWindowInfo(place.placeId, fx.deps), null);
 });
 
 test("inside a tmux session a place opens in that session and prints no attach command", async (t) => {
@@ -127,7 +129,7 @@ test("inside a tmux session a place opens in that session and prints no attach c
   });
   assert.equal(place.sessionName, "work-session");
   assert.equal(place.detachedSession, false);
-  const info = await tmuxWindowInfo(place.terminalId, fx.deps);
+  const info = await tmuxWindowInfo(place.placeId, fx.deps);
   assert.equal(info?.sessionName, "work-session");
   const sessions = (await tmuxExec(["list-sessions", "-F", "#{session_name}"], fx.deps)).stdout
     .split("\n")
@@ -150,7 +152,7 @@ test("a tmux window opened by tmux sees the forced multiplexer host variable and
     deps: fx.deps,
   });
   await eventually(
-    async () => (await tmuxWindowInfo(place.terminalId, fx.deps))?.foregroundKind === "bare-shell",
+    async () => (await tmuxWindowInfo(place.placeId, fx.deps))?.foregroundKind === "bare-shell",
     "the tmux window is a bare shell"
   );
   const marker = join(fx.root, "host-env");
@@ -197,7 +199,7 @@ if (path) writeFileSync(path, "# stub agent handoff\\n" + process.argv.slice(2).
   assert.equal(result.label, "chain #55: dev-flow");
   assert.equal(result.reused, false);
   assert.equal(result.reach, "tmux attach -t skillbook-chain-55");
-  const text = await host.readPlaceText({ terminalId: result.terminalId }, deps);
+  const text = await host.readPlaceText({ placeId: result.placeId }, deps);
   assert.ok(stageSentinel("55", "dev-flow").split("\n").every((line) => text.includes(line.trim())));
   const written = await eventually(() => existsSync(handoff) && readFileSync(handoff, "utf8"), "the stub agent handoff");
   assert.match(written, /pointers for stage launch/);
@@ -216,7 +218,7 @@ test("a finished tmux bare-shell window frees its name; an agent or running laun
     deps: fx.deps,
   });
   await eventually(
-    async () => (await tmuxWindowInfo(first.terminalId, fx.deps))?.foregroundKind === "bare-shell",
+    async () => (await tmuxWindowInfo(first.placeId, fx.deps))?.foregroundKind === "bare-shell",
     "the first place is a bare shell"
   );
   // A keeper window keeps the detached session and its window-id counter.
@@ -233,8 +235,8 @@ test("a finished tmux bare-shell window frees its name; an agent or running laun
     worktreePath: fx.worktreePath,
     deps: fx.deps,
   });
-  assert.notEqual(second.terminalId, first.terminalId);
-  assert.equal(await tmuxWindowInfo(first.terminalId, fx.deps), null, "the bare shell was freed");
+  assert.notEqual(second.placeId, first.placeId);
+  assert.equal(await tmuxWindowInfo(first.placeId, fx.deps), null, "the bare shell was freed");
   const rows = (await tmuxExec(["list-windows", "-a", "-F", "#{window_name}"], fx.deps)).stdout
     .split("\n")
     .filter((name) => name === "chain-55-dev-flow");
@@ -244,7 +246,7 @@ test("a finished tmux bare-shell window frees its name; an agent or running laun
   writeFileSync(script, "sleep 30\n");
   await host.sendText(second, `bash '${script}'\n`, fx.deps);
   await eventually(
-    async () => (await tmuxWindowInfo(second.terminalId, fx.deps))?.foregroundKind === "launch",
+    async () => (await tmuxWindowInfo(second.placeId, fx.deps))?.foregroundKind === "launch",
     "the running launch script foreground"
   );
   await assert.rejects(
@@ -282,7 +284,7 @@ test("a finished tmux bare-shell window frees its name; an agent or running laun
   });
   assert.equal(wake.kind, "place");
   await eventually(
-    async () => (await tmuxWindowInfo(wake.terminalId, fx.deps))?.foregroundKind === "agent",
+    async () => (await tmuxWindowInfo(wake.placeId, fx.deps))?.foregroundKind === "agent",
     "the wake agent foreground"
   );
   await assert.rejects(
@@ -343,7 +345,7 @@ setInterval(() => {}, 1000);
   });
   assert.equal(first.kind, "place");
   await eventually(
-    async () => (await tmuxWindowInfo(first.terminalId, deps))?.foregroundKind === "agent",
+    async () => (await tmuxWindowInfo(first.placeId, deps))?.foregroundKind === "agent",
     "the grill agent foreground"
   );
   const again = await host.openAgent({
@@ -357,7 +359,7 @@ setInterval(() => {}, 1000);
     deps,
   });
   assert.equal(again.delivered, true);
-  assert.equal(again.terminalId, first.terminalId);
+  assert.equal(again.placeId, first.placeId);
   const log = await eventually(() => {
     if (!existsSync(received)) return false;
     const text = readFileSync(received, "utf8");
@@ -390,7 +392,7 @@ test("the grill decision-forcing route on tmux opens the place and prints the pa
   });
 
   assert.equal(result.kind, "place");
-  const info = await tmuxWindowInfo(result.terminalId, fx.deps);
+  const info = await tmuxWindowInfo(result.placeId, fx.deps);
   assert.ok(info, "the grill window is open");
   assert.equal(info.label, "chain #55: grill-with-spec");
   assert.match(lines[0], /^open-grill-session: opened chain #55: grill-with-spec in tmux window chain-55-grill-with-spec/);
@@ -433,7 +435,7 @@ test("the wake on tmux opens the place and prints the pause in the launching con
   });
 
   assert.equal(result.kind, "place");
-  const info = await tmuxWindowInfo(result.terminalId, fx.deps);
+  const info = await tmuxWindowInfo(result.placeId, fx.deps);
   assert.ok(info, "the wake window is open");
   assert.equal(info.label, "chain #55: wake — dev-flow");
   assert.match(lines[0], /^open-wake-session: woke chain #55: wake — dev-flow in tmux window chain-55-wake-dev-flow/);
@@ -453,7 +455,7 @@ test("the result line takes its attach command from tmuxReach, not a copied reac
     kind: "place",
     label: "chain #55: dev-flow",
     windowName: "chain-55-dev-flow",
-    terminalId: "%1",
+    placeId: "%1",
     detachedSession: true,
     sessionName: "skillbook-chain-55",
   };

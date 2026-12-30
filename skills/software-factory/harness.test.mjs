@@ -94,7 +94,8 @@ test("the fixture drives the real helper over loopback HTTP: start, input, then 
     worktreePath: FIXTURE.worktreePath,
     label: `chain #${FIXTURE.spec}: dev-flow`,
   });
-  assert.equal(out.result.terminalId, "term-fixture");
+  assert.equal(out.result.placeId, "term-fixture");
+  assert.equal("terminalId" in out.result, false);
   assert.match(out.input, /^bash '\/.*\/launch\.sh'\n$/, "the injected input is the one short script line");
   assert.ok(
     out.script.includes(`CHAIN-STAGE-START: chain #${FIXTURE.spec} dev-flow`),
@@ -684,7 +685,7 @@ test("an hc place call the flows make that never ends is killed and fails as a t
   const { bin, home } = writeStubHc(t, "read ", 'echo $$ > "$HOME/hung.pid"; setsid sleep 300 & exec sleep 300');
   const observer = await startStubHcFlowHost(t, bin);
 
-  await assert.rejects(observer.placeText({ terminalId: "t-place" }), /^Error: hc read: timed out after 2000 ms$/);
+  await assert.rejects(observer.placeText({ placeId: "t-place" }), /^Error: hc read: timed out after 2000 ms$/);
   const hung = Number(readFileSync(join(home(), "hung.pid"), "utf8"));
   assert.throws(() => process.kill(hung, 0), { code: "ESRCH" }, "the hung call is killed");
   await assert.rejects(observer.stop(), /^Error: hc read: timed out after 2000 ms$/);

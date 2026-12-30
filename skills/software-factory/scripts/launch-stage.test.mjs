@@ -569,7 +569,8 @@ test("an API launch does not require the caller's API key; authentication is use
     }
   );
   assert.equal(result.kind, "api");
-  assert.equal(result.terminalId, "term-auth");
+  assert.equal(result.placeId, "term-auth");
+  assert.equal("terminalId" in result, false);
   assert.equal(spawnCalls.length, 0);
 });
 
@@ -1538,7 +1539,7 @@ test("a fresh Kepler launch with KEPLER_SESSION_ID and no anchor starts with the
     write: () => {},
   });
   assert.equal(result.kind, "api");
-  assert.equal(result.terminalId, "term-fresh");
+  assert.equal(result.placeId, "term-fresh");
   const start = calls.find((call) => call.url.endsWith("/terminal/start"));
   assert.deepEqual(start.body, {
     repoId: "r",
@@ -1837,7 +1838,7 @@ test("a later code-review-loop round reuses the labeled Kepler terminal instead 
 
   assert.equal(result.kind, "api");
   assert.equal(result.reused, true);
-  assert.equal(result.terminalId, "term-reuse");
+  assert.equal(result.placeId, "term-reuse");
   assert.deepEqual(lines, [
     "launch-stage: delivered chain #77: code-review-loop into Kepler terminal term-reuse",
   ]);
@@ -1864,7 +1865,7 @@ test("findLabeledTerminal matches a live documented list entry by id", async () 
     kind: "api",
     worktreePath,
     label: "chain #77: code-review-loop",
-    terminalId: "t1",
+    placeId: "t1",
   });
 });
 
@@ -1908,7 +1909,7 @@ test("a later code-review-loop round starts a fresh terminal when the labeled on
     write: () => {},
   });
   assert.equal(result.reused, false);
-  assert.equal(result.terminalId, "term-fresh");
+  assert.equal(result.placeId, "term-fresh");
   assert.ok(calls.some((call) => call.url.endsWith("/terminal/start")));
 });
 
@@ -1955,7 +1956,7 @@ test("a later code-review-loop round reuses an existing hc place instead of hc r
 
   assert.equal(result.kind, "place");
   assert.equal(result.reused, true);
-  assert.equal(result.terminalId, "t-review");
+  assert.equal(result.placeId, "t-review");
   assert.ok(!hcCalls.some((argv) => argv[0] === "run"));
   assert.deepEqual(lines, ["launch-stage: delivered chain #77: code-review-loop into hc terminal t-review"]);
 });
@@ -1983,7 +1984,7 @@ test("the spec argument builds the label — never the anchor terminal's label",
   });
 
   assert.equal(result.kind, "api");
-  assert.equal(result.terminalId, "term-new");
+  assert.equal(result.placeId, "term-new");
   assert.equal(result.label, "chain #77: code-review-loop");
   assert.deepEqual(lines, ["launch-stage: launched chain #77: code-review-loop in Kepler terminal term-new"]);
 
@@ -2210,7 +2211,7 @@ test("explicit id flags bootstrap a fresh run with no anchor and no list call", 
 
     assert.equal(result.kind, "api");
     assert.equal(result.label, "chain #55: dev-flow");
-    assert.equal(result.terminalId, "term-fresh");
+    assert.equal(result.placeId, "term-fresh");
     assert.deepEqual(
       calls.map((call) => call.url),
       [
@@ -2674,7 +2675,7 @@ test("the helper's post-injection check: a wedged terminal is closed and relaunc
   const result = await main(["dev-flow", "55", "pointers"], verifyDeps({ fetchImpl, WebSocketImpl }));
 
   assert.equal(result.kind, "api");
-  assert.equal(result.terminalId, "term-new-2");
+  assert.equal(result.placeId, "term-new-2");
   assert.deepEqual(
     inputs().map((body) => body.terminalId),
     ["term-new", "term-new-2"],

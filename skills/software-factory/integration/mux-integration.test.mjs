@@ -316,17 +316,17 @@ describe("mux integration", { concurrency: 1 }, () => {
       assert.equal(launched.kind, "place");
       assert.equal(launched.reused, false);
       assert.equal(launched.missingSpace, false);
-      const text = stripAnsi(await hcRead(launched.terminalId, deps));
+      const text = stripAnsi(await hcRead(launched.placeId, deps));
       assert.ok(sentinelSeen(text, stageSentinel(INTEGRATION_SPEC, "dev-flow")), "the place shows the start line");
 
       const found = await findHcPlaceByTitle({ label: launched.label, worktreePath, deps });
-      assert.equal(found?.placeId, launched.terminalId);
-      assert.deepEqual(hc(["get", launched.terminalId, "--json"]).labels, {
+      assert.equal(found?.placeId, launched.placeId);
+      assert.deepEqual(hc(["get", launched.placeId, "--json"]).labels, {
         title: launched.label,
         "herdr.space": "probe",
       });
 
-      await hcClose(launched.terminalId, deps);
+      await hcClose(launched.placeId, deps);
       assert.equal(await findHcPlaceByTitle({ label: launched.label, worktreePath, deps }), null);
       const listed = hc(["ls", "--all", "--json"]).terminals.map((entry) => entry.address);
       assert.deepEqual(listed, [lab.hostAddress]);

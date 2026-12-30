@@ -166,7 +166,8 @@ test("an hc stage place copies herdr.space, keeps the parent, and does not fetch
   assert.equal(labelValues(argv).some((value) => value.startsWith("herdr.tab=")), false);
   assert.equal(fixture.calls.some((call) => call[0] === "get" && call[1] === "t-host"), true);
   assert.equal(lines.some((line) => line.includes("herdr.space")), false);
-  assert.equal(result.terminalId, "t99");
+  assert.equal(result.placeId, "t99");
+  assert.equal("terminalId" in result, false);
   assert.equal(lines.includes("launch-stage: launched chain #55: dev-flow in hc terminal t99"), true);
 });
 
@@ -253,6 +254,8 @@ test("the none path spawns the wrapper, names the log, and does not call hc or K
     },
   });
   assert.equal(result.kind, "none");
+  assert.equal(result.placeId, result.log);
+  assert.equal("terminalId" in result, false);
   assert.equal(calls.length, 1);
   const chainFiles = join(WORKTREE_PATH, ".scratch", "software-factory");
   assert.ok(

@@ -133,7 +133,7 @@ test("the status helper trusts an existing place's kind instead of synthesizing 
   const host = {
     name: "injected",
     async findPlaceByLabel() {
-      return { label: "chain #55: status", terminalId: "existing-1" };
+      return { label: "chain #55: status", placeId: "existing-1" };
     },
     resultLine: () => [],
   };
@@ -245,11 +245,12 @@ test("opening the status place on Kepler starts one labelled place, types the lo
     const result = await openStatusPlace({ spec: "55", deps });
     assert.equal(result.kind, "api");
     assert.equal(result.label, "chain #55: status");
-    assert.ok(result.terminalId);
+    assert.ok(result.placeId);
+    assert.equal("terminalId" in result, false);
     const started = api.calls.filter((call) => call.method === "POST" && call.path === "/terminal/start");
     assert.equal(started.length, 1);
     assert.deepEqual(started[0].body, { ...ids, worktreePath: wt.path, label: "chain #55: status" });
-    const input = api.inputs.find((entry) => entry.terminalId === result.terminalId).input;
+    const input = api.inputs.find((entry) => entry.terminalId === result.placeId).input;
     assert.ok(input.includes("status-view.mjs"), input);
     assert.ok(input.includes("sleep 30"), input);
     assert.ok(input.includes("SKILLBOOK_HOST='kepler'"), input);
@@ -257,7 +258,7 @@ test("opening the status place on Kepler starts one labelled place, types the lo
 
     const again = await openStatusPlace({ spec: "55", deps });
     assert.equal(again.reused, true);
-    assert.equal(again.terminalId, result.terminalId);
+    assert.equal(again.placeId, result.placeId);
     assert.equal(api.calls.filter((call) => call.method === "POST" && call.path === "/terminal/start").length, 1);
   } finally {
     await api.close();
@@ -349,7 +350,7 @@ test("opening the status place on tmux opens a window whose loop prints the stat
   assert.equal(result.kind, "place");
   assert.equal(result.label, "chain #55: status");
   const text = await eventually(async () => {
-    const captured = await tmuxExec(["capture-pane", "-p", "-J", "-S", "-", "-t", result.terminalId], { env });
+    const captured = await tmuxExec(["capture-pane", "-p", "-J", "-S", "-", "-t", result.placeId], { env });
     return captured.stdout.includes("== chain #55 (software-factory) ==") && captured.stdout;
   }, "the status view in the tmux status window");
   assert.match(text, /-- chain places:\n {2}chain #55: status/);
@@ -358,7 +359,7 @@ test("opening the status place on tmux opens a window whose loop prints the stat
 
   const again = await openStatusPlace({ spec: "55", deps });
   assert.equal(again.reused, true);
-  assert.equal(again.terminalId, result.terminalId);
+  assert.equal(again.placeId, result.placeId);
   const windows = (await tmuxExec(["list-windows", "-a", "-F", "#{@skillbook_label}"], { env })).stdout
     .split("\n")
     .filter((label) => decodeURIComponent(label) === "chain #55: status");
