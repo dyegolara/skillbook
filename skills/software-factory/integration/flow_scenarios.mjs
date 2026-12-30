@@ -14,7 +14,7 @@ import { spawn as nodeSpawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { delimiter, join } from "node:path";
+import { basename, delimiter, join } from "node:path";
 import { buildResumeCommand, stageLabel, stageSentinel } from "../scripts/chain-wrapper.mjs";
 import { launchStage } from "../scripts/launch-stage.mjs";
 import { openGrillSession } from "../scripts/open-grill-session.mjs";
@@ -569,6 +569,22 @@ export async function startFlowHost(host, { env, hcTimeoutMs }) {
 }
 
 /**
+ * A test that interrupts a flow names it in the file MUX_FLOW_HOLD points to.
+ * That flow stays open until the test removes the file, so it cannot end unseen.
+ */
+async function flowReleased(handoffPath) {
+  const file = process.env.MUX_FLOW_HOLD;
+  const held = () => {
+    try {
+      return basename(handoffPath).startsWith(`handoff-${readFileSync(file, "utf8")}-`);
+    } catch {
+      return false;
+    }
+  };
+  while (file && held()) await sleep(5);
+}
+
+/**
  * Launch one stage on the multiplexer host and assert its witness: the start
  * line in the multiplexer host's own read of the place, the handoff file from
  * the stub agent, and the place label where there is a place.
@@ -587,6 +603,7 @@ async function launchAndWitness(observer, stage, handoffPath) {
   const label = stageLabel(spec, stage);
   assert.ok(sentinelSeen(stripAnsi(await observer.startLine(result, sentinel)), sentinel), "start line");
   await handoffWritten(handoffPath);
+  await flowReleased(handoffPath);
   assert.equal(result.label, label);
   if (observer.placeLabel) assert.equal(await observer.placeLabel(result), label);
   return result;

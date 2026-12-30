@@ -51,7 +51,7 @@ async function runWithOwnTmp(t, args, vars = {}, during, { detached = false } = 
   for (const name of ["NODE_TEST_CONTEXT", "SKILLBOOK_HOST", ...Object.values(MUX_LAB_VARS)]) delete inherited[name];
   const child = spawn(process.execPath, args, {
     cwd: PACK,
-    env: isolateEnv({ ...inherited, TMPDIR: own, ...vars }),
+    env: isolateEnv({ ...inherited, TMPDIR: own, MUX_FLOW_HOLD: holdFile(own), ...vars }),
     stdio: ["ignore", "pipe", "pipe"],
     detached,
   });
@@ -73,8 +73,16 @@ async function assertEndsClean(own) {
   assert.deepEqual(leftovers(own), CLEAN);
 }
 
-/** Wait until the suite run in `own` is inside `flow`: its stub agent has written that flow's handoff. */
-async function flowRunning(own, flow) {
+/** Names the flow a run must not finish before its test has acted (`flowReleased`); outside `own`, which must end empty. */
+const holdFile = (own) => `${own}.hold`;
+
+/**
+ * Run `act` while the suite run in `own` is inside `flow`: its stub agent has
+ * written that flow's handoff. The run holds the flow open until `act` is done,
+ * so a busy test process sees it late but never misses it.
+ */
+async function inFlow(own, flow, act) {
+  writeFileSync(holdFile(own), flow);
   const inside = () =>
     readdirSync(own).some((dir) => {
       try {
@@ -85,6 +93,8 @@ async function flowRunning(own, flow) {
     });
   for (const deadline = Date.now() + 60_000; !inside() && Date.now() < deadline; ) await sleep(5);
   assert.ok(inside(), `the run got as far as flow ${flow}`);
+  await act();
+  rmSync(holdFile(own));
 }
 
 /** Signal a detached child's whole process group; false once the group is gone. */
@@ -160,9 +170,8 @@ describe("temp leftovers", { concurrency: true }, () => {
 
   test("a suite whose runner is gone while a flow runs fails and leaves nothing", async (t) => {
     // The context a runner gives a suite's process, whose results then go to a pipe nobody reads.
-    const { code, own } = await runWithOwnTmp(t, [SUITE], { NODE_TEST_CONTEXT: "child-v8" }, async (child, own) => {
-      await flowRunning(own, `${ONE_HOST}-chainStart`);
-      child.stdout.destroy();
+    const { code, own } = await runWithOwnTmp(t, [SUITE], { NODE_TEST_CONTEXT: "child-v8", MUX_HOSTS: ONE_HOST }, async (child, own) => {
+      await inFlow(own, `${ONE_HOST}-chainStart`, () => child.stdout.destroy());
     });
     assert.notEqual(code, 0);
     await assertEndsClean(own);
@@ -198,10 +207,9 @@ describe("temp leftovers", { concurrency: true }, () => {
       for (const flow of ["kepler-chainStart", "kepler-wake", "hc-nextStage", "tmux-chainStart", "none-chainStart"]) {
         test(`${signal} to the ${target} during ${flow} leaves nothing`, unless(flow.split("-")[0]), async (t) => {
           const interrupt = async (child, own) => {
-            await flowRunning(own, flow);
-            send(child, signal);
+            await inFlow(own, flow, () => send(child, signal));
           };
-          const { code, own, output } = await runWithOwnTmp(t, ["--test", SUITE], {}, interrupt, { detached: true });
+          const { code, own, output } = await runWithOwnTmp(t, ["--test", SUITE], { MUX_HOSTS: flow.split("-")[0] }, interrupt, { detached: true });
           assert.notEqual(code, 0, output);
           await assertEndsClean(own);
         });
@@ -210,10 +218,11 @@ describe("temp leftovers", { concurrency: true }, () => {
 
     test(`${signal} repeated during the cleanup does not stop it`, async (t) => {
       const interrupt = async (child, own) => {
-        await flowRunning(own, `${ONE_HOST}-nextStage`);
-        for (const deadline = Date.now() + 15_000; signalGroup(child, signal) && Date.now() < deadline; ) await sleep(5);
+        await inFlow(own, `${ONE_HOST}-nextStage`, async () => {
+          for (const deadline = Date.now() + 15_000; signalGroup(child, signal) && Date.now() < deadline; ) await sleep(5);
+        });
       };
-      const { code, own, output } = await runWithOwnTmp(t, ["--test", SUITE], {}, interrupt, { detached: true });
+      const { code, own, output } = await runWithOwnTmp(t, ["--test", SUITE], { MUX_HOSTS: ONE_HOST }, interrupt, { detached: true });
       assert.notEqual(code, 0, output);
       await assertEndsClean(own);
     });
