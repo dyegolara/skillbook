@@ -18,9 +18,10 @@ Amended 2026-12-08, after the review of `9d1de83`: the historical sentence in AD
 
 Amended 2026-12-08, with ADR-0019: the wake still opens on the program the stage was running, and it still sends no model and no effort. That program is the Agent of the Provider slot the stage was on when it gave up. `DEV_ENV_AGENT_<STAGE>` is not read. The sentences above stay as the history of the earlier rule.
 
-Amended 2026-12-19, spec #367: on an hc host, `open-wake-session.mjs` starts the
-giving-up slot's Agent interactively with the wake prompt on the argv (never
-print mode with an empty prompt), so the notice stays open in Herdr. Kepler hosts
-keep the session API path above. The hc grill conversation starts the first
-filled Provider slot's Agent interactively with that slot's grill model and
-effort when present (`open-grill-session.mjs` via `host-hc.mjs`).
+Amended 2026-12-19, spec #367: on the hc multiplexer host,
+`open-wake-session.mjs` starts the giving-up slot's Agent interactively with
+the wake prompt on the argv (never print mode with an empty prompt), so the
+notice stays open in Herdr. The Kepler multiplexer host keeps the session API
+path above. The hc grill conversation starts the first filled Provider slot's
+Agent interactively with that slot's grill model and effort when present
+(`open-grill-session.mjs` via `host-hc.mjs`).

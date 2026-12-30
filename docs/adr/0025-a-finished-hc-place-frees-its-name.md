@@ -2,22 +2,24 @@
 
 **Status**: Accepted
 
-**Context**: Spec #367. When a chain stage ends on a host that keeps places by
-name, the place often stays live with a bare shell in the foreground. The next
-launch of the same stage name fails with `name_taken`, the stage prints a
-handoff, and the chain stalls silently. ADR-0022 requires later factory stages
-to open a new conversation; it does not require reusing a stale bare shell as
-that conversation. Amended 2026-12-30 (spec #444, ADR-0032): the rule belongs
-to every host that keeps places by name, hc and tmux alike, not to hc alone.
+**Context**: Spec #367. When a chain stage ends on a multiplexer host that
+keeps places by name, the place often stays live with a bare shell in the
+foreground. The next launch of the same stage name fails with `name_taken`, the
+stage prints a handoff, and the chain stalls silently. ADR-0022 requires later
+factory stages to open a new conversation; it does not require reusing a stale
+bare shell as that conversation. Amended 2026-12-30 (spec #444, ADR-0032): the
+rule belongs to every multiplexer host that keeps places by name, hc and tmux
+alike, not to hc alone.
 
-**Decision**: Before opening a place with a chain stage name, a host that keeps
-places by name (ADR-0032) looks up a live place with that name. When its
-foreground is a bare shell (`bash`, `sh`, or `zsh` with no agent and no running
-launch script), the host sends `exit`, waits until the place is finished
-(bounded, ten seconds), and opens the new place with the same name. Scrollback
-stays in the host's own history; the host saves nothing extra. When the
-foreground is an agent or a running launch script, the launch keeps today's
-hard error so two stages never share one place.
+**Decision**: Before opening a place with a chain stage name, a multiplexer
+host that keeps places by name (ADR-0032) looks up a live place with that name.
+When its foreground is a bare shell (`bash`, `sh`, or `zsh` with no agent and
+no running launch script), the multiplexer host sends `exit`, waits until the
+place is finished (bounded, ten seconds), and opens the new place with the same
+name. Scrollback stays in the multiplexer host's own history; the multiplexer
+host saves nothing extra. When the foreground is an agent or a running launch
+script, the launch keeps today's hard error so two stages never share one
+place.
 
 **Consequences**: `host-hc.mjs` and `host-tmux.mjs` implement the check;
 packaged copies stay byte-identical. Decision-forcing grill delivery (spec #367

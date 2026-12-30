@@ -17,7 +17,7 @@ import { ALL_MUX_HOSTS, MUX_LAB_VARS, parseMuxHosts } from "./mux_hosts.mjs";
 
 const PACK = fileURLToPath(new URL("..", import.meta.url));
 const SUITE = "integration/mux-integration.test.mjs";
-/** The nested suite runs inherit MUX_HOSTS; a test that needs an unselected host is skipped. */
+/** The nested suite runs inherit MUX_HOSTS; a test that needs an unselected multiplexer host is skipped. */
 const HOSTS = parseMuxHosts();
 const HAVE_TMUX = tmuxOnPath(process.env);
 const unless = (host) => ({
@@ -28,7 +28,7 @@ const unless = (host) => ({
       : false,
 });
 const LAB_HOSTS = HOSTS.filter((host) => MUX_LAB_VARS[host]);
-/** The host whose flows the single-flow interruptions happen in. */
+/** The multiplexer host whose flows the single-flow interruptions happen in. */
 const ONE_HOST = HOSTS.includes("kepler") ? "kepler" : HOSTS[0];
 
 /** What a run left under its own TMPDIR: files, and processes still running. */
@@ -98,7 +98,7 @@ function signalGroup(child, signal) {
 }
 
 describe("temp leftovers", { concurrency: true }, () => {
-  test(`a passing ${SUITE} covers only the selected hosts and leaves nothing`, async (t) => {
+  test(`a passing ${SUITE} covers only the selected multiplexer hosts and leaves nothing`, async (t) => {
     const { code, output, left, running } = await runWithOwnTmp(t, ["--test", SUITE]);
     assert.equal(code, 0, output);
     for (const host of ALL_MUX_HOSTS) {
@@ -124,8 +124,10 @@ describe("temp leftovers", { concurrency: true }, () => {
     });
   }
 
-  const noLabHost = { skip: LAB_HOSTS.length ? false : "no host with a lab in the mux filter" };
-  test("a suite whose lab hosts cannot start fails and leaves nothing", noLabHost, async (t) => {
+  const noLabHost = {
+    skip: LAB_HOSTS.length ? false : "no multiplexer host with a lab in the mux filter",
+  };
+  test("a suite whose lab multiplexer hosts cannot start fails and leaves nothing", noLabHost, async (t) => {
     const { code, output, left, running } = await runWithOwnTmp(t, ["--test", SUITE], {
       MUX_HOSTS: LAB_HOSTS.join(","),
       KEPLER_SERVER_ROOT: "/nonexistent/kepler",
@@ -147,7 +149,7 @@ describe("temp leftovers", { concurrency: true }, () => {
       t.skip("tmux binary not on PATH — tmux case skipped");
       return;
     }
-    const pattern = `^(kepler fake|hc fake|none host|flow chainStart on ${host})`;
+    const pattern = `^(kepler fake|hc fake|none multiplexer host|flow chainStart on ${host})`;
     const { code, output, left, running } = await runWithOwnTmp(t, ["--test", `--test-name-pattern=${pattern}`, SUITE], {
       PATH: `${bin}:${process.env.PATH}`,
     });

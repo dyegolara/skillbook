@@ -29,7 +29,8 @@
  *   providerKeyVars  `PROVIDER_KEY_VARS`, each Provider's documented Provider
  *                    key variable (no deprecated aliases: the alias is an
  *                    env-resolution detail, not a contract value)
- *   agentAdapters    each agent's Kepler adapter id, from the Kepler host
+ *   agentAdapters    each agent's Kepler adapter id, from the Kepler
+ *                    multiplexer host
  *   launchStages     `LAUNCH_STAGES`, the launch stage set and both spellings
  *   stages           every Stage in `DEFAULTS.stages` order: its key, launch
  *                    name (`null` for the grill stage), whether it is an
@@ -208,7 +209,7 @@ export function buildContract(source) {
     providerSlots: PROVIDER_SLOTS.map((slot) => ({ ...slot })),
     agents: [...AGENTS],
     providerKeyVars: { ...PROVIDER_KEY_VARS },
-    // Every Agent that has a Kepler adapter, read from the Kepler host.
+    // Every Agent that has a Kepler adapter, read from the Kepler multiplexer host.
     // `hermes` has none, so a consumer can tell a launchable session from a
     // Provider that cannot open one.
     agentAdapters: Object.fromEntries(

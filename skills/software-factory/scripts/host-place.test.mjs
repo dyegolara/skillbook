@@ -203,7 +203,7 @@ test("status, grill, and wake runs copy herdr.space and omit herdr.tab", async (
   }
 });
 
-test("an explicit Kepler host stays on Kepler while HC_TERMINAL_ID is set", async () => {
+test("an explicit Kepler multiplexer host stays on Kepler while HC_TERMINAL_ID is set", async () => {
   const fixture = hcFixture({ reads: [`${stageSentinel("55", "dev-flow")}\n`] });
   let fetched = 0;
   const { deps } = hcDeps(fixture, {
@@ -269,7 +269,7 @@ test("the none path spawns the wrapper, names the log, and does not call hc or K
   assert.match(lines.join("\n"), new RegExp(result.log.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")));
 });
 
-test("the none host's close ends the detached wrapper it started", async () => {
+test("the none multiplexer host's close ends the detached wrapper it started", async () => {
   const dir = mkdtempSync(join(tmpdir(), "none-close-"));
   try {
     const scriptPath = join(dir, "launch.sh");
@@ -299,7 +299,7 @@ test("the none host's close ends the detached wrapper it started", async () => {
   }
 });
 
-test("a registered host is the only host the launch, status, grill and wake call", async () => {
+test("a registered multiplexer host is the only multiplexer host the launch, status, grill and wake call", async () => {
   const events = [];
   const host = {
     name: "injected",
@@ -367,7 +367,7 @@ test("a registered host is the only host the launch, status, grill and wake call
   ]);
 });
 
-test("the CLI hands the old id flags to the host untouched", async () => {
+test("the CLI hands the old id flags to the multiplexer host untouched", async () => {
   let seenFlags;
   const host = {
     name: "injected",

@@ -1,9 +1,10 @@
 #!/usr/bin/env node
 /**
- * chain-wrapper.mjs — the chain script every host injects.
+ * chain-wrapper.mjs — the chain script every multiplexer host injects.
  *
  * The retry wrapper, the slot commands, and the sentinel text live here.
- * Host modules open the place. They do not carry a second copy of this script.
+ * Multiplexer host modules open the place. They do not carry a second copy of
+ * this script.
  */
 import { execPath } from "node:process";
 import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
@@ -176,8 +177,9 @@ export const VERIFY_MAX_RELAUNCHES = 1;
  * would scroll the start line away between two polls and be relaunched while
  * it runs. The hold outlasts one poll interval and the reads on either side of
  * it. Whole seconds, because POSIX `sleep` takes no fraction. The wrapper is
- * the same on every host, so the no-host log, which keeps the start line, gets
- * the hold too. `CHAIN_SLEEP` replaces the `sleep` command.
+ * the same on every multiplexer host, so the none multiplexer host's log,
+ * which keeps the start line, gets the hold too. `CHAIN_SLEEP` replaces the
+ * `sleep` command.
  */
 export const START_LINE_HOLD_SECONDS = 1;
 

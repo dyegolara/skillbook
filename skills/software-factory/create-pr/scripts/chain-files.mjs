@@ -1,7 +1,7 @@
 /**
  * chain-files.mjs — the one definition of where the chain keeps its own files.
  *
- * The launch script and the none host's stage logs live under
+ * The launch script and the none multiplexer host's stage logs live under
  * `.scratch/software-factory/` of the shared worktree, not the OS temp
  * directory (spec #444 decision 20). The stalled marker uses the same folder.
  */

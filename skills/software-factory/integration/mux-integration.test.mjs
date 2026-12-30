@@ -47,7 +47,7 @@ ownTempRoot();
 
 const HOSTS = parseMuxHosts();
 
-/** Marks the test skipped when the mux filter leaves its host out. */
+/** Marks the test skipped when the mux filter leaves its multiplexer host out. */
 function skipUnselected(t, host) {
   if (HOSTS.includes(host)) return false;
   t.skip(`${host} not in the mux filter`);
@@ -61,7 +61,7 @@ function skipMissingTmux(t, host) {
   return true;
 }
 
-/** What an environment must never carry into a harness process: the operator's hosts and mux. */
+/** What an environment must never carry into a harness process: the operator's multiplexer hosts and mux. */
 const OPERATOR_VARS = Object.freeze({
   HC_SOCKET: "/operator/hc.sock",
   HC_SESSION: "operator",
@@ -155,7 +155,7 @@ describe("mux integration", { concurrency: 1 }, () => {
     assert.deepEqual(parseMuxHosts({ MUX_HOSTS: " , " }), ["hc", "kepler", "tmux", "none"]);
   });
 
-  test("mux filter accepts any subset of the hosts", () => {
+  test("mux filter accepts any subset of the multiplexer hosts", () => {
     assert.deepEqual(parseMuxHosts({ MUX_HOSTS: "hc" }), ["hc"]);
     assert.deepEqual(parseMuxHosts({ MUX_HOSTS: "kepler" }), ["kepler"]);
     assert.deepEqual(parseMuxHosts({ MUX_HOSTS: "tmux" }), ["tmux"]);
@@ -163,11 +163,11 @@ describe("mux integration", { concurrency: 1 }, () => {
     assert.deepEqual(parseMuxHosts({ MUX_HOSTS: " none, hc " }), ["none", "hc"]);
   });
 
-  test("mux filter rejects a host it does not know", () => {
-    assert.throws(() => parseMuxHosts({ MUX_HOSTS: "hc,kepelr" }), /unknown mux host "kepelr"/);
+  test("mux filter rejects a multiplexer host it does not know", () => {
+    assert.throws(() => parseMuxHosts({ MUX_HOSTS: "hc,kepelr" }), /unknown multiplexer host "kepelr"/);
   });
 
-  test("flows run on the real host when its lab env is set, on the fake otherwise", () => {
+  test("flows run on the real multiplexer host when its lab env is set, on the fake otherwise", () => {
     assert.equal(flowHostKind("kepler", {}), "fake");
     assert.equal(flowHostKind("kepler", { KEPLER_SERVER_ROOT: "" }), "fake");
     assert.equal(flowHostKind("kepler", { KEPLER_SERVER_ROOT: "/lab/kepler" }), "lab");
@@ -341,7 +341,7 @@ describe("mux integration", { concurrency: 1 }, () => {
     }
   });
 
-  test("none host: log contains start line", async (t) => {
+  test("none multiplexer host: log contains start line", async (t) => {
     if (skipUnselected(t, "none")) return;
     const handoff = join(tmpdir(), `handoff-none-${process.pid}.md`);
     const { env } = buildStubChainEnv({ handoffPath: handoff });
@@ -385,7 +385,7 @@ describe("mux integration", { concurrency: 1 }, () => {
       const { root, env, bin } = buildStubChainEnv();
       t.after(() => rmSync(root, { recursive: true, force: true }));
       // Before any launch: without a HOME here, the stage would read the login home.
-      assert.ok(host !== "none" || env.HOME, "the no-host stage env carries a HOME");
+      assert.ok(host !== "none" || env.HOME, "the none multiplexer host stage env carries a HOME");
       writeExecutable(
         join(bin, "grok"),
         `#!/bin/sh\nenv > '${operator.root}'/dump.$$\nmv '${operator.root}'/dump.$$ '${dumps}'/$$\nexit 1\n`
@@ -438,7 +438,7 @@ describe("mux integration", { concurrency: 1 }, () => {
           const text = stripAnsi(await observer.placeText(launched));
           assert.deepEqual(operator.hits(), []);
           assert.match(text, /FAILED: chain #359 dev-flow gave up/);
-          // The wake helper ran, found no host, and printed its person pause.
+          // The wake helper ran, found no multiplexer host, and printed its person pause.
           assert.match(text, /open-wake-session: no multiplexer is hosting this conversation/);
           assert.match(text, /open-wake-session: handoff: none named in the resume command/);
           assert.match(text, /open-wake-session: resume with this exact command:/);

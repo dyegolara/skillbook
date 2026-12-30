@@ -1,5 +1,6 @@
 /**
- * host-none.mjs — the host when no multiplexer is hosting this conversation.
+ * host-none.mjs — the none multiplexer host when no multiplexer is hosting
+ * this conversation.
  * A stage runs detached with its output in a log; the same retry wrapper runs
  * inside the detached process, so the 60 second clock still steps slots.
  */
@@ -144,7 +145,7 @@ async function closeNonePlace(place) {
   }
 }
 
-/** The no-multiplexer host on the shared host contract. */
+/** The none multiplexer host on the shared host contract. */
 export const host = Object.freeze({
   name: "none",
   detect: () => true,

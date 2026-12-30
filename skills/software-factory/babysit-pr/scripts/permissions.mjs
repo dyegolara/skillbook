@@ -6,7 +6,8 @@
  * permission rules derived from it beside each other, so both renderers read
  * one table. Other Agents keep their own permission mechanism; the table is
  * the shared statement of what each stage reads outside the repo, runs and
- * writes. No host name appears here: permissions are host-agnostic.
+ * writes. No multiplexer host name appears here: permissions are the same on
+ * every multiplexer host.
  */
 
 const item = (text, allow = []) => Object.freeze({ text, allow: Object.freeze([...allow]) });

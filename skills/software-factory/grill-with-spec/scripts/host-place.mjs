@@ -4,8 +4,8 @@
  * preparation and place-text failure matching.
  *
  * Every multiplexer host fills the same contract (see host-registry.mjs); the
- * started-check below is shared by the stage launch so each host polls its own
- * read operation with the same sentinel rule and one relaunch.
+ * started-check below is shared by the stage launch so each multiplexer host
+ * polls its own read operation with the same sentinel rule and one relaunch.
  */
 import { basename } from "node:path";
 import { AGENT_COMMANDS, buildAgentCommandInteractive } from "./agent-commands.mjs";
@@ -38,7 +38,8 @@ function scriptTarget(argv) {
 
 /**
  * The place name derived from a chain label: lowercase, safe punctuation,
- * trimmed to 32 characters. Shared by every host whose places are named.
+ * trimmed to 32 characters. Shared by every multiplexer host whose places are
+ * named.
  */
 export function placeName(label) {
   const cleaned = String(label)
@@ -71,7 +72,8 @@ export function classifyForeground(foreground) {
 /**
  * Before opening a place named after a chain label, free a finished bare shell
  * (ADR-0025); an agent or running launch script writes the stalled marker and
- * is a hard error. The host supplies its lookup and bare-shell free operations.
+ * is a hard error. The multiplexer host supplies its lookup and bare-shell free
+ * operations.
  */
 export async function preparePlaceName({
   label,
@@ -260,10 +262,10 @@ export function hasFailedMarker(text, spec) {
 }
 
 /**
- * Failed stages reported from a host's places: list the chain places, read
- * each non-status place's text together, and return the labels whose text
- * carries the spec's FAILED marker. An unreadable list returns null; an
- * unreadable place reports `<label> (unreadable)`.
+ * Failed stages reported from a multiplexer host's places: list the chain
+ * places, read each non-status place's text together, and return the labels
+ * whose text carries the spec's FAILED marker. An unreadable list returns
+ * null; an unreadable place reports `<label> (unreadable)`.
  */
 export async function failedStagesFromPlaces({ spec, host, worktreePath, deps = {} }) {
   let places;

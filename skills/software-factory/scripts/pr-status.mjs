@@ -4,7 +4,8 @@
  *
  * Plain ESM per ADR-0002, zero dependencies beyond Node. The command takes
  * only `<owner/repo>` and the PR number: every signal is computed from the
- * PR's own GitHub state, with no host wiring and no state carried in.
+ * PR's own GitHub state, with no multiplexer host wiring and no state carried
+ * in.
  *
  * Usage:
  *   node skills/software-factory/scripts/pr-status.mjs <owner/repo> <number>

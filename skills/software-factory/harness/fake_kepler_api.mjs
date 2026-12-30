@@ -81,7 +81,8 @@ export function injectedScriptPath(input) {
 
 /**
  * Run an injected launch script with `env` laid over this process's
- * environment and the operator's hosts stripped (`isolateEnv`), as a place's
+ * environment and the operator's multiplexer hosts stripped (`isolateEnv`), as
+ * a place's
  * shell would, and return its output with the terminal's CRLF line ends. The
  * script has ended before anyone reads the place, so its waits show nothing:
  * `CHAIN_SLEEP` makes them no-ops unless `env` sets it.

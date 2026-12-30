@@ -1,10 +1,10 @@
 /**
- * kepler-ids.mjs — the Kepler host's id flags, anchor and session resolution,
- * HTTP request helper, and API-base location.
+ * kepler-ids.mjs — the Kepler multiplexer host's id flags, anchor and session
+ * resolution, HTTP request helper, and API-base location.
  *
- * Ids stay inside the Kepler host modules: the helpers carry no id flags in
- * the stage instructions. A fresh chain resolves its id triple from the
- * conversation's `KEPLER_SESSION_ID`; a mid-chain launch prefers an anchor
+ * Ids stay inside the Kepler multiplexer host modules: the helpers carry no id
+ * flags in the stage instructions. A fresh chain resolves its id triple from
+ * the conversation's `KEPLER_SESSION_ID`; a mid-chain launch prefers an anchor
  * terminal on the worktree.
  */
 import { readFileSync } from "node:fs";

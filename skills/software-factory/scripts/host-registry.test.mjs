@@ -38,7 +38,7 @@ const CONFORMANCE_LIST_DEPS = {
   none: { env: {} },
 };
 
-test("host contract conformance: the registry lists hosts in detection order and every host fills every operation", async () => {
+test("host contract conformance: the registry lists multiplexer hosts in detection order and every multiplexer host fills every operation", async () => {
   assert.deepEqual(
     HOSTS.map((host) => host.name),
     ["hc", "tmux", "kepler", "none"]
@@ -88,7 +88,7 @@ test("host contract conformance: the registry lists hosts in detection order and
   }
 });
 
-test("SKILLBOOK_HOST picks the host and wins over detection", async () => {
+test("SKILLBOOK_HOST picks the multiplexer host and wins over detection", async () => {
   const hc = await chooseHost({
     ...HC_LIVE,
     keplerReadable: async () => true,
@@ -141,7 +141,7 @@ test("an unknown or unusable SKILLBOOK_HOST is a hard error", async () => {
   );
 });
 
-test("automatic detection follows the host order: live hc, tmux session, Kepler, tmux binary, none", async () => {
+test("automatic detection follows the multiplexer host order: live hc, tmux session, Kepler, tmux binary, none", async () => {
   // A live hc terminal still wins over tmux and Kepler.
   const live = await chooseHost({
     env: { HC_TERMINAL_ID: "t-host", TMUX: INSIDE_TMUX },
@@ -160,7 +160,7 @@ test("automatic detection follows the host order: live hc, tmux session, Kepler,
   });
   assert.equal(insideTmux.name, "tmux");
 
-  // Inside a session with no tmux binary usable, the host falls through.
+  // Inside a session with no tmux binary usable, the multiplexer host falls through.
   const insideNoBinary = await chooseHost({
     env: { TMUX: INSIDE_TMUX },
     hcRunner: async () => {
@@ -209,7 +209,7 @@ test("automatic detection follows the host order: live hc, tmux session, Kepler,
   assert.equal(none.name, "none");
 });
 
-test("resolveHost reports why a forced or detected host was chosen", async () => {
+test("resolveHost reports why a forced or detected multiplexer host was chosen", async () => {
   const forced = await resolveHost({ ...HC_LIVE });
   assert.equal(forced.host.name, "hc");
   assert.match(forced.reason, /forced by SKILLBOOK_HOST=hc/);
@@ -308,7 +308,7 @@ test("deps.host injection wins over SKILLBOOK_HOST and detection; Kepler deps al
   assert.equal(detected.name, "hc");
 });
 
-test("hosts whose places have no name to free share the no-op freeFinishedPlaceName", async () => {
+test("multiplexer hosts whose places have no name to free share the no-op freeFinishedPlaceName", async () => {
   const label = "chain #1: dev-flow";
   const none = hostByName("none");
   const kepler = hostByName("kepler");

@@ -1,17 +1,17 @@
 /**
- * host-shared.mjs — utilities shared by the host modules and the session
- * routes that are not specific to reading a place: command collection,
- * handoff parsing, the no-op name-free operation, person-pause lines, the
- * shared CLI boot, and the pause emitter.
+ * host-shared.mjs — utilities shared by the multiplexer host modules and the
+ * session routes that are not specific to reading a place: command
+ * collection, handoff parsing, the no-op name-free operation, person-pause
+ * lines, the shared CLI boot, and the pause emitter.
  */
 import { spawn } from "node:child_process";
 import { realpathSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 
 /**
- * Run a command and collect its status and output. A host or fixture runner
- * injected through `runner` replaces the real process; `env` is passed to the
- * child.
+ * Run a command and collect its status and output. A multiplexer host or
+ * fixture runner injected through `runner` replaces the real process; `env` is
+ * passed to the child.
  */
 export function runCommand(command, argv, { env = process.env, runner } = {}) {
   if (runner) return Promise.resolve().then(() => runner(argv));
@@ -31,8 +31,9 @@ export function runCommand(command, argv, { env = process.env, runner } = {}) {
 }
 
 /**
- * The contract's `freeFinishedPlaceName` for hosts whose places are never
- * looked up by name: nothing to free, so the label comes back unchanged.
+ * The contract's `freeFinishedPlaceName` for multiplexer hosts whose places
+ * are never looked up by name: nothing to free, so the label comes back
+ * unchanged.
  */
 export function keepFinishedPlaceName({ label }) {
   return label;
@@ -56,9 +57,9 @@ export function parseHandoffFlag(argv = [], deps = {}) {
 }
 
 /**
- * The person pause a host prints in the launching conversation when nobody may
- * be attached to its place (ADR-0032): the finding or failure, the handoff
- * path and the exact resume command.
+ * The person pause a multiplexer host prints in the launching conversation
+ * when nobody may be attached to its place (ADR-0032): the finding or failure,
+ * the handoff path and the exact resume command.
  */
 export function personPauseLines({ kind, label, finding, failure, handoffPath, resumeCommand, reason }) {
   if (kind !== "grill" && kind !== "wake") return [];
@@ -121,8 +122,9 @@ export function runCli({ toolName, moduleUrl, main }) {
 }
 
 /**
- * Write the host's pause lines, or the route's own fallback lines when the
- * host supplied none. One place for the pause-emitting branch.
+ * Write the multiplexer host's pause lines, or the route's own fallback lines
+ * when the multiplexer host supplied none. One place for the pause-emitting
+ * branch.
  */
 export function emitPauseLines({ write, pauseLines, fallbackLines }) {
   const lines = pauseLines.length > 0 ? pauseLines : fallbackLines;

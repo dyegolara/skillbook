@@ -51,7 +51,7 @@ function hcWithLimit(bin, argv, env, timeoutMs) {
  *   every place it opens (the stub agent's `PATH` travels this way)
  * @returns {{ env: Object, worktreePath: string, hostAddress: string, hc: (argv: string[]) => Object,
  *   deps: { env: Object, worktreePath: string, hcRunner: (argv: string[]) => Promise<Object> }, stop: () => void }}
- *   `deps`: what the chain's code takes to run in the host terminal. `stop` throws again, after the
+ *   `deps`: what the chain's code takes to run in the hc terminal. `stop` throws again, after the
  *   cleanup, the first of its calls that rejected.
  */
 export function startThrowawayHc(bin, { env: extra = {}, timeoutMs = HC_TIMEOUT_MS } = {}) {
@@ -75,7 +75,7 @@ export function startThrowawayHc(bin, { env: extra = {}, timeoutMs = HC_TIMEOUT_
     assert.equal(out.status, 0, `hc ${argv[0]}: ${out.stderr}`);
     return out.stdout.trim() ? JSON.parse(out.stdout) : {};
   };
-  // Host detection reads a rejected `hc get` as "no hc here", so `stop` throws the rejection again.
+  // Multiplexer host detection reads a rejected `hc get` as "no hc here", so `stop` throws the rejection again.
   let chainError;
   const stop = () => {
     // A started core outlives the test unless stopped; end it before the dir goes.
@@ -93,7 +93,7 @@ export function startThrowawayHc(bin, { env: extra = {}, timeoutMs = HC_TIMEOUT_
     assert.ok(existsSync(home.socket), "the core listens inside the throwaway home");
     assert.equal(core.live, 0, "a fresh core, not one with live terminals");
     assert.equal(core.finished, 0);
-    // The host terminal the chain runs in: detection and the space copy read it.
+    // The hc terminal the chain runs in: detection and the space copy read it.
     const host = hc(["run", "--bg", "--json", "--name", "probe-host", "--label", "herdr.space=probe", "--", "bash"]);
     const chainEnv = { ...env, HC_TERMINAL_ID: host.address };
     const hcRunner = (argv) =>
