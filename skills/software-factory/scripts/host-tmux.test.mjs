@@ -333,10 +333,11 @@ setInterval(() => {}, 1000);
   });
   assert.equal(again.delivered, true);
   assert.equal(again.terminalId, first.terminalId);
-  const log = await eventually(
-    () => readFileSync(received, "utf8").includes("prompt:re-enter grill") && readFileSync(received, "utf8"),
-    "the re-entry prompt reached the live grill"
-  );
+  const log = await eventually(() => {
+    if (!existsSync(received)) return false;
+    const text = readFileSync(received, "utf8");
+    return text.includes("prompt:re-enter grill") && text;
+  }, "the re-entry prompt reached the live grill");
   assert.match(log, /prompt:re-enter grill/);
 });
 
