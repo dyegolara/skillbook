@@ -2930,7 +2930,7 @@ test("a helper run outside a launched stage writes no stage ending record", asyn
     });
     assert.equal(existsSync(stageEndingPath(worktree, "55")), false);
     assert.equal(attemptIdentityFromEnv({}), null);
-    assert.equal(writeStageEndingForEnv({ env: {}, worktreePath: worktree }), null);
+    assert.equal(writeStageEndingForEnv({ env: {}, fallbackWorktreePath: worktree }), null);
   } finally {
     rmSync(worktree, { recursive: true, force: true });
   }
@@ -3184,8 +3184,8 @@ test("writing a stage ending rejects a missing or unknown ending", () => {
   try {
     assert.throws(() => writeStageEnding(identity, { ending: "next" }), /ending/);
     assert.throws(() => writeStageEnding(identity, {}), /ending/);
-    assert.throws(() => writeStageEndingForEnv({ env, worktreePath: worktree, ending: "typo" }), /ending/);
-    assert.throws(() => writeStageEndingForEnv({ env, worktreePath: worktree }), /ending/);
+    assert.throws(() => writeStageEndingForEnv({ env, fallbackWorktreePath: worktree, ending: "typo" }), /ending/);
+    assert.throws(() => writeStageEndingForEnv({ env, fallbackWorktreePath: worktree }), /ending/);
     assert.equal(existsSync(stageEndingPath(worktree, "55")), false);
   } finally {
     rmSync(worktree, { recursive: true, force: true });
@@ -3240,7 +3240,7 @@ test("caller details cannot override the stage ending record's fixed fields", ()
 
     writeStageEndingForEnv({
       env,
-      worktreePath: worktree,
+      fallbackWorktreePath: worktree,
       ending: "done",
       spec: "999",
       stage: "create-pr",
@@ -3255,6 +3255,42 @@ test("caller details cannot override the stage ending record's fixed fields", ()
     assert.notEqual(envRecord.at, "1999-01-01T00:00:00.000Z");
   } finally {
     rmSync(worktree, { recursive: true, force: true });
+  }
+});
+
+test("writeStageEndingForEnv prefers the env identity's worktree and uses the fallback only without one", () => {
+  const envWorktree = mkdtempSync(join(tmpdir(), "stage-ending-env-wt-"));
+  const fallbackWorktree = mkdtempSync(join(tmpdir(), "stage-ending-fallback-wt-"));
+  const baseEnv = {
+    [STAGE_ENDING_ENV.spec]: "55",
+    [STAGE_ENDING_ENV.stage]: "dev-flow",
+    [STAGE_ENDING_ENV.attempt]: "attempt-1",
+  };
+  try {
+    const envPath = writeStageEndingForEnv({
+      env: { ...baseEnv, [STAGE_ENDING_ENV.worktree]: envWorktree },
+      fallbackWorktreePath: fallbackWorktree,
+      ending: "pause",
+    });
+    assert.equal(envPath, stageEndingPath(envWorktree, "55"));
+    assert.equal(
+      hasStageEnding({ worktreePath: envWorktree, spec: "55", stage: "dev-flow", attempt: "attempt-1" }),
+      true
+    );
+    assert.equal(existsSync(stageEndingPath(fallbackWorktree, "55")), false);
+    const fallbackPath = writeStageEndingForEnv({
+      env: baseEnv,
+      fallbackWorktreePath: fallbackWorktree,
+      ending: "done",
+    });
+    assert.equal(fallbackPath, stageEndingPath(fallbackWorktree, "55"));
+    assert.equal(
+      hasStageEnding({ worktreePath: fallbackWorktree, spec: "55", stage: "dev-flow", attempt: "attempt-1" }),
+      true
+    );
+  } finally {
+    rmSync(envWorktree, { recursive: true, force: true });
+    rmSync(fallbackWorktree, { recursive: true, force: true });
   }
 });
 

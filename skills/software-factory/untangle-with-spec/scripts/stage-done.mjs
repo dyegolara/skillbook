@@ -13,7 +13,7 @@ import { runCli } from "./cli.mjs";
 import { writeStageEndingForEnv } from "./stage-ending.mjs";
 
 export function markStageDone({ env = process.env, worktreePath = process.cwd() } = {}) {
-  return writeStageEndingForEnv({ env, worktreePath, ending: "done" });
+  return writeStageEndingForEnv({ env, fallbackWorktreePath: worktreePath, ending: "done" });
 }
 
 export function main(argv = process.argv.slice(2), deps = {}) {

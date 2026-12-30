@@ -62,7 +62,7 @@ async function launchStageWithHost({ stage, spec, pointers, flags, deps = {} }) 
   const recordEnding = () =>
     writeStageEndingForEnv({
       env,
-      worktreePath,
+      fallbackWorktreePath: worktreePath,
       ending: "next-stage",
       nextStage: stage,
       nextSpec: spec,

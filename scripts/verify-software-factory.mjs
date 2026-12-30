@@ -158,6 +158,7 @@ const AGENT_COMMANDS_FILE = "skills/software-factory/scripts/agent-commands.mjs"
 export const PACKAGED_HELPERS = [
   "launch-stage.mjs",
   "chain-wrapper.mjs",
+  "chain-context.mjs",
   "chain-files.mjs",
   "spec-number.mjs",
   "cli.mjs",
@@ -2129,7 +2130,13 @@ function checkHandoffRules(problems, packDir) {
   }
 }
 
-const MECHANISM_MODULES = ["launch-stage.mjs", "chain-wrapper.mjs", "host-kepler.mjs", "host-place.mjs"];
+const MECHANISM_MODULES = [
+  "launch-stage.mjs",
+  "chain-wrapper.mjs",
+  "chain-context.mjs",
+  "host-kepler.mjs",
+  "host-place.mjs",
+];
 const SIZED_MODULES = [
   ...MECHANISM_MODULES,
   "host-registry.mjs",
