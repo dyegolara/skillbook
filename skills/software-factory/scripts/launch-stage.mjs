@@ -8,11 +8,10 @@
  * Usage:
  *   node skills/software-factory/scripts/launch-stage.mjs <stage> <spec> '<pointers>'
  */
-import { realpathSync } from "node:fs";
-import { fileURLToPath } from "node:url";
 import { stageKey } from "./env-defaults.mjs";
 import { chooseHost } from "./host-registry.mjs";
 import { confirmStarted } from "./host-place.mjs";
+import { runCli } from "./host-shared.mjs";
 import {
   buildResumeCommand,
   buildTerminalInput,
@@ -29,7 +28,7 @@ async function launchStageWithHost({ stage, spec, pointers, flags, deps = {} }) 
   stageKey(stage); // unknown stage is a hard error, before any launch path
   const label = stageLabel(spec, stage); // spec comes from the argument, never a label
   const host = await chooseHost(deps);
-  await host.validateArgs?.({ flags, deps, env });
+  await host.validateArgs({ flags, deps, env });
   if (stageSlots(stage, env).length === 0) throw missingProviderError(stage); // an empty order never reaches a launch path
 
   const scriptPath = writeLaunchScript(stage, spec, pointers, worktreePath, env, {
@@ -82,16 +81,14 @@ async function launchStageWithHost({ stage, spec, pointers, flags, deps = {} }) 
   });
 
   const result = {
-    path: confirmed.path ?? place.path ?? "injected",
+    ...confirmed,
+    kind: confirmed.kind ?? place.kind ?? "unknown",
     label,
     terminalId: confirmed.terminalId ?? confirmed.placeId ?? place.terminalId ?? place.placeId,
     reused,
   };
-  const reach = host.reachPlace?.(confirmed) ?? host.reachPlace?.(place) ?? null;
+  const reach = host.reachPlace(confirmed) ?? host.reachPlace(place) ?? null;
   if (reach) result.reach = reach;
-  if (place.missingSpace !== undefined && !reused) result.missingSpace = place.missingSpace;
-  if (confirmed.log !== undefined) result.log = confirmed.log;
-  if (confirmed.logPath !== undefined) result.log = confirmed.logPath;
   return { result, host };
 }
 
@@ -107,16 +104,8 @@ export async function main(argv = process.argv.slice(2), deps = {}) {
   const flags = argv.slice(3);
   const { result, host } = await launchStageWithHost({ stage, spec, pointers, flags, deps });
   const write = deps.write ?? ((line) => process.stdout.write(`${line}\n`));
-  for (const line of host.resultLine("launch-stage", result) ?? []) write(line);
+  for (const line of host.resultLine("launch-stage", result)) write(line);
   return result;
 }
 
-if (
-  process.argv[1] &&
-  realpathSync(fileURLToPath(import.meta.url)) === realpathSync(process.argv[1])
-) {
-  main().catch((error) => {
-    console.error(`launch-stage: ${error.message}`);
-    process.exitCode = 1;
-  });
-}
+runCli({ toolName: "launch-stage", moduleUrl: import.meta.url, main });

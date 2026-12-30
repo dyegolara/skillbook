@@ -690,6 +690,7 @@ function makeRepo({
   omitAgentCommands = false,
   agentCommandsText = AGENT_COMMANDS_SOURCE,
   registryText = REGISTRY_SOURCE,
+  hostModules = {},
   hostKeplerText = keplerHostHelper,
   omitGrillHelper = false,
   grillHelperText = grillHelper,
@@ -762,6 +763,7 @@ function makeRepo({
 
   function writePackagedHelpers(repoRoot, dir, { prStatus = false, listShortcuts = false } = {}) {
     const bytes = {
+      ...hostModules,
       "launch-stage.mjs": omitHelper ? null : helperText,
       "open-wake-session.mjs": omitWakeHelper ? null : wakeHelperText,
       "host-registry.mjs": registryText,
@@ -769,7 +771,11 @@ function makeRepo({
       "env-defaults.mjs": omitDefaults ? null : defaultsText,
       "agent-commands.mjs": omitAgentCommands ? null : agentCommandsText,
     };
-    for (const name of new Set([...PACKAGED_HELPERS, ...registryHostModulesFromText(registryText)])) {
+    for (const name of new Set([
+      ...PACKAGED_HELPERS,
+      ...registryHostModulesFromText(registryText),
+      ...Object.keys(hostModules),
+    ])) {
       if (Object.hasOwn(bytes, name)) {
         if (bytes[name] === null) continue;
         write(repoRoot, `${dir}/${name}`, bytes[name]);
@@ -2006,18 +2012,25 @@ test("names the next conversation a conversation in the stage instructions", () 
   const reviewLoop = read("code-review-loop");
   assert.match(reviewLoop, /end of the implement-spec\s+(conversation|place)\b/);
   assert.doesNotMatch(reviewLoop, /implement-spec session\b/);
-  assert.match(reviewLoop, /opens the grilling\s+(conversation|place)\s+on the task/);
-  assert.doesNotMatch(reviewLoop, /opens the grilling session\b/);
+  assert.match(reviewLoop, /opens the grilling\s+(conversation|place)\b/);
+  assert.doesNotMatch(reviewLoop, /opens the grilling\s+(conversation|place)\s+on the task/);
+  assert.doesNotMatch(reviewLoop, /lands `unread` on the maintainer's/);
+  assert.doesNotMatch(reviewLoop, /cannot reach the API/);
+  assert.doesNotMatch(read("grill-with-spec"), /anchors on the live/);
 
   const createPr = read("create-pr");
   assert.match(createPr, /The babysit-pr\s+(conversation|place)\s+owns the PR/);
   assert.doesNotMatch(createPr, /The babysit-pr session\b/);
 
   // The wake mechanic and the stages' own-run sentences keep the session word.
-  assert.match(reviewLoop, /fresh grilling session lands `unread` on the maintainer's/);
   assert.match(devFlow, /runs headless as a\s+session on the Agent of the\s+Provider slot/);
   assert.match(reviewLoop, /runs headless as a\s+session on the Agent of the\s+Provider slot/);
   assert.match(createPr, /runs headless as a\s+session on the Agent of the\s+Provider slot/);
+
+  const glossary = readFileSync(join(packDir, "../../GLOSSARY.md"), "utf8");
+  const wakeEntry = /\*\*Wake\*\*:([\s\S]*?)(?=\n\*\*)/.exec(glossary)?.[1] ?? "";
+  assert.ok(wakeEntry.length > 0, "the glossary has a Wake entry");
+  assert.doesNotMatch(wakeEntry, /unread|on the task/i);
 });
 
 test("dev-flow's implement-spec launch prompt points at the spec's fix tickets", () => {
@@ -3114,6 +3127,27 @@ test("size-checks a host module added by one registry import without editing a v
   assert.ok(
     verify(pack).includes(
       "skills/software-factory/scripts/host-extra.mjs: 501 lines of logic exceeds ADR-0002's 500"
+    )
+  );
+});
+
+test("packages and size-checks a registry-added host's support module", () => {
+  const registryText = `${REGISTRY_SOURCE}\nimport { host as extraHost } from "./host-extra.mjs";\n`;
+  const hostModules = {
+    "host-extra.mjs": 'import { id } from "./extra-ids.mjs";\nexport const host = { name: "extra", id };\n',
+    "extra-ids.mjs": "export const id = 1;\n",
+  };
+  const pack = makeRepo({ registryText, hostModules });
+  assert.deepEqual(verify(pack), []);
+  rmSync(join(pack, "dev-flow/scripts/extra-ids.mjs"), { force: true });
+  assert.ok(
+    verify(pack).includes("skills/software-factory/dev-flow/scripts/extra-ids.mjs: missing packaged helper")
+  );
+  const sizePack = makeRepo({ registryText, hostModules });
+  writeFileSync(join(sizePack, "scripts", "extra-ids.mjs"), "export const id = 1;\n".repeat(501));
+  assert.ok(
+    verify(sizePack).includes(
+      "skills/software-factory/scripts/extra-ids.mjs: 501 lines of logic exceeds ADR-0002's 500"
     )
   );
 });

@@ -90,12 +90,25 @@ export function failureLines(toolName, error) {
 }
 
 /**
- * The shared CLI boot for the session routes: when the route module is the
- * invoked script, run `main` and report a hard error through `failureLines`,
- * so the catch shape exists once. `moduleUrl` is the route's own
- * `import.meta.url` — this module's URL is never the invoked one.
+ * Path equality with a symlink-tolerant fallback for the worktree match.
  */
-export function runSessionCli({ toolName, moduleUrl, main }) {
+export function pathsMatch(a, b) {
+  if (!a || !b) return false;
+  if (a === b) return true;
+  try {
+    return realpathSync(a) === realpathSync(b);
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * The shared CLI boot: when the module is the invoked script, run `main` and
+ * report a hard error through `failureLines`, so the guard and catch shape
+ * exist once. `moduleUrl` is the route's own `import.meta.url` — this
+ * module's URL is never the invoked one.
+ */
+export function runCli({ toolName, moduleUrl, main }) {
   if (
     process.argv[1] &&
     realpathSync(fileURLToPath(moduleUrl)) === realpathSync(process.argv[1])

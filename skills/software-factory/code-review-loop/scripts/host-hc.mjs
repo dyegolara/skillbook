@@ -5,16 +5,15 @@
  * `--outlive-parent`. It copies `herdr.space` from `hc get` of
  * `HC_TERMINAL_ID` and does not copy `herdr.tab`.
  */
-import { realpathSync } from "node:fs";
 import {
   classifyForeground,
   failedStagesFromPlaces,
   interactiveAgentProgram,
   placeName,
   preparePlaceName,
+  recordStalledPlace,
 } from "./host-place.mjs";
-import { runCommand } from "./host-shared.mjs";
-import { writeStalledMarker } from "./stalled-marker.mjs";
+import { pathsMatch, runCommand } from "./host-shared.mjs";
 
 export const MISSING_SPACE_LINE = "launch-stage: hosting terminal has no herdr.space label";
 export const HC_FREE_WAIT_MS = 10_000;
@@ -34,16 +33,6 @@ export async function hcGetTerminal(id, deps = {}) {
   return { status: 0, terminal: parseHcTerminal(got.stdout), stderr: got.stderr };
 }
 
-function cwdMatches(entryCwd, worktreePath) {
-  if (!entryCwd || !worktreePath) return false;
-  if (entryCwd === worktreePath) return true;
-  try {
-    return realpathSync(entryCwd) === realpathSync(worktreePath);
-  } catch {
-    return false;
-  }
-}
-
 /**
  * A live hc place on the worktree with the chain stage title label, or null.
  * Delivers a later `code-review-loop` round into the reviewer place (ADR-0024).
@@ -54,12 +43,13 @@ export async function findHcPlaceByTitle({ label, worktreePath, deps = {} }) {
   const body = JSON.parse(listed.stdout || "{}");
   const entries = Array.isArray(body) ? body : body.terminals ?? [];
   const match = entries.find(
-    (entry) => entry && entry.state === "live" && cwdMatches(entry.cwd, worktreePath) && entry.address
+    (entry) => entry && entry.state === "live" && pathsMatch(entry.cwd, worktreePath) && entry.address
   );
   if (!match) return null;
   const got = await hcGetTerminal(match.address, deps);
   const foreground = got.terminal?.foreground ?? null;
   return {
+    kind: "place",
     placeId: match.address,
     terminalId: match.address,
     label,
@@ -77,9 +67,9 @@ async function listHcPlaces({ worktreePath, deps = {} }) {
   const body = JSON.parse(listed.stdout || "{}");
   const entries = Array.isArray(body) ? body : body.terminals ?? [];
   return entries
-    .filter((entry) => entry && entry.state === "live" && cwdMatches(entry.cwd, worktreePath))
+    .filter((entry) => entry && entry.state === "live" && pathsMatch(entry.cwd, worktreePath))
     .map((entry) => ({
-      path: "hc",
+      kind: "place",
       placeId: entry.address,
       terminalId: entry.address,
       label: entry.labels?.title ?? "",
@@ -169,7 +159,13 @@ export async function prepareHcPlaceName({ label, spec, stage, deps = {} }) {
 /** Open a place. `program` is the argv after `--`. */
 export async function openHcPlace({ label, program, spec, stage, deps = {} }) {
   const space = await hostingSpace(deps);
-  const name = await prepareHcPlaceName({ label, spec, stage, deps });
+  const name = await host.freeFinishedPlaceName({
+    label,
+    spec,
+    stage,
+    worktreePath: deps.worktreePath,
+    deps,
+  });
   const argv = [
     "run",
     "--bg",
@@ -188,24 +184,20 @@ export async function openHcPlace({ label, program, spec, stage, deps = {} }) {
   if (started.status !== 0) {
     const stderr = started.stderr.trim();
     if (/name.*taken|name in use/i.test(stderr)) {
-      const worktreePath = deps.worktreePath ?? process.cwd();
-      if (spec !== undefined && stage) {
-        writeStalledMarker({
-          worktreePath,
-          spec,
-          stage,
-          reason: stderr || nameTakenError(name),
-          resumeCommand: deps.stallResumeCommand,
-          handoffPath: deps.stallHandoffPath,
-        });
-      }
+      recordStalledPlace({
+        worktreePath: deps.worktreePath ?? process.cwd(),
+        spec,
+        stage,
+        reason: stderr || nameTakenError(name),
+        deps,
+      });
     }
     throw new Error(stderr || `hc run ${name} failed`);
   }
   const body = JSON.parse(started.stdout || "{}");
   const placeId = body.address;
   if (!placeId) throw new Error("hc run returned no address");
-  return { placeId, terminalId: placeId, label, missingSpace: !space };
+  return { kind: "place", placeId, terminalId: placeId, label, missingSpace: !space };
 }
 
 export async function hcSend(placeId, text, deps = {}) {
@@ -242,7 +234,7 @@ export async function openHcNotice({ kind, spec, stage, label, prompt, agent, de
     stage: stage ?? (kind === "grill" ? "grill-with-spec" : "wake"),
     deps: { ...deps, env },
   });
-  return { path: "hc", ...place, spec, stage };
+  return { ...place, spec, stage };
 }
 
 /**
@@ -253,7 +245,7 @@ export async function deliverHcGrillSession({ spec, label, prompt, deps = {} }) 
   const existing = await findHcPlaceByTitle({ label, worktreePath, deps });
   if (existing?.foregroundKind === "agent") {
     await hcSend(existing.placeId, prompt, { ...deps, force: true });
-    return { path: "hc", ...existing, spec, delivered: true };
+    return { ...existing, spec, delivered: true };
   }
   if (existing?.foregroundKind === "bare-shell") {
     await freeBareShellHcPlace({ name: placeName(label), deps });
@@ -273,7 +265,7 @@ async function hcDetectReason(deps = {}) {
 }
 
 async function openHcContractPlace({ kind, label, spec, stage, existing, worktreePath, deps = {} }) {
-  if (existing) return { ...existing, path: "hc", label, reused: true };
+  if (existing) return { ...existing, kind: "place", label, reused: true };
   const merged = { ...deps, worktreePath: worktreePath ?? deps.worktreePath };
   const place = await openHcPlace({
     label,
@@ -282,20 +274,20 @@ async function openHcContractPlace({ kind, label, spec, stage, existing, worktre
     stage: kind === "status" ? undefined : stage,
     deps: merged,
   });
-  return { path: "hc", ...place };
+  return { ...place, kind: "place" };
 }
 
 function hcResultLine(tool, result) {
   const lines = [];
   if (result?.missingSpace && !result?.reused) lines.push(MISSING_SPACE_LINE);
-  if (tool === "launch-stage" && result?.path === "hc") {
+  if (tool === "launch-stage" && result?.kind === "place") {
     lines.push(
       result.reused
         ? `launch-stage: delivered ${result.label} into hc terminal ${result.terminalId}`
         : `launch-stage: launched ${result.label} in hc terminal ${result.terminalId}`
     );
   }
-  if (tool === "open-grill-session" && result?.path === "hc") {
+  if (tool === "open-grill-session" && result?.kind === "place") {
     lines.push(
       result.delivered
         ? `open-grill-session: delivered ${result.label} into hc terminal ${result.terminalId}`
@@ -322,7 +314,12 @@ export const host = Object.freeze({
   listPlaces: listHcPlaces,
   failedStages: (options) => failedStagesFromPlaces({ ...options, host }),
   freeFinishedPlaceName: ({ label, spec, stage, worktreePath, deps = {} }) =>
-    prepareHcPlaceName({ label, spec, stage, deps: { ...deps, worktreePath } }),
+    prepareHcPlaceName({
+      label,
+      spec,
+      stage,
+      deps: { ...deps, worktreePath: worktreePath ?? deps.worktreePath },
+    }),
   async openAgent({ kind, label, spec, stage, prompt, agent, env, worktreePath, deps = {} }) {
     const merged = {
       ...deps,

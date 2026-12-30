@@ -91,17 +91,21 @@ export async function preparePlaceName({
     return name;
   }
   const reason = nameTakenError(name);
-  if (spec !== undefined && spec !== null && stage) {
-    writeStalledMarker({
-      worktreePath: worktreePath ?? deps.worktreePath ?? process.cwd(),
-      spec,
-      stage,
-      reason,
-      resumeCommand: deps.stallResumeCommand,
-      handoffPath: deps.stallHandoffPath,
-    });
-  }
+  recordStalledPlace({ worktreePath, spec, stage, reason, deps });
   throw new Error(reason);
+}
+
+/** Write the stalled-place marker when the place names a spec and stage. */
+export function recordStalledPlace({ worktreePath, spec, stage, reason, deps = {} }) {
+  if (spec === undefined || spec === null || !stage) return null;
+  return writeStalledMarker({
+    worktreePath: worktreePath ?? deps.worktreePath ?? process.cwd(),
+    spec,
+    stage,
+    reason,
+    resumeCommand: deps.stallResumeCommand,
+    handoffPath: deps.stallHandoffPath,
+  });
 }
 
 /**

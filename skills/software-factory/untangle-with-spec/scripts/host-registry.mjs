@@ -12,6 +12,14 @@
  * the environment for a command inside one of its places, supply its own
  * result line, and supply any person-pause lines. Adding a host is one module
  * plus one entry in HOSTS.
+ *
+ * Every `openPlace` and `openAgent` result carries a `kind` naming its route:
+ * `place` (a multiplexer place), `api` (a host API place or session), `nohup`
+ * (a detached launch), `none` (no place), `pause` (the grill could not open),
+ * or `fallback` (the wake could not open). A detached launch result also
+ * carries `detached: true` so the launch helper returns it without injection
+ * or confirmation. Hosts may add their own fields for their `resultLine`; the
+ * launch helper adds `reach` from the host's `reachPlace`.
  */
 import { host as hcHost } from "./host-hc.mjs";
 import { host as tmuxHost } from "./host-tmux.mjs";
@@ -67,8 +75,9 @@ async function selectForcedHost(name, deps) {
 async function detectHostWithReason(deps = {}) {
   for (const host of HOSTS) {
     if (host === noneHost) continue;
+    if (!(await host.detect(deps))) continue;
     const reason = await host.detectReason(deps);
-    if (reason) return { host, reason };
+    return { host, reason: reason ?? "the host detected itself" };
   }
   for (const host of HOSTS) {
     if (host === noneHost) continue;
@@ -79,10 +88,10 @@ async function detectHostWithReason(deps = {}) {
 }
 
 /**
- * The selected host and the rule that selected it. An explicit `deps.host`
- * wins first; SKILLBOOK_HOST forces a host and wins over detection and
- * derived Kepler seams; explicit Kepler deps are the suite's next seam;
- * otherwise the registry detects the host in its order.
+ * The selected host and the rule that selected it. A caller-injected host
+ * (`deps.host`) wins first for tests and flow observers; otherwise
+ * SKILLBOOK_HOST forces a host; otherwise the registry detects the host in
+ * its order.
  */
 export async function resolveHost(deps = {}) {
   if (deps.host) {
@@ -93,18 +102,10 @@ export async function resolveHost(deps = {}) {
   if (forced !== undefined && forced !== null && String(forced).trim() !== "") {
     return selectForcedHost(String(forced).trim(), deps);
   }
-  if (deps.apiBase !== undefined || deps.dataDir !== undefined || deps.fetchImpl !== undefined) {
-    return { host: keplerHost, reason: "Kepler test seams were injected" };
-  }
   return detectHostWithReason(deps);
 }
 
 /** The selected host for this call; see resolveHost for the selection order. */
 export async function chooseHost(deps = {}) {
   return (await resolveHost(deps)).host;
-}
-
-/** The automatically detected host in registry order, skipping the force seam. */
-export async function detectHost(deps = {}) {
-  return (await detectHostWithReason(deps)).host;
 }

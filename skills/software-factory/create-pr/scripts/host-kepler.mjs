@@ -132,7 +132,7 @@ export async function runSessionHelper({
 }) {
   const { fetchImpl = fetch, worktreePath = process.cwd() } = deps;
   const env = deps.env ?? process.env;
-  const fallback = (error) => ({ path: fallbackPath, label, reason: error.message, ...fallbackExtra });
+  const fallback = (error) => ({ kind: fallbackPath, label, reason: error.message, ...fallbackExtra });
   const reached = await reachApi({
     apiBase: deps.apiBase,
     dataDir: deps.dataDir,
@@ -146,7 +146,7 @@ export async function runSessionHelper({
 
   try {
     const created = await create({ label, prompt, ids, worktreePath, apiBase, fetchImpl });
-    return { path: "api", ...created };
+    return { kind: "api", ...created };
   } catch (error) {
     // Never fall back once a session exists; failures after creation carry its id.
     if (isConnectionError(error) && !error.sessionId) return fallback(error);
@@ -220,6 +220,7 @@ export async function findLabeledTerminal({ apiBase, fetchImpl = fetch, worktree
   );
   if (!entry) return null;
   return {
+    kind: "api",
     worktreePath: entry.worktreePath,
     label: entry.label,
     terminalId: entry.id,
@@ -244,7 +245,7 @@ async function listKeplerPlaces({ worktreePath, deps = {} }) {
   const terminals = (await requestJson(deps.fetchImpl ?? fetch, `${apiBase}/terminal/list`)) ?? [];
   return terminals
     .filter((e) => e && e.id && e.worktreePath === worktreePath && String(e.label ?? "").startsWith("chain #") && !e.exited && !e.closing)
-    .map((e) => ({ path: "api", placeId: e.id, terminalId: e.id, label: String(e.label ?? ""), worktreePath: e.worktreePath, apiBase }));
+    .map((e) => ({ kind: "api", placeId: e.id, terminalId: e.id, label: String(e.label ?? ""), worktreePath: e.worktreePath, apiBase }));
 }
 
 async function openKeplerPlace({
@@ -266,7 +267,7 @@ async function openKeplerPlace({
   if (existing) {
     const apiBase = keplerApiBaseFor(deps);
     return {
-      path: "api",
+      kind: "api",
       label,
       terminalId: existing.terminalId,
       placeId: existing.terminalId,
@@ -292,7 +293,7 @@ async function openKeplerPlace({
       spawnImpl: deps.spawnImpl,
       env: effectiveEnv,
     });
-    return { detached: true, path: "nohup", ...detached, reason: reached.error.message, label };
+    return { detached: true, kind: "nohup", ...detached, reason: reached.error.message, label };
   }
   const started = await requestJson(fetchImpl, `${reached.apiBase}/terminal/start`, {
     method: "POST",
@@ -302,7 +303,7 @@ async function openKeplerPlace({
   const terminalId = started?.terminalId;
   if (!terminalId) throw new Error("Kepler terminal start returned no terminalId");
   return {
-    path: "api",
+    kind: "api",
     label,
     terminalId,
     placeId: terminalId,
@@ -382,7 +383,7 @@ async function openKeplerAgent({
       grillPin(effectiveEnv);
     } catch (error) {
       if (error.code !== NO_KEPLER_ADAPTER) throw error;
-      return { path: "pause", label, reason: error.message };
+      return { kind: "pause", label, reason: error.message };
     }
     return runSessionHelper({
       label,
@@ -407,20 +408,20 @@ async function openKeplerAgent({
 
 function keplerResultLine(tool, result) {
   if (!result) return [];
-  if (tool === "launch-stage" && result.path === "api") {
+  if (tool === "launch-stage" && result.kind === "api") {
     return [
       result.reused
         ? `launch-stage: delivered ${result.label} into Kepler terminal ${result.terminalId}`
         : `launch-stage: launched ${result.label} in Kepler terminal ${result.terminalId}`,
     ];
   }
-  if (tool === "launch-stage" && result.path === "nohup") {
+  if (tool === "launch-stage" && result.kind === "nohup") {
     return [`launch-stage: ${result.reason} — used nohup fallback`];
   }
-  if (tool === "open-grill-session" && result.path === "api") {
+  if (tool === "open-grill-session" && result.kind === "api") {
     return [`open-grill-session: opened ${result.label} as Kepler session ${result.sessionId}`];
   }
-  if (tool === "open-wake-session" && result.path === "api") {
+  if (tool === "open-wake-session" && result.kind === "api") {
     return [`open-wake-session: woke ${result.label} as Kepler session ${result.sessionId}`];
   }
   return [];
@@ -477,5 +478,5 @@ export function launchDetached({ stage, pointers, worktreePath, spawnImpl = spaw
     env: agentEnvironment(env),
   });
   child.unref?.();
-  return { path: "nohup", command, log };
+  return { kind: "nohup", command, log };
 }

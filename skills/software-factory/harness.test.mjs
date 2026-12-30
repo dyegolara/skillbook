@@ -39,6 +39,7 @@ import { startThrowawayHc } from "./integration/hc_lab.mjs";
 import { startFlowHost } from "./integration/flow_scenarios.mjs";
 import { buildStubChainEnv } from "./integration/mux_hosts.mjs";
 import { hcExec } from "./scripts/host-hc.mjs";
+import { host as keplerHost } from "./scripts/host-kepler.mjs";
 import { createKeplerRepoTask, startThrowawayKepler } from "./integration/kepler_lab.mjs";
 import { decodeOneFrame, encodeTextFrame } from "./harness/kepler_fake_ws.mjs";
 import { readTerminalPlaceText } from "./scripts/kepler-ws-place-text.mjs";
@@ -68,7 +69,7 @@ test("provider API keys are not sent to Kepler or injected into any launch stage
   for (const stage of LAUNCH_STAGE_NAMES) {
     const out = await runLaunchFixture({ stage, env: { ...slotEnv(stage), ...DEFAULT_KEY_ENV } });
     assert.equal(out.error, null, `${stage}: ${out.error?.message}`);
-    assert.equal(out.result.path, "api", stage);
+    assert.equal(out.result.kind, "api", stage);
     assert.deepEqual(out.spawnCalls, [], `${stage}: the nohup fallback never runs`);
     assert.equal(out.inputs.length, 1, stage);
     assert.equal(injectedCommand(out.script), defaultCommand(stage), stage);
@@ -109,7 +110,7 @@ test("provider switch selects its model provider without sending its API key", a
 
   const out = await runLaunchFixture(scenario);
   assert.equal(out.error, null);
-  assert.equal(out.result.path, "api");
+  assert.equal(out.result.kind, "api");
   const command = injectedCommand(out.script);
   assert.equal(command, scenario.expectedCommand);
   assert.equal(
@@ -139,7 +140,7 @@ test("a mismatched API-child provider key does not block the stage and never tra
   });
 
   assert.equal(out.error, null);
-  assert.equal(out.result.path, "api");
+  assert.equal(out.result.kind, "api");
   assert.equal(out.inputs.length, 1);
   assert.ok(!out.input.includes("caller-key"));
   assert.ok(!out.input.includes("server-key"));
@@ -233,7 +234,7 @@ test("provider authentication remains user-managed when API-key env vars are uns
   for (const { name, env, keyVariable } of MISSING_KEY_CASES) {
     const out = await runLaunchFixture({ stage: "dev-flow", env });
     assert.equal(out.error, null, name);
-    assert.equal(out.result.path, "api", name);
+    assert.equal(out.result.kind, "api", name);
     assert.ok(out.inputs.length > 0, `${name}: stage command is injected`);
     assert.deepEqual(out.spawnCalls, [], `${name}: the nohup fallback never runs`);
     assert.ok(!out.script.includes(keyVariable), `${name}: no provider key variable rides the script`);
@@ -254,7 +255,7 @@ test("fallback launches without forwarding the provider API key to the agent", a
   });
 
   assert.equal(out.error, null);
-  assert.equal(out.result.path, "nohup");
+  assert.equal(out.result.kind, "nohup");
   assert.equal(out.result.reason, scenario.fetchError);
   assert.equal(out.result.command, scenario.expectedCommand);
   assert.equal(out.result.log, scenario.expectedLog);
@@ -286,7 +287,7 @@ test("fallback launches without forwarding the provider API key to the agent", a
 test("grill route: the fake agent API receives the resolved model/effort options and the grill adapterId", async () => {
   const scenario = GRILL_SCENARIOS.defaults;
   const out = await runGrillFixture(scenario);
-  assert.equal(out.result.path, "api");
+  assert.equal(out.result.kind, "api");
   assert.equal(out.result.sessionId, "sess-fixture");
   assert.deepEqual(out.lines, [`open-grill-session: opened ${scenario.expected.label} as Kepler session sess-fixture`]);
 
@@ -368,9 +369,9 @@ test("fully offline: every captured request hit the loopback fake API and no fal
       assert.equal(call.host, expectedHost, `${call.method} ${call.path} left loopback`);
     }
   }
-  assert.equal(launch.result.path, "api");
+  assert.equal(launch.result.kind, "api");
   assert.deepEqual(launch.spawnCalls, []);
-  assert.equal(grill.result.path, "api");
+  assert.equal(grill.result.kind, "api");
 });
 
 test("a launch whose sentinel never shows returns promptly instead of waiting out the verify timeout", async () => {
@@ -476,7 +477,7 @@ test("the Kepler status place lists a failed stage it reads over /ws", async () 
     });
     await openStatusPlace({
       spec: "164",
-      deps: { env, apiBase: api.apiBase, worktreePath, write: () => {} },
+      deps: { env, host: keplerHost, apiBase: api.apiBase, worktreePath, write: () => {} },
     });
     const list = await (await fetch(`${api.apiBase}/terminal/list`)).json();
     const status = list.find((entry) => entry.label === "chain #164: status");
@@ -697,7 +698,7 @@ test("an hc call timeout the chain swallows still fails when the lab stops", { t
 
   // Host detection reads a failed `hc get` as "no hc here" and goes on.
   const opened = await openStatusPlace({ spec: "164", deps: observer.deps });
-  assert.equal(opened.path, "none");
+  assert.equal(opened.kind, "none");
   await assert.rejects(observer.stop(), /^Error: hc get: timed out after 2000 ms$/);
   assert.equal(existsSync(home()), false);
 });

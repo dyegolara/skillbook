@@ -260,15 +260,15 @@ stage launch anchors like every mid-chain launch: no id flags.
 _Avoid_: resume, decision form.
 
 **Wake**:
-An unread session on the task, opened on the Agent of the Provider slot the
-stage was on when it gave up, carrying that stage's exact resume command. A
-notice on the task, not a stage: it pins no model or effort. The retry wrapper
-actuates it. On a host with interactive places, the wake starts that Agent
-interactively with the wake prompt on the argv (never print mode with an empty
-prompt) and stays open as a visible notice; on hosts where nobody may be
-attached, it also prints in the launching conversation with the resume command
-(ADR-0032).
-_Avoid_: alert, notification (the wake is a session on the task, not a ping).
+A notice the retry wrapper actuates when a stage gives up: it opens on the
+Agent of the Provider slot the stage was on, carrying that stage's exact
+resume command. It is not a stage and pins no model or effort. On a host with
+interactive places, the wake starts that Agent interactively with the wake
+prompt on the argv (never print mode with an empty prompt) and stays open as
+a visible notice; on hosts where nobody may be attached, it also prints in the
+launching conversation with the resume command (ADR-0032). How each host shows
+the wake is in the environment guide and the host's own notes.
+_Avoid_: alert, notification (the wake is a notice, not a ping).
 
 **Finished place**:
 A place whose stage has ended and whose foreground is a bare shell with

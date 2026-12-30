@@ -12,6 +12,7 @@ import { openGrillSession } from "./open-grill-session.mjs";
 import { openWakeSession } from "./open-wake-session.mjs";
 import { main as openStatusPlaceMain, openStatusPlace } from "./open-status-place.mjs";
 import { host as noneHost } from "./host-none.mjs";
+import { host as keplerHost } from "./host-kepler.mjs";
 import { preparePlaceName } from "./host-place.mjs";
 import { stalledMarkerPath } from "./stalled-marker.mjs";
 import { isolateEnv, ownTempRoot } from "../harness/isolated_env.mjs";
@@ -152,7 +153,7 @@ test("an hc stage place copies herdr.space, keeps the parent, and does not fetch
   const fixture = hcFixture({ reads: [`${sentinel}\n`] });
   const { deps, lines } = hcDeps(fixture);
   const result = await launchMain(["dev-flow", "55", "pointers"], deps);
-  assert.equal(result.path, "hc");
+  assert.equal(result.kind, "place");
   const runs = runArgv(fixture.calls);
   assert.equal(runs.length, 1);
   const argv = runs[0];
@@ -202,11 +203,12 @@ test("status, grill, and wake runs copy herdr.space and omit herdr.tab", async (
   }
 });
 
-test("an injected Kepler fetch stays on Kepler while HC_TERMINAL_ID is set", async () => {
+test("an explicit Kepler host stays on Kepler while HC_TERMINAL_ID is set", async () => {
   const fixture = hcFixture({ reads: [`${stageSentinel("55", "dev-flow")}\n`] });
   let fetched = 0;
   const { deps } = hcDeps(fixture, {
     deps: {
+      host: keplerHost,
       apiBase: "http://api.test",
       fetchImpl: async (url) => {
         fetched += 1;
@@ -226,7 +228,7 @@ test("an injected Kepler fetch stays on Kepler while HC_TERMINAL_ID is set", asy
     },
   });
   const result = await launchMain(["dev-flow", "55", "pointers"], deps);
-  assert.equal(result.path, "api");
+  assert.equal(result.kind, "api");
   assert.equal(fetched > 0, true);
   assert.equal(fixture.calls.length, 0);
 });
@@ -250,7 +252,7 @@ test("the none path spawns the wrapper, names the log, and does not call hc or K
       return { unref() {} };
     },
   });
-  assert.equal(result.path, "none");
+  assert.equal(result.kind, "none");
   assert.equal(calls.length, 1);
   const chainFiles = join(WORKTREE_PATH, ".scratch", "software-factory");
   assert.ok(
@@ -302,10 +304,13 @@ test("a registered host is the only host the launch, status, grill and wake call
   const host = {
     name: "injected",
     detect: () => false,
+    detectReason: () => null,
+    installedReason: () => null,
     usable: () => true,
+    validateArgs: () => {},
     async openPlace(args) {
       events.push(`openPlace:${args.kind ?? "launch"}`);
-      return { path: "injected", placeId: "injected-1", label: args.label };
+      return { kind: "place", placeId: "injected-1", label: args.label };
     },
     async sendText() {
       events.push("sendText");
@@ -329,9 +334,11 @@ test("a registered host is the only host the launch, status, grill and wake call
     },
     async openAgent({ kind }) {
       events.push(`openAgent:${kind}`);
-      return { path: "api", label: "chain #55: grill-with-spec", sessionId: "injected-session" };
+      return { kind: "api", label: "chain #55: grill-with-spec", sessionId: "injected-session" };
     },
     reachPlace: () => null,
+    reachGuidance: () => "injected reach",
+    operateGuidance: () => "injected operate",
     placeEnv: () => ({}),
     resultLine: () => [],
     pauseLines: () => [],
@@ -365,10 +372,13 @@ test("the CLI hands the old id flags to the host untouched", async () => {
   const host = {
     name: "injected",
     detect: () => false,
+    detectReason: () => null,
+    installedReason: () => null,
     usable: () => true,
+    validateArgs: () => {},
     async openPlace(args) {
       seenFlags = args.flags;
-      return { path: "injected", placeId: "injected-1", label: args.label };
+      return { kind: "place", placeId: "injected-1", label: args.label };
     },
     async sendText() {},
     async readPlaceText() {
@@ -383,9 +393,11 @@ test("the CLI hands the old id flags to the host untouched", async () => {
     },
     async freeFinishedPlaceName() {},
     async openAgent() {
-      return {};
+      return { kind: "api" };
     },
     reachPlace: () => null,
+    reachGuidance: () => "injected reach",
+    operateGuidance: () => "injected operate",
     placeEnv: () => ({}),
     resultLine: () => [],
     pauseLines: () => [],

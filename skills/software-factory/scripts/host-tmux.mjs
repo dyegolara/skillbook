@@ -8,7 +8,6 @@
  * host works with no TTY.
  */
 import { spawnSync } from "node:child_process";
-import { realpathSync } from "node:fs";
 import { shellQuote } from "./chain-wrapper.mjs";
 import {
   classifyForeground,
@@ -18,7 +17,7 @@ import {
   preparePlaceName,
   sleep,
 } from "./host-place.mjs";
-import { personPauseLines, runCommand } from "./host-shared.mjs";
+import { pathsMatch, personPauseLines, runCommand } from "./host-shared.mjs";
 
 const WINDOW_FORMAT =
   "#{window_id}|#{session_name}|#{window_name}|#{@skillbook_label}|#{@skillbook_worktree}|#{pane_id}|#{pane_pid}|#{pane_current_command}|#{pane_tty}";
@@ -175,20 +174,10 @@ export async function tmuxWindowInfo(windowId, deps = {}) {
   return { ...row, foreground, foregroundKind: classifyForeground(foreground) };
 }
 
-function pathsMatch(a, b) {
-  if (!a || !b) return false;
-  if (a === b) return true;
-  try {
-    return realpathSync(a) === realpathSync(b);
-  } catch {
-    return false;
-  }
-}
-
 async function placeFromRow(row, deps = {}) {
   const foreground = await tmuxWindowForeground(row, deps);
   return {
-    path: "tmux",
+    kind: "place",
     placeId: row.windowId,
     terminalId: row.windowId,
     paneId: row.paneId,
@@ -283,13 +272,13 @@ async function openTmuxPlace({ kind, label, spec, stage, existing, worktreePath,
   if (existing) {
     return {
       ...existing,
-      path: "tmux",
+      kind: "place",
       label,
       reused: true,
       detachedSession: existing.detachedSession ?? !insideSession(merged),
     };
   }
-  const windowName = await prepareTmuxPlaceName({
+  const windowName = await host.freeFinishedPlaceName({
     label,
     spec,
     stage: kind === "status" ? undefined : stage,
@@ -300,7 +289,7 @@ async function openTmuxPlace({ kind, label, spec, stage, existing, worktreePath,
   const created = await createTmuxWindow({ sessionName, windowName, worktreePath: worktree, deps: merged });
   await configureTmuxWindow({ windowId: created.windowId, label, worktreePath: worktree, deps: merged });
   return {
-    path: "tmux",
+    kind: "place",
     placeId: created.windowId,
     terminalId: created.windowId,
     paneId: created.paneId,
@@ -348,7 +337,7 @@ async function listTmuxPlaces({ worktreePath, deps = {} }) {
   return rows
     .filter((row) => row.label.startsWith("chain #") && pathsMatch(row.worktreePath, worktreePath))
     .map((row) => ({
-      path: "tmux",
+      kind: "place",
       placeId: row.windowId,
       terminalId: row.windowId,
       paneId: row.paneId,
@@ -391,7 +380,7 @@ export async function deliverTmuxGrillSession({ spec, label, prompt, deps = {} }
   const existing = await findTmuxPlaceByLabel({ label, worktreePath, deps: { ...deps, worktreePath } });
   if (existing?.foregroundKind === "agent") {
     await sendTmuxText(existing, prompt, deps);
-    return { ...existing, path: "tmux", spec, delivered: true };
+    return { ...existing, kind: "place", spec, delivered: true };
   }
   if (existing?.foregroundKind === "bare-shell") {
     await freeBareShellWindow(existing.placeId, deps);
@@ -412,7 +401,7 @@ function tmuxReach(place) {
 }
 
 function tmuxResultLine(tool, result) {
-  if (!result || result.path !== "tmux") return [];
+  if (!result || result.kind !== "place") return [];
   const reach =
     result.reach ?? (result.detachedSession && result.sessionName ? tmuxAttachCommand(result.sessionName) : null);
   const suffix = reach ? `; attach with ${reach}` : "";
@@ -450,8 +439,6 @@ export const host = Object.freeze({
   name: "tmux",
   detect: async (deps = {}) => (await tmuxDetectReason(deps)) !== null,
   detectReason: (deps = {}) => tmuxDetectReason(deps),
-  // Weaker signal: checked by the registry after every host's own detect.
-  installed: (deps = {}) => tmuxUsable(deps),
   installedReason: (deps = {}) => tmuxInstalledReason(deps),
   usable: (deps = {}) => tmuxUsable(deps),
   validateArgs: () => {},
@@ -463,7 +450,13 @@ export const host = Object.freeze({
   listPlaces: listTmuxPlaces,
   failedStages: (options) => failedStagesFromPlaces({ ...options, host }),
   freeFinishedPlaceName: ({ label, spec, stage, worktreePath, deps = {} }) =>
-    prepareTmuxPlaceName({ label, spec, stage, worktreePath, deps: { ...deps, worktreePath } }),
+    prepareTmuxPlaceName({
+      label,
+      spec,
+      stage,
+      worktreePath: worktreePath ?? deps.worktreePath,
+      deps,
+    }),
   async openAgent({ kind, label, spec, stage, prompt, agent, env, worktreePath, deps = {} }) {
     const merged = {
       ...deps,

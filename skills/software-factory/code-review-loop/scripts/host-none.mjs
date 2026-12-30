@@ -89,7 +89,7 @@ async function openNonePlace({ kind, label, worktreePath, statusCommand, deps = 
   const worktree = worktreePath ?? deps.worktreePath ?? process.cwd();
   if (kind === "status") {
     return {
-      path: "none",
+      kind: "none",
       label,
       command: statusCommand,
       stageLogs: noneStageLogsDir(worktree),
@@ -101,7 +101,7 @@ async function openNonePlace({ kind, label, worktreePath, statusCommand, deps = 
   const logPath = join(dir, "stage.log");
   writeFileSync(logPath, "");
   return {
-    path: "none",
+    kind: "none",
     label,
     placeId: logPath,
     terminalId: logPath,
@@ -161,7 +161,7 @@ export const host = Object.freeze({
   failedStages: (options) => failedStagesFromStageLogs(options),
   freeFinishedPlaceName: keepFinishedPlaceName,
   openAgent: async ({ kind, label, resumeCommand }) => ({
-    path: kind === "grill" ? "pause" : "fallback",
+    kind: kind === "grill" ? "pause" : "fallback",
     label,
     reason: "no multiplexer is hosting this conversation",
     ...(kind === "wake" ? { resumeCommand } : {}),

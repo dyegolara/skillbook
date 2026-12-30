@@ -26,6 +26,7 @@ import { isolateEnv, killProcessesUnder } from "../harness/isolated_env.mjs";
 import { writeStubGrok } from "../harness/stub-grok.mjs";
 import { placeName, sentinelSeen, sleep, stripAnsi } from "../scripts/host-place.mjs";
 import { hcExec, hcGetTerminal, hcRead } from "../scripts/host-hc.mjs";
+import { host as keplerHost } from "../scripts/host-kepler.mjs";
 import { readKeplerApiBase, requestJson } from "../scripts/kepler-ids.mjs";
 import { host as tmuxHost, tmuxExec, tmuxWindowInfo } from "../scripts/host-tmux.mjs";
 import { readTerminalPlaceText } from "../scripts/kepler-ws-place-text.mjs";
@@ -276,7 +277,7 @@ export async function startFlowHost(host, { env, hcTimeoutMs }) {
       apiBase = fake.apiBase;
       deps = { ...base, apiBase };
     }
-    deps = { ...deps, spawnImpl: noSpawn };
+    deps = { ...deps, host: keplerHost, spawnImpl: noSpawn };
     const getJson = (path) => requestJson(fetch, `${apiBase}${path}`);
     return {
       kind,
@@ -666,7 +667,7 @@ function assertStatusViewPass(text, spec, { withPlaces = true, failedStages = []
     assert.ok(text.includes(`  chain #${spec}: dev-flow`), text);
     assert.ok(text.includes(`  chain #${spec}: status`), text);
   } else {
-    assert.match(text, /-- chain terminals:\n {2}\(none\)/);
+    assert.match(text, /-- chain places:\n {2}\(none\)/);
   }
   if (failedStages.length > 0) {
     for (const stage of failedStages) {
@@ -733,7 +734,7 @@ async function assertHcStatusPlace(observer, place, label) {
 /** The tmux status place: a window named after the label running the status view. */
 async function assertTmuxStatusPlace(observer, place, label) {
   const spec = INTEGRATION_SPEC;
-  assert.equal(place.path, "tmux");
+  assert.equal(place.kind, "place");
   const info = await tmuxWindowInfo(place.terminalId, observer.deps);
   assert.ok(info, `the tmux status window is open: ${place.terminalId}`);
   assert.equal(info.label, label);
@@ -810,7 +811,7 @@ export async function runFlow(host, flowName, handoffPath) {
         if (host === "kepler") await assertKeplerStatusPlace(observer, label);
         if (host === "tmux") await assertTmuxStatusPlace(observer, place, label);
         if (host === "none") {
-          assert.equal(place.path, "none");
+          assert.equal(place.kind, "none");
           assert.match(place.command, /^node '.*\/status-view\.mjs' 359$/);
           assert.ok(
             place.stageLogs.startsWith(join(observer.worktreePath, ".scratch", "software-factory")),
@@ -866,7 +867,7 @@ export async function runFlow(host, flowName, handoffPath) {
         }
         if (host === "none") {
           // No place to label: the observer sees the pause with the reason and resume command printed.
-          assert.equal(wake.path, "fallback");
+          assert.equal(wake.kind, "fallback");
           assert.ok(observer.lines.includes("open-wake-session: no multiplexer is hosting this conversation"));
         } else {
           assert.equal(await observer.placeLabel(wake), wakeLabel(spec, "dev-flow"));
@@ -878,7 +879,7 @@ export async function runFlow(host, flowName, handoffPath) {
           }
           if (host === "hc") assert.deepEqual(observer.lines, []);
           if (host === "tmux") {
-            assert.equal(wake.path, "tmux");
+            assert.equal(wake.kind, "place");
             assert.match(wakeText, /open-wake-session: woke chain #\d+: wake — dev-flow in tmux window /);
             assert.match(wakeText, /attach with tmux attach -t /);
             assert.ok(observer.lines.includes(resumeCommand), "the tmux wake place still opens with the pause");
@@ -901,9 +902,9 @@ export async function runFlow(host, flowName, handoffPath) {
         );
         if (observer.placeLabel) assert.equal(await observer.placeLabel(grill), stageLabel(spec, "grill-with-spec"));
         if (host === "kepler") assert.ok(grill.sessionId);
-        if (host === "tmux") assert.equal(grill.path, "tmux");
+        if (host === "tmux") assert.equal(grill.kind, "place");
         if (host === "none") {
-          assert.equal(grill.path, "pause");
+          assert.equal(grill.kind, "pause");
           assert.ok(observer.lines.includes("open-grill-session: no multiplexer is hosting this conversation"));
         }
         const grillText = observer.lines.join("\n");

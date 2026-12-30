@@ -186,7 +186,7 @@ describe("mux integration", { concurrency: 1 }, () => {
     const { env } = buildStubChainEnv({ handoffPath: handoff });
     const out = await runLaunchFixture({ stage: "dev-flow", env, terminalEnv: env, execute: true });
     assert.equal(out.error, null);
-    assert.equal(out.result?.path, "api");
+    assert.equal(out.result?.kind, "api");
     assert.ok(out.calls.some((call) => call.method === "POST" && call.path === "/terminal/start"));
     assert.ok(out.calls.some((call) => call.method === "POST" && call.path === "/terminal/input"));
     assert.ok(existsSync(handoff));
@@ -273,7 +273,7 @@ describe("mux integration", { concurrency: 1 }, () => {
           spawnImpl: () => ({ unref() {} }),
         },
       });
-      assert.equal(result.path, "hc");
+      assert.equal(result.kind, "place");
       assert.match(readFileSync(handoff, "utf8"), /stub agent handoff/);
     } finally {
       rmSync(root, { recursive: true, force: true });
@@ -313,7 +313,7 @@ describe("mux integration", { concurrency: 1 }, () => {
         flags: FIXTURE.ids,
         deps: { ...deps, keplerReadable: async () => false },
       });
-      assert.equal(launched.path, "hc");
+      assert.equal(launched.kind, "place");
       assert.equal(launched.reused, false);
       assert.equal(launched.missingSpace, false);
       const text = stripAnsi(await hcRead(launched.terminalId, deps));
@@ -354,7 +354,7 @@ describe("mux integration", { concurrency: 1 }, () => {
         flags: observer.flags,
         deps: observer.deps,
       });
-      assert.equal(result.path, "none");
+      assert.equal(result.kind, "none");
       const chainFiles = join(observer.worktreePath, ".scratch", "software-factory");
       assert.ok(result.log.startsWith(join(chainFiles, "stage-logs")), `the none log lives under the worktree chain files: ${result.log}`);
       assert.ok(
@@ -431,7 +431,7 @@ describe("mux integration", { concurrency: 1 }, () => {
           // The command the wrapper itself built and printed starts the stage again.
           await assertResumes(resume, worktreePath);
           const opened = await openWakeSession(wake);
-          assert.equal(opened.path, "tmux");
+          assert.equal(opened.kind, "place");
           await eventually(() => readdirSync(dumps).length >= 3, "the explicit wake agent ran");
           assert.equal(readdirSync(dumps).length, 3, "the stub agent ran for the explicit wake");
         } else {

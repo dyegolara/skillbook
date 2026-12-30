@@ -44,6 +44,7 @@ import {
   createLabeledSession,
   findLabeledTerminal,
   grillPin,
+  host as keplerHost,
   keplerAdapterId,
   launchDetached,
   runSessionHelper,
@@ -531,12 +532,12 @@ test("a resolved, a missing and a whitespace-only provider key change nothing ab
     });
     const result = await main(["dev-flow", "55", "pointers"], {
       env,
-      apiBase: "http://api.test",
+      host: keplerHost, apiBase: "http://api.test",
       fetchImpl, WebSocketImpl,
       worktreePath: WORKTREE_PATH,
       write: () => {},
     });
-    assert.equal(result.path, "api");
+    assert.equal(result.kind, "api");
     inputs.push(inputBodies()[0].input);
     scripts.push(injectedScript(inputBodies()[0].input));
   }
@@ -560,14 +561,14 @@ test("an API launch does not require the caller's API key; authentication is use
     ["dev-flow", "55", "pointers", "--repo-id", "r", "--worktree-id", "w", "--task-id", "t"],
     {
       env: LAUNCH_ENV,
-      apiBase: "http://api.test",
+      host: keplerHost, apiBase: "http://api.test",
       fetchImpl, WebSocketImpl,
       spawnImpl,
       write: () => {},
       worktreePath: WORKTREE_PATH,
     }
   );
-  assert.equal(result.path, "api");
+  assert.equal(result.kind, "api");
   assert.equal(result.terminalId, "term-auth");
   assert.equal(spawnCalls.length, 0);
 });
@@ -577,7 +578,7 @@ test("a whitespace-only provider API key does not block the user-managed offline
   const { spawnImpl, calls: spawnCalls } = spawnRecorder();
   const result = await main(["dev-flow", "55", "pointers"], {
     env: { ...openRouterSlotEnv("dev-flow"), [keyVariable]: "   " },
-    apiBase: "http://127.0.0.1:1",
+    host: keplerHost, apiBase: "http://127.0.0.1:1",
     fetchImpl: async () => {
       throw new Error("fetch failed");
     },
@@ -585,7 +586,7 @@ test("a whitespace-only provider API key does not block the user-managed offline
     write: () => {},
     worktreePath: WORKTREE_PATH,
   });
-  assert.equal(result.path, "nohup");
+  assert.equal(result.kind, "nohup");
   assert.equal(spawnCalls.length, 1);
   assert.equal(spawnCalls[0][2].env[keyVariable], undefined);
 });
@@ -604,14 +605,14 @@ test("the injected terminal input fits the terminal's per-line buffer", async ()
     ["code-review-loop", "55", pointers, "--repo-id", "r", "--worktree-id", "w", "--task-id", "t"],
     {
       env: CODE_REVIEW_WRAPPER_ENV,
-      apiBase: "http://api.test",
+      host: keplerHost, apiBase: "http://api.test",
       fetchImpl, WebSocketImpl,
       worktreePath: WORKTREE_PATH,
       write: () => {},
     }
   );
 
-  assert.equal(result.path, "api");
+  assert.equal(result.kind, "api");
   const input = inputs()[0].input;
   const longest = Math.max(...input.split("\n").map((line) => Buffer.byteLength(line)));
   assert.ok(longest <= INJECTED_LINE_LIMIT_BYTES, `longest injected line is ${longest} bytes`);
@@ -808,7 +809,7 @@ for (const host of ["kepler", "hc"]) {
               placeText: place.read,
             },
           });
-          result = await main(args, { ...deps, apiBase: "http://api.test", fetchImpl, WebSocketImpl });
+          result = await main(args, { ...deps, host: keplerHost, apiBase: "http://api.test", fetchImpl, WebSocketImpl });
           requests.push(...calls.filter((call) => call.method === "POST").map((call) => call.url.split("/").at(-1)));
         } else {
           const answers = {
@@ -1291,7 +1292,7 @@ test("each launching skill runs its helpers from an isolated installed folder", 
       const { fetchImpl, WebSocketImpl, calls } = mockKeplerApi({ terminals: [] });
       await installedMain(
         ["dev-flow", "55", "pointers", "--repo-id", "r", "--worktree-id", "w", "--task-id", "t"],
-        { env: LAUNCH_ENV, apiBase: "http://api.test", fetchImpl, WebSocketImpl, worktreePath: WORKTREE_PATH, write: () => {} }
+        { env: LAUNCH_ENV, host: keplerHost, apiBase: "http://api.test", fetchImpl, WebSocketImpl, worktreePath: WORKTREE_PATH, write: () => {} }
       );
       assert.equal(calls[0].body.worktreePath, WORKTREE_PATH);
       const wake = await import(pathToFileURL(join(folder, "scripts/open-wake-session.mjs")));
@@ -1530,13 +1531,13 @@ test("a fresh Kepler launch with KEPLER_SESSION_ID and no anchor starts with the
   });
   const result = await main(["dev-flow", "55", "pointers"], {
     env: { ...LAUNCH_ENV, KEPLER_SESSION_ID: "sess-fresh" },
-    apiBase: "http://api.test",
+    host: keplerHost, apiBase: "http://api.test",
     fetchImpl,
     WebSocketImpl,
     worktreePath: WORKTREE_PATH,
     write: () => {},
   });
-  assert.equal(result.path, "api");
+  assert.equal(result.kind, "api");
   assert.equal(result.terminalId, "term-fresh");
   const start = calls.find((call) => call.url.endsWith("/terminal/start"));
   assert.deepEqual(start.body, {
@@ -1784,16 +1785,20 @@ test("createLabeledSession tags every failure after creation with the session id
   );
 });
 
-test("the session routes' shared CLI boot reports a hard error through failureLines", () => {
-  for (const [helper, toolName] of [
-    ["open-grill-session.mjs", "open-grill-session"],
-    ["open-wake-session.mjs", "open-wake-session"],
+test("the shared CLI boot reports a hard error through failureLines", () => {
+  for (const [helper, toolName, argv] of [
+    ["open-grill-session.mjs", "open-grill-session", []],
+    ["open-wake-session.mjs", "open-wake-session", []],
+    ["launch-stage.mjs", "launch-stage", []],
+    ["status-view.mjs", "status-view", []],
+    ["open-status-place.mjs", "open-status-place", []],
+    ["preflight.mjs", "preflight", ["not-a-spec"]],
   ]) {
-    const result = spawnSync(process.execPath, [fileURLToPath(new URL(`./${helper}`, import.meta.url))], {
+    const result = spawnSync(process.execPath, [fileURLToPath(new URL(`./${helper}`, import.meta.url)), ...argv], {
       encoding: "utf8",
       env: isolateEnv(process.env),
     });
-    assert.equal(result.status, 1);
+    assert.equal(result.status, 1, `${helper}: ${result.stderr}`);
     assert.match(result.stderr, new RegExp(`^${toolName}: usage: ${toolName}\\.mjs`));
   }
 });
@@ -1824,13 +1829,13 @@ test("a later code-review-loop round reuses the labeled Kepler terminal instead 
 
   const result = await main(["code-review-loop", "77", "round two pointers"], {
     env: LAUNCH_ENV,
-    apiBase: "http://api.test",
+    host: keplerHost, apiBase: "http://api.test",
     fetchImpl, WebSocketImpl,
     worktreePath,
     write: (line) => lines.push(line),
   });
 
-  assert.equal(result.path, "api");
+  assert.equal(result.kind, "api");
   assert.equal(result.reused, true);
   assert.equal(result.terminalId, "term-reuse");
   assert.deepEqual(lines, [
@@ -1850,12 +1855,17 @@ test("findLabeledTerminal matches a live documented list entry by id", async () 
     ],
   });
   const found = await findLabeledTerminal({
-    apiBase: "http://api.test",
+    host: keplerHost, apiBase: "http://api.test",
     fetchImpl,
     worktreePath,
     label: "chain #77: code-review-loop",
   });
-  assert.deepEqual(found, { worktreePath, label: "chain #77: code-review-loop", terminalId: "t1" });
+  assert.deepEqual(found, {
+    kind: "api",
+    worktreePath,
+    label: "chain #77: code-review-loop",
+    terminalId: "t1",
+  });
 });
 
 test("findLabeledTerminal skips exited or closing terminals", async () => {
@@ -1868,7 +1878,7 @@ test("findLabeledTerminal skips exited or closing terminals", async () => {
     ],
   });
   const found = await findLabeledTerminal({
-    apiBase: "http://api.test",
+    host: keplerHost, apiBase: "http://api.test",
     fetchImpl,
     worktreePath,
     label,
@@ -1892,7 +1902,7 @@ test("a later code-review-loop round starts a fresh terminal when the labeled on
   const { fetchImpl, WebSocketImpl, calls } = mockKeplerApi({ terminals, terminalId: "term-fresh" });
   const result = await main(["code-review-loop", "77", "round two pointers"], {
     env: LAUNCH_ENV,
-    apiBase: "http://api.test",
+    host: keplerHost, apiBase: "http://api.test",
     fetchImpl, WebSocketImpl,
     worktreePath,
     write: () => {},
@@ -1943,7 +1953,7 @@ test("a later code-review-loop round reuses an existing hc place instead of hc r
     write: (line) => lines.push(line),
   });
 
-  assert.equal(result.path, "hc");
+  assert.equal(result.kind, "place");
   assert.equal(result.reused, true);
   assert.equal(result.terminalId, "t-review");
   assert.ok(!hcCalls.some((argv) => argv[0] === "run"));
@@ -1966,13 +1976,13 @@ test("the spec argument builds the label — never the anchor terminal's label",
 
   const result = await main(["code-review-loop", "77", "the maintainer's pointers"], {
     env: LAUNCH_ENV,
-    apiBase: "http://api.test",
+    host: keplerHost, apiBase: "http://api.test",
     fetchImpl, WebSocketImpl,
     worktreePath,
     write: (line) => lines.push(line),
   });
 
-  assert.equal(result.path, "api");
+  assert.equal(result.kind, "api");
   assert.equal(result.terminalId, "term-new");
   assert.equal(result.label, "chain #77: code-review-loop");
   assert.deepEqual(lines, ["launch-stage: launched chain #77: code-review-loop in Kepler terminal term-new"]);
@@ -2010,13 +2020,13 @@ test("caller API keys never ride the API request or launched input", async () =>
 
   const result = await main(["dev-flow", "55", "pointers"], {
     env,
-    apiBase: "http://api.test",
+    host: keplerHost, apiBase: "http://api.test",
     fetchImpl, WebSocketImpl,
     worktreePath,
     write: () => {},
   });
 
-  assert.equal(result.path, "api");
+  assert.equal(result.kind, "api");
   const input = calls.find((call) => call.url.endsWith("/terminal/input")).body.input;
   const script = injectedScript(input);
   assert.ok(
@@ -2043,13 +2053,13 @@ test("an alias-only caller key never rides the API request or launched input", a
 
   const result = await main(["dev-flow", "55", "pointers"], {
     env,
-    apiBase: "http://api.test",
+    host: keplerHost, apiBase: "http://api.test",
     fetchImpl, WebSocketImpl,
     worktreePath,
     write: () => {},
   });
 
-  assert.equal(result.path, "api");
+  assert.equal(result.kind, "api");
   const input = inputs()[0].input;
   const script = injectedScript(input);
   assert.ok(!input.includes(DEPRECATED_KEY_VARIABLE), "no key variable rides the injected line");
@@ -2071,7 +2081,7 @@ test("an API terminal with a different provider key still launches and sends no 
 
   const result = await main(["dev-flow", "55", "pointers"], {
     env,
-    apiBase: "http://api.test",
+    host: keplerHost, apiBase: "http://api.test",
     fetchImpl, WebSocketImpl,
     worktreePath: WORKTREE_PATH,
     spawnImpl,
@@ -2079,7 +2089,7 @@ test("an API terminal with a different provider key still launches and sends no 
     sleepImpl: async () => {},
   });
 
-  assert.equal(result.path, "api");
+  assert.equal(result.kind, "api");
   assert.equal(inputs().length, 1);
   const script = injectedScript(inputs()[0].input);
   assert.ok(!inputs()[0].input.includes("caller-key"));
@@ -2116,13 +2126,13 @@ test("the API path prefers the chain-labeled terminal on the worktree", async ()
 
   const result = await main(["create-pr", "55", "pointers"], {
     env: LAUNCH_ENV,
-    apiBase: "http://api.test",
+    host: keplerHost, apiBase: "http://api.test",
     fetchImpl, WebSocketImpl,
     worktreePath,
     write: (line) => lines.push(line),
   });
 
-  assert.equal(result.path, "api");
+  assert.equal(result.kind, "api");
   assert.equal(result.label, "chain #55: create-pr");
   const start = calls.find((call) => call.url.endsWith("/terminal/start"));
   assert.deepEqual(start.body, {
@@ -2143,14 +2153,14 @@ test("a reachable API with a non-chain terminal on the worktree uses it as the a
 
   const result = await main(["create-pr", "55", "pointers"], {
     env: LAUNCH_ENV,
-    apiBase: "http://api.test",
+    host: keplerHost, apiBase: "http://api.test",
     fetchImpl, WebSocketImpl,
     worktreePath: WORKTREE_PATH,
     spawnImpl,
     write: (line) => lines.push(line),
   });
 
-  assert.equal(result.path, "api");
+  assert.equal(result.kind, "api");
   assert.equal(result.label, "chain #55: create-pr");
   assert.equal(spawnCalls.length, 0);
   const start = calls.find((call) => call.url.endsWith("/terminal/start"));
@@ -2166,7 +2176,7 @@ test("a reachable API with no anchor and no flags is a hard error — no fallbac
   await assert.rejects(
     main(["create-pr", "55", "pointers"], {
       env: LAUNCH_ENV,
-      apiBase: "http://api.test",
+      host: keplerHost, apiBase: "http://api.test",
       fetchImpl, WebSocketImpl,
       worktreePath: WORKTREE_PATH,
       spawnImpl,
@@ -2195,10 +2205,10 @@ test("explicit id flags bootstrap a fresh run with no anchor and no list call", 
   try {
     const result = await main(
       ["dev-flow", "55", "pointers", "--repo-id", "r", "--worktree-id", "w", "--task-id", "t"],
-      { env: LAUNCH_ENV, apiBase: "http://api.test", fetchImpl, WebSocketImpl, worktreePath, write: (line) => lines.push(line) }
+      { env: LAUNCH_ENV, host: keplerHost, apiBase: "http://api.test", fetchImpl, WebSocketImpl, worktreePath, write: (line) => lines.push(line) }
     );
 
-    assert.equal(result.path, "api");
+    assert.equal(result.kind, "api");
     assert.equal(result.label, "chain #55: dev-flow");
     assert.equal(result.terminalId, "term-fresh");
     assert.deepEqual(
@@ -2222,7 +2232,7 @@ test("a partial id set is a hard usage error before any fetch or spawn", async (
   await assert.rejects(
     main(["dev-flow", "55", "pointers", "--repo-id", "r"], {
       env: NO_ENV,
-      apiBase: "http://api.test",
+      host: keplerHost, apiBase: "http://api.test",
       fetchImpl: async () => {
         fetched = true;
         return okResponse([]);
@@ -2242,7 +2252,7 @@ test("an unknown stage fails hard before any launch path is taken", async () => 
   await assert.rejects(
     main(["grill-with-spec", "55", "pointers"], {
       env: NO_ENV,
-      apiBase: "http://127.0.0.1:1",
+      host: keplerHost, apiBase: "http://127.0.0.1:1",
       fetchImpl: async () => {
         fetched = true;
         throw new Error("fetch failed");
@@ -2266,7 +2276,7 @@ test("invalid stage pins fail before any API request or spawn", async () => {
     await assert.rejects(
       main(["dev-flow", "55", "pointers"], {
         env,
-        apiBase: "http://api.test",
+        host: keplerHost, apiBase: "http://api.test",
         fetchImpl: async () => {
           fetched = true;
           return okResponse([]);
@@ -2287,7 +2297,7 @@ test("the grill stage is not a launch stage and fails hard before any launch pat
   await assert.rejects(
     main(["grill", "55", "pointers"], {
       env: NO_ENV,
-      apiBase: "http://127.0.0.1:1",
+      host: keplerHost, apiBase: "http://127.0.0.1:1",
       fetchImpl: async () => {
         fetched = true;
         throw new Error("fetch failed");
@@ -2307,7 +2317,7 @@ test("an empty order fails before any fetch or spawn and names the missing provi
   await assert.rejects(
     main(["dev-flow", "55", "pointers"], {
       env: NO_ENV,
-      apiBase: "http://api.test",
+      host: keplerHost, apiBase: "http://api.test",
       fetchImpl: async () => {
         fetched = true;
         return okResponse([]);
@@ -2330,12 +2340,12 @@ test("a set DEV_ENV_AGENT_<STAGE> changes nothing at the launch seam and errors 
     });
     const result = await main(["dev-flow", "55", "pointers"], {
       env: { ...slot, DEV_ENV_AGENT_DEV_FLOW: agent },
-      apiBase: "http://api.test",
+      host: keplerHost, apiBase: "http://api.test",
       fetchImpl, WebSocketImpl,
       worktreePath: WORKTREE_PATH,
       write: () => {},
     });
-    assert.equal(result.path, "api", String(agent));
+    assert.equal(result.kind, "api", String(agent));
     scripts.push(injectedScript(inputBodies()[0].input));
   }
   for (const script of scripts) assert.equal(script, scripts[0]);
@@ -2347,7 +2357,7 @@ test("an invalid spec argument fails hard before any launch path is taken", asyn
   await assert.rejects(
     main(["dev-flow", "spec-55", "pointers"], {
       env: LAUNCH_ENV,
-      apiBase: "http://api.test",
+      host: keplerHost, apiBase: "http://api.test",
       fetchImpl: async () => {
         fetched = true;
         return okResponse([]);
@@ -2374,7 +2384,7 @@ test("a connection-level fetch rejection falls back to nohup and preserves error
 
   const result = await main(["dev-flow", "55", "pointers"], {
     env: LAUNCH_ENV,
-    apiBase: "http://127.0.0.1:1",
+    host: keplerHost, apiBase: "http://127.0.0.1:1",
     fetchImpl: async () => {
       throw new Error("fetch failed: ECONNREFUSED");
     },
@@ -2384,7 +2394,7 @@ test("a connection-level fetch rejection falls back to nohup and preserves error
   });
 
   const expectedLog = join(WORKTREE_PATH, ".scratch", "software-factory", "skillbook-dev-flow-pi.log");
-  assert.equal(result.path, "nohup");
+  assert.equal(result.kind, "nohup");
   assert.equal(result.reason, "fetch failed: ECONNREFUSED");
   assert.equal(result.log, expectedLog);
   assert.deepEqual(lines, ["launch-stage: fetch failed: ECONNREFUSED — used nohup fallback"]);
@@ -2424,7 +2434,7 @@ test("the detached fallback strips an alias-only provider key from the agent env
   const { spawnImpl, calls: spawnCalls } = spawnRecorder();
   const result = await main(["dev-flow", "55", "pointers"], {
     env: { ...openRouterSlotEnv("dev-flow"), [DEPRECATED_KEY_VARIABLE]: "sk-legacy" },
-    apiBase: "http://127.0.0.1:1",
+    host: keplerHost, apiBase: "http://127.0.0.1:1",
     fetchImpl: async () => {
       throw new Error("fetch failed");
     },
@@ -2432,7 +2442,7 @@ test("the detached fallback strips an alias-only provider key from the agent env
     write: () => {},
     worktreePath: WORKTREE_PATH,
   });
-  assert.equal(result.path, "nohup");
+  assert.equal(result.kind, "nohup");
   assert.equal(spawnCalls.length, 1);
   assert.equal(spawnCalls[0][2].env[DEPRECATED_KEY_VARIABLE], undefined);
   assert.ok(!JSON.stringify(spawnCalls).includes("sk-legacy"));
@@ -2444,6 +2454,7 @@ test("a missing Kepler data dir falls back to nohup with the read error's messag
   const lines = [];
   try {
     const result = await main(["dev-flow", "55", "pointers"], {
+      host: keplerHost,
       dataDir,
       env: LAUNCH_ENV,
       spawnImpl,
@@ -2451,7 +2462,7 @@ test("a missing Kepler data dir falls back to nohup with the read error's messag
       worktreePath: WORKTREE_PATH,
     });
 
-    assert.equal(result.path, "nohup");
+    assert.equal(result.kind, "nohup");
     assert.match(result.reason, /ENOENT/);
     assert.deepEqual(lines, [`launch-stage: ${result.reason} — used nohup fallback`]);
     assert.equal(spawnCalls.length, 1);
@@ -2467,7 +2478,7 @@ test("an HTTP error from a reachable API is a hard error with zero spawns", asyn
   await assert.rejects(
     main(["dev-flow", "55", "pointers"], {
       env: LAUNCH_ENV,
-      apiBase: "http://api.test",
+      host: keplerHost, apiBase: "http://api.test",
       fetchImpl, WebSocketImpl,
       spawnImpl,
       write: () => {},
@@ -2488,7 +2499,7 @@ test("an HTTP error from terminal/start is a hard error with zero spawns", async
   await assert.rejects(
     main(["dev-flow", "55", "pointers"], {
       env: LAUNCH_ENV,
-      apiBase: "http://api.test",
+      host: keplerHost, apiBase: "http://api.test",
       fetchImpl, WebSocketImpl,
       spawnImpl,
       write: () => {},
@@ -2508,7 +2519,7 @@ test("a malformed terminal list response is a hard error with zero spawns", asyn
   await assert.rejects(
     main(["dev-flow", "55", "pointers"], {
       env: LAUNCH_ENV,
-      apiBase: "http://api.test",
+      host: keplerHost, apiBase: "http://api.test",
       fetchImpl, WebSocketImpl,
       spawnImpl,
       write: () => {},
@@ -2529,7 +2540,7 @@ test("a failure after terminal/start succeeded is a hard error with zero spawns 
   await assert.rejects(
     main(["dev-flow", "55", "pointers"], {
       env: LAUNCH_ENV,
-      apiBase: "http://api.test",
+      host: keplerHost, apiBase: "http://api.test",
       fetchImpl, WebSocketImpl,
       worktreePath,
       spawnImpl,
@@ -2556,7 +2567,7 @@ test("a connection-level failure on terminal/input after start is still a hard e
   await assert.rejects(
     main(["dev-flow", "55", "pointers"], {
       env: LAUNCH_ENV,
-      apiBase: "http://api.test",
+      host: keplerHost, apiBase: "http://api.test",
       fetchImpl, WebSocketImpl,
       worktreePath,
       spawnImpl,
@@ -2575,7 +2586,7 @@ const VERIFY_TERMINAL = { worktreePath: WORKTREE_PATH, label: "Terminal 1", repo
 function verifyDeps({ fetchImpl, WebSocketImpl, spawnImpl } = {}) {
   return {
     env: LAUNCH_ENV,
-    apiBase: "http://api.test",
+    host: keplerHost, apiBase: "http://api.test",
     fetchImpl,
     WebSocketImpl,
     worktreePath: WORKTREE_PATH,
@@ -2588,7 +2599,7 @@ function verifyDeps({ fetchImpl, WebSocketImpl, spawnImpl } = {}) {
 test("the helper's post-injection check: a sentinel present on the first poll launches with no relaunch", async () => {
   const { fetchImpl, WebSocketImpl, calls, placeReads, inputs } = mockKeplerApi({ terminals: [VERIFY_TERMINAL] });
   const result = await main(["dev-flow", "55", "pointers"], verifyDeps({ fetchImpl, WebSocketImpl }));
-  assert.equal(result.path, "api");
+  assert.equal(result.kind, "api");
   assert.equal(inputs().length, 1);
   assert.deepEqual(placeReads, ["term-new"], "one /ws place-text read");
   assert.equal(calls.some((call) => call.url.includes("/terminal/buffer")), false);
@@ -2605,7 +2616,7 @@ test("the helper's post-injection check: a wedged terminal is closed and relaunc
   });
   const result = await main(["dev-flow", "55", "pointers"], verifyDeps({ fetchImpl, WebSocketImpl }));
 
-  assert.equal(result.path, "api");
+  assert.equal(result.kind, "api");
   assert.equal(result.terminalId, "term-new-2");
   assert.deepEqual(
     inputs().map((body) => body.terminalId),
@@ -2686,7 +2697,7 @@ test("the helper's post-injection check: the place-text poll waits for the senti
     },
   });
   const result = await main(["dev-flow", "55", "pointers"], verifyDeps({ fetchImpl, WebSocketImpl }));
-  assert.equal(result.path, "api");
+  assert.equal(result.kind, "api");
   assert.equal(inputs().length, 1);
 });
 
@@ -2696,7 +2707,7 @@ test("the helper's post-injection check: ANSI escapes in the place text are stri
     handlers: { placeText: () => `\u001b[33m${placeText()}\u001b[0m` },
   });
   const result = await main(["dev-flow", "55", "pointers"], verifyDeps({ fetchImpl, WebSocketImpl }));
-  assert.equal(result.path, "api");
+  assert.equal(result.kind, "api");
   assert.equal(inputs().length, 1);
 });
 

@@ -10,13 +10,9 @@
  *   node status-view.mjs <spec>
  */
 import { spawnSync } from "node:child_process";
-import { realpathSync } from "node:fs";
-import { fileURLToPath } from "node:url";
 import { specNumber } from "./chain-wrapper.mjs";
-import { hasFailedMarker } from "./host-place.mjs";
 import { chooseHost } from "./host-registry.mjs";
-
-export { hasFailedMarker };
+import { runCli } from "./host-shared.mjs";
 
 function run(command, args, { cwd, env }) {
   try {
@@ -101,7 +97,7 @@ export async function statusViewLines({ spec, deps = {} }) {
     "-- fix tickets:",
     ...ticketLines({ spec: number, worktreePath, env }),
     "",
-    "-- chain terminals:",
+    "-- chain places:",
     ...chain,
     "",
     "-- failed stages:",
@@ -119,12 +115,4 @@ export async function main(argv = process.argv.slice(2), deps = {}) {
   for (const line of lines) write(line);
 }
 
-if (
-  process.argv[1] &&
-  realpathSync(fileURLToPath(import.meta.url)) === realpathSync(process.argv[1])
-) {
-  main().catch((error) => {
-    console.error(error.message);
-    process.exitCode = 1;
-  });
-}
+runCli({ toolName: "status-view", moduleUrl: import.meta.url, main });
