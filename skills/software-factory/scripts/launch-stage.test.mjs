@@ -41,6 +41,7 @@ import {
   wakeHelperPath,
   writeLaunchScript,
 } from "./chain-wrapper.mjs";
+import { parseFlag } from "./cli.mjs";
 import { launchStage, main } from "./launch-stage.mjs";
 import {
   KEPLER_ADAPTERS,
@@ -2668,12 +2669,33 @@ test("a missing Kepler data dir falls back to nohup with the read error's messag
   }
 });
 
+/** An injected multiplexer host stub: one place opened, read and closed in memory. */
+function injectedHost(overrides = {}) {
+  return {
+    name: "injected",
+    validateArgs: () => {},
+    async findPlaceByLabel({ label: wanted, worktreePath }) {
+      return { kind: "place", placeId: "p-review", label: wanted, worktreePath };
+    },
+    async openPlace({ existing, label: wanted }) {
+      return existing
+        ? { ...existing, kind: "place", label: wanted, reused: true }
+        : { kind: "place", placeId: "p-1", label: wanted };
+    },
+    async sendText() {},
+    async readPlaceText() {
+      return "";
+    },
+    async close() {},
+    reachPlace: () => null,
+    ...overrides,
+  };
+}
+
 test("the launch helper returns a nohup result by kind without injection or confirmation", async () => {
   const events = [];
   const nohup = { kind: "nohup", label: "chain #55: dev-flow", log: "/work/log", reason: "offline" };
-  const host = {
-    name: "injected",
-    validateArgs: () => {},
+  const host = injectedHost({
     async openPlace() {
       events.push("openPlace");
       return nohup;
@@ -2688,8 +2710,7 @@ test("the launch helper returns a nohup result by kind without injection or conf
     async close() {
       events.push("close");
     },
-    reachPlace: () => null,
-  };
+  });
   const result = await launchStage({
     stage: "dev-flow",
     spec: "55",
@@ -2710,19 +2731,11 @@ test("a confirmed next stage launch writes the current attempt's stage ending re
     [STAGE_ENDING_ENV.attempt]: "attempt-1",
     [STAGE_ENDING_ENV.worktree]: worktree,
   };
-  const host = {
-    name: "injected",
-    validateArgs: () => {},
-    async openPlace({ label }) {
-      return { kind: "place", placeId: "p-1", label };
-    },
-    async sendText() {},
+  const host = injectedHost({
     async readPlaceText() {
       return `${stageSentinel("55", "implement-spec")}\n`;
     },
-    async close() {},
-    reachPlace: () => null,
-  };
+  });
   try {
     const result = await launchStage({
       stage: "implement-spec",
@@ -2766,26 +2779,14 @@ test("a later reviewer round reusing the reviewer place writes the record after 
     [STAGE_ENDING_ENV.worktree]: worktree,
   };
   let typed = "";
-  const host = {
-    name: "injected",
-    validateArgs: () => {},
-    async findPlaceByLabel({ label: wanted, worktreePath }) {
-      return { kind: "place", placeId: "p-review", label: wanted, worktreePath };
-    },
-    async openPlace({ existing, label: wanted }) {
-      return existing
-        ? { ...existing, kind: "place", label: wanted, reused: true }
-        : { kind: "place", placeId: "p-new", label: wanted };
-    },
+  const host = injectedHost({
     async sendText(_place, text) {
       typed = text;
     },
     async readPlaceText() {
       return `${typed}${sentinel}\n`;
     },
-    async close() {},
-    reachPlace: () => null,
-  };
+  });
   try {
     const result = await launchStage({
       stage: "code-review-loop",
@@ -2816,26 +2817,11 @@ test("a reused reviewer place error before confirmation leaves no stage ending r
     [STAGE_ENDING_ENV.attempt]: "review-round-two",
     [STAGE_ENDING_ENV.worktree]: worktree,
   };
-  const host = {
-    name: "injected",
-    validateArgs: () => {},
-    async findPlaceByLabel({ label: wanted, worktreePath }) {
-      return { kind: "place", placeId: "p-review", label: wanted, worktreePath };
-    },
-    async openPlace({ existing, label: wanted }) {
-      return existing
-        ? { ...existing, kind: "place", label: wanted, reused: true }
-        : { kind: "place", placeId: "p-new", label: wanted };
-    },
+  const host = injectedHost({
     async sendText() {
       throw new Error("send failed");
     },
-    async readPlaceText() {
-      return "";
-    },
-    async close() {},
-    reachPlace: () => null,
-  };
+  });
   try {
     await assert.rejects(
       launchStage({
@@ -2862,21 +2848,11 @@ test("a launch error leaves no stage ending record", async () => {
     [STAGE_ENDING_ENV.attempt]: "attempt-error",
     [STAGE_ENDING_ENV.worktree]: worktree,
   };
-  const host = {
-    name: "injected",
-    validateArgs: () => {},
-    async openPlace({ label }) {
-      return { kind: "place", placeId: "p-1", label };
-    },
+  const host = injectedHost({
     async sendText() {
       throw new Error("send failed");
     },
-    async readPlaceText() {
-      return "";
-    },
-    async close() {},
-    reachPlace: () => null,
-  };
+  });
   try {
     await assert.rejects(
       launchStage({
@@ -2939,19 +2915,11 @@ test("a nohup fallback launch writes the stage ending record", async () => {
 test("a helper run outside a launched stage writes no stage ending record", async () => {
   const worktree = mkdtempSync(join(tmpdir(), "launch-stage-ending-outside-"));
   const env = slotEnv("implement-spec");
-  const host = {
-    name: "injected",
-    validateArgs: () => {},
-    async openPlace({ label }) {
-      return { kind: "place", placeId: "p-1", label };
-    },
-    async sendText() {},
+  const host = injectedHost({
     async readPlaceText() {
       return `${stageSentinel("55", "implement-spec")}\n`;
     },
-    async close() {},
-    reachPlace: () => null,
-  };
+  });
   try {
     await launchStage({
       stage: "implement-spec",
@@ -3073,6 +3041,116 @@ test("the stage-ending write command writes the launched attempt's record from t
   }
 });
 
+test("the stalled-marker write command writes the marker from its flags", () => {
+  const worktree = mkdtempSync(join(tmpdir(), "stalled-marker-cli-"));
+  const stalledMarker = fileURLToPath(new URL("./stalled-marker.mjs", import.meta.url));
+  try {
+    const result = spawnSync(
+      process.execPath,
+      [
+        stalledMarker,
+        "write",
+        "--worktree",
+        worktree,
+        "--spec",
+        "55",
+        "--stage",
+        "dev-flow",
+        "--reason",
+        ENDED_WITHOUT_HANDOFF_MARKER_REASON,
+        "--resume",
+        "node launch-stage.mjs dev-flow 55 'pointers'",
+        "--handoff",
+        "handoff.md",
+      ],
+      { encoding: "utf8", env: isolateEnv({ ...process.env }) }
+    );
+    assert.equal(result.status, 0, result.stderr);
+    const path = join(worktree, ".scratch", "software-factory", "stalled-55.json");
+    assert.equal(result.stdout, `${path}\n`);
+    const marker = JSON.parse(readFileSync(path, "utf8"));
+    assert.equal(marker.stage, "dev-flow");
+    assert.equal(marker.reason, ENDED_WITHOUT_HANDOFF_MARKER_REASON);
+    assert.equal(marker.resumeCommand, "node launch-stage.mjs dev-flow 55 'pointers'");
+    assert.equal(marker.handoffPath, "handoff.md");
+    assert.ok(marker.at);
+  } finally {
+    rmSync(worktree, { recursive: true, force: true });
+  }
+});
+
+test("the stage-ending check command exits 1 without the matching record and 0 with it", () => {
+  const worktree = mkdtempSync(join(tmpdir(), "stage-ending-check-cli-"));
+  const stageEnding = fileURLToPath(new URL("./stage-ending.mjs", import.meta.url));
+  const identity = { worktreePath: worktree, spec: "55", stage: "dev-flow", attempt: "check-attempt" };
+  const env = isolateEnv({ ...process.env });
+  for (const name of Object.values(STAGE_ENDING_ENV)) delete env[name];
+  try {
+    const args = [
+      stageEnding,
+      "check",
+      "--worktree",
+      worktree,
+      "--spec",
+      "55",
+      "--stage",
+      "dev-flow",
+      "--attempt",
+      "check-attempt",
+    ];
+    const missing = spawnSync(process.execPath, args, { encoding: "utf8", env });
+    assert.equal(missing.status, 1, missing.stderr);
+    assert.equal(missing.stdout, "");
+    assert.equal(missing.stderr, "");
+    writeStageEnding(identity, { ending: "next-stage" });
+    const found = spawnSync(process.execPath, args, { encoding: "utf8", env });
+    assert.equal(found.status, 0, found.stderr);
+    assert.equal(found.stdout, "");
+    assert.equal(found.stderr, "");
+  } finally {
+    rmSync(worktree, { recursive: true, force: true });
+  }
+});
+
+test("the shared CLI flag parser reads a value and treats a missing or flag-shaped one as absent", () => {
+  assert.equal(parseFlag(["write", "--ending", "done"], "--ending"), "done");
+  assert.equal(parseFlag(["write"], "--ending"), undefined);
+  assert.equal(parseFlag(["write", "--ending"], "--ending"), "");
+  assert.equal(parseFlag(["write", "--ending", "--spec", "55"], "--ending"), "");
+  assert.equal(parseFlag(["--stage", "dev-flow", "--stage", "create-pr"], "--stage"), "dev-flow");
+});
+
+test("the helper CLIs keep their usage errors and exit codes through the shared bootstrap", () => {
+  const stageEnding = fileURLToPath(new URL("./stage-ending.mjs", import.meta.url));
+  const stageDone = fileURLToPath(new URL("./stage-done.mjs", import.meta.url));
+  const stalledMarker = fileURLToPath(new URL("./stalled-marker.mjs", import.meta.url));
+  const env = isolateEnv({ ...process.env });
+  for (const name of Object.values(STAGE_ENDING_ENV)) delete env[name];
+  const cases = [
+    [
+      stageEnding,
+      [],
+      "usage: stage-ending.mjs check --worktree <path> --spec <n> --stage <stage> --attempt <id> | write --ending <ending>",
+    ],
+    [stageEnding, ["write"], "write requires --ending"],
+    [stageEnding, ["write", "--ending", "next"], "write requires --ending to be one of: next-stage, pause, done"],
+    [stageEnding, ["check"], "check requires --worktree, --spec, --stage, and --attempt"],
+    [stageDone, ["extra"], "usage: stage-done.mjs"],
+    [
+      stalledMarker,
+      [],
+      "usage: stalled-marker.mjs write --worktree <path> --spec <n> --stage <stage> --reason <reason> [--resume <cmd>] [--handoff <path>]",
+    ],
+    [stalledMarker, ["write"], "write requires --worktree, --spec, --stage, and --reason"],
+  ];
+  for (const [helper, argv, message] of cases) {
+    const result = spawnSync(process.execPath, [helper, ...argv], { encoding: "utf8", env });
+    assert.equal(result.status, 1, `${helper} ${argv.join(" ")}`);
+    assert.equal(result.stdout, "");
+    assert.equal(result.stderr, `${message}\n`);
+  }
+});
+
 test("stage endings name exactly the three recorded ending values", () => {
   assert.deepEqual(STAGE_ENDINGS, ["next-stage", "pause", "done"]);
   assert.equal(Object.isFrozen(STAGE_ENDINGS), true);
@@ -3181,19 +3259,14 @@ test("caller details cannot override the stage ending record's fixed fields", ()
 });
 
 test("the launch helper trusts the result kind instead of synthesizing one", async () => {
-  const host = {
-    name: "injected",
-    validateArgs: () => {},
+  const host = injectedHost({
     async openPlace() {
       return { label: "chain #55: dev-flow" };
     },
-    async sendText() {},
     async readPlaceText() {
       return `${stageSentinel("55", "dev-flow")}\n`;
     },
-    async close() {},
-    reachPlace: () => null,
-  };
+  });
   const result = await launchStage({
     stage: "dev-flow",
     spec: "55",

@@ -12,9 +12,9 @@
  */
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { pathToFileURL } from "node:url";
-import { specNumber } from "./spec-number.mjs";
 import { chainFilesRelPath } from "./chain-files.mjs";
+import { parseFlag, runCli } from "./cli.mjs";
+import { specNumber } from "./spec-number.mjs";
 
 /**
  * The environment a launched stage attempt carries: the shared worktree and
@@ -136,14 +136,6 @@ export function hasStageEnding(identity) {
   );
 }
 
-function parseFlag(argv, name) {
-  const index = argv.indexOf(name);
-  if (index === -1) return undefined;
-  const value = argv[index + 1];
-  if (value === undefined || value.startsWith("--")) return "";
-  return value;
-}
-
 export function main(argv = process.argv.slice(2)) {
   const command = argv[0];
   if (command === "write") {
@@ -172,11 +164,4 @@ export function main(argv = process.argv.slice(2)) {
   process.exitCode = hasStageEnding(identity) ? 0 : 1;
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  try {
-    main();
-  } catch (error) {
-    process.stderr.write(`${error.message}\n`);
-    process.exit(1);
-  }
-}
+runCli(import.meta.url, main);

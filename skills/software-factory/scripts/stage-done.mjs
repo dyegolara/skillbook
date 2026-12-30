@@ -9,7 +9,7 @@
  * Usage:
  *   node stage-done.mjs
  */
-import { pathToFileURL } from "node:url";
+import { runCli } from "./cli.mjs";
 import { writeStageEndingForEnv } from "./stage-ending.mjs";
 
 export function markStageDone({ env = process.env, worktreePath = process.cwd() } = {}) {
@@ -21,11 +21,4 @@ export function main(argv = process.argv.slice(2), deps = {}) {
   return markStageDone(deps);
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  try {
-    main();
-  } catch (error) {
-    process.stderr.write(`${error.message}\n`);
-    process.exit(1);
-  }
-}
+runCli(import.meta.url, main);
