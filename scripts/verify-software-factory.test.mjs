@@ -441,6 +441,9 @@ const SKILL_LAUNCHES = {
 const IMPLEMENT_SPEC_PONYTAIL_LAUNCH =
   " Read PONYTAIL_SKILL_PATH when it names a readable file, else /opt/ponytail/.claude/skills/ponytail/SKILL.md when that is a readable file, and follow that skill at level full for the whole stage; when neither is a readable file, continue without ponytail and say in the report that ponytail was not loaded; the stage must not fail for that reason. On a miss, add exactly one comment to the spec issue whose first line is Ponytail was not loaded in <stage> (Ponytail was not loaded in implement-spec), followed by the paths it tried; a repeated run of the same stage adds no second comment, and the stage report keeps the ponytail line. Pass the same instruction to every implementer sub-agent you start.";
 
+const IMPLEMENT_SPEC_FOREGROUND_LAUNCH =
+  " Run sub-agents in the foreground; the coordinator does not end its turn while a sub-agent is running.";
+
 const IMPLEMENT_SPEC_ENDINGS_LAUNCH =
   " End the stage only by launching the next stage through the pack helper, by opening the decision-forcing pause on the person, or, for the last stage only, by declaring done through the stage-done command (skills/software-factory/scripts/stage-done.mjs). A question in the final message is not an ending. Never end the turn while a sub-agent is running.";
 
@@ -677,13 +680,15 @@ function defaultSkillBody(name, { includeGrillRoute = true } = {}) {
           .map((stage) => {
             const ponytailLaunch =
               stage === "implement-spec" ? IMPLEMENT_SPEC_PONYTAIL_LAUNCH : "";
+            const foregroundLaunch =
+              stage === "implement-spec" ? IMPLEMENT_SPEC_FOREGROUND_LAUNCH : "";
             const endingsLaunch =
               stage === "implement-spec" ? IMPLEMENT_SPEC_ENDINGS_LAUNCH : "";
             return [
               `Launch ${stage}:`,
               "",
               "```bash",
-              `node "<skill-dir>/scripts/launch-stage.mjs" ${stage} <spec> 'Run the ${stage} skill: read ${stage}/SKILL.md and follow it.${ponytailLaunch}${endingsLaunch}'`,
+              `node "<skill-dir>/scripts/launch-stage.mjs" ${stage} <spec> 'Run the ${stage} skill: read ${stage}/SKILL.md and follow it.${ponytailLaunch}${foregroundLaunch}${endingsLaunch}'`,
               "```",
               "",
             ].join("\n");
@@ -1014,6 +1019,22 @@ test("rejects an Endings section that omits the question rule", () => {
     ),
     problems.join("\n")
   );
+});
+
+test("rejects implement-spec launch prompts that omit the foreground sub-agent rules", () => {
+  for (const name of ["dev-flow", "babysit-pr"]) {
+    const body = defaultSkillBody(name).replace(IMPLEMENT_SPEC_FOREGROUND_LAUNCH, "");
+    assert.notEqual(body, defaultSkillBody(name), "the fixture must remove the foreground rules");
+    const problems = verify(makeRepo({ skillOverrides: { [name]: { body } } }));
+    assert.ok(
+      problems.some((problem) =>
+        problem.includes(
+          `skills/software-factory/${name}/SKILL.md: implement-spec launch prompt omits foreground phrase`
+        )
+      ),
+      `${name}: ${problems.join("\n")}`
+    );
+  }
 });
 
 test("rejects implement-spec launch prompts that omit the endings rules", () => {
@@ -1795,7 +1816,7 @@ test("accepts the three-position launch form", () => {
             "Launch the next stage:",
             "",
             "```bash",
-            `node "<skill-dir>/scripts/launch-stage.mjs" implement-spec <spec> 'Run the implement-spec skill.${IMPLEMENT_SPEC_PONYTAIL_LAUNCH}${IMPLEMENT_SPEC_ENDINGS_LAUNCH}'`,
+            `node "<skill-dir>/scripts/launch-stage.mjs" implement-spec <spec> 'Run the implement-spec skill.${IMPLEMENT_SPEC_PONYTAIL_LAUNCH}${IMPLEMENT_SPEC_FOREGROUND_LAUNCH}${IMPLEMENT_SPEC_ENDINGS_LAUNCH}'`,
             "```",
             "",
           ].join("\n"),
@@ -1822,7 +1843,7 @@ test("accepts the three-position form followed by id flags", () => {
             "Launch implement-spec:",
             "",
             "```bash",
-            `node "<skill-dir>/scripts/launch-stage.mjs" implement-spec <spec> 'Run the implement-spec skill.${IMPLEMENT_SPEC_PONYTAIL_LAUNCH}${IMPLEMENT_SPEC_ENDINGS_LAUNCH}'`,
+            `node "<skill-dir>/scripts/launch-stage.mjs" implement-spec <spec> 'Run the implement-spec skill.${IMPLEMENT_SPEC_PONYTAIL_LAUNCH}${IMPLEMENT_SPEC_FOREGROUND_LAUNCH}${IMPLEMENT_SPEC_ENDINGS_LAUNCH}'`,
             "```",
             "",
           ].join("\n"),
@@ -1863,7 +1884,7 @@ test("accepts a mid-chain launch in grill-with-spec without the id flags", () =>
     "Re-entry resumes without the bootstrap flags:",
     "",
     "```bash",
-    `node "<skill-dir>/scripts/launch-stage.mjs" implement-spec <spec> 'Run the implement-spec skill.${IMPLEMENT_SPEC_PONYTAIL_LAUNCH}${IMPLEMENT_SPEC_ENDINGS_LAUNCH}'`,
+    `node "<skill-dir>/scripts/launch-stage.mjs" implement-spec <spec> 'Run the implement-spec skill.${IMPLEMENT_SPEC_PONYTAIL_LAUNCH}${IMPLEMENT_SPEC_FOREGROUND_LAUNCH}${IMPLEMENT_SPEC_ENDINGS_LAUNCH}'`,
     "```",
     "",
   ].join("\n");
@@ -1940,7 +1961,7 @@ test("ignores a prose mention of the helper", () => {
             "The launch-stage.mjs helper takes the stage, the spec and the pointers.",
             "",
             "```bash",
-            `node "<skill-dir>/scripts/launch-stage.mjs" implement-spec <spec> 'Run the implement-spec skill.${IMPLEMENT_SPEC_PONYTAIL_LAUNCH}${IMPLEMENT_SPEC_ENDINGS_LAUNCH}'`,
+            `node "<skill-dir>/scripts/launch-stage.mjs" implement-spec <spec> 'Run the implement-spec skill.${IMPLEMENT_SPEC_PONYTAIL_LAUNCH}${IMPLEMENT_SPEC_FOREGROUND_LAUNCH}${IMPLEMENT_SPEC_ENDINGS_LAUNCH}'`,
             "```",
             "",
           ].join("\n"),
@@ -1991,7 +2012,7 @@ test("accepts a pinned sub-agent spawn that is not a stage launch", () => {
             "Launch implement-spec through the pack helper:",
             "",
             "```bash",
-            `node "<skill-dir>/scripts/launch-stage.mjs" implement-spec <spec> 'Run the implement-spec skill.${IMPLEMENT_SPEC_PONYTAIL_LAUNCH}${IMPLEMENT_SPEC_ENDINGS_LAUNCH}'`,
+            `node "<skill-dir>/scripts/launch-stage.mjs" implement-spec <spec> 'Run the implement-spec skill.${IMPLEMENT_SPEC_PONYTAIL_LAUNCH}${IMPLEMENT_SPEC_FOREGROUND_LAUNCH}${IMPLEMENT_SPEC_ENDINGS_LAUNCH}'`,
             "```",
             "",
           ].join("\n"),

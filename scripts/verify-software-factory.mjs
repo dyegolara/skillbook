@@ -114,7 +114,8 @@
  *      stage through the pack helper, open the decision-forcing pause on the
  *      person, or last stage only declare done through the stage-done command
  *      — with the question and sub-agent rules; every implement-spec launch
- *      prompt carries the same endings rules; and the last stage (babysit-pr)
+ *      prompt carries the same endings rules and foreground sub-agent rule;
+ *      and the last stage (babysit-pr)
  *      calls stage-done.mjs. The interactive entry stages (grill-with-spec,
  *      untangle-with-spec) stay outside this contract.
  */
@@ -204,6 +205,8 @@ const HANDOFF_RULES_SKILLS = LAUNCHED_STAGE_SKILLS;
 const LAST_STAGE_SKILL = "babysit-pr";
 const STAGE_DONE_FILE = "skills/software-factory/scripts/stage-done.mjs";
 const ENDINGS_HEADING = "Endings";
+const FOREGROUND_PROMPT_PHRASE =
+  "Run sub-agents in the foreground; the coordinator does not end its turn while a sub-agent is running";
 // The Endings rules, in the exact phrasing each surface uses: the stage skill
 // section and the implement-spec launch prompt.
 const ENDINGS_RULES = [
@@ -2030,6 +2033,11 @@ function checkImplementSpecEndings(problems, packDir) {
     if (!existsSync(file)) continue;
     for (const prompt of implementSpecLaunchPrompts(readFileSync(file, "utf8"))) {
       const normalized = prompt.replace(/\s+/g, " ");
+      if (!normalized.includes(FOREGROUND_PROMPT_PHRASE)) {
+        problems.push(
+          `${label}: implement-spec launch prompt omits foreground phrase "${FOREGROUND_PROMPT_PHRASE}"`
+        );
+      }
       for (const phrase of missingEndingRules(normalized, "prompt")) {
         problems.push(`${label}: implement-spec launch prompt omits endings phrase "${phrase}"`);
       }
