@@ -118,7 +118,8 @@ context is not independent.
 - A stage that fails to run or dies mid-run does not stall the chain
   silently. The injected command is a retry wrapper around the stage's
   pinned agent command — whatever the harness, `pi` is not load-bearing —
-  running 5 attempts with exponential backoff (~10 min), the pinned
+  running 5 attempts with exponential backoff (~10 min) (amended 2026-12-30
+  by ADR-0033: see the wraparound retry below), the pinned
   command inside unchanged with its explicit pins. The resume command is
   the launch invocation — `cd <worktree> && node "<skill-dir>/scripts/
   launch-stage.mjs" <stage> <spec> '<pointers>'` — so a resume
@@ -211,6 +212,23 @@ context is not independent.
   before a session exists is the only fallback, and it prints
   `error.message` plus the resume command so it is never lost; every
   failure after the session exists is a hard error carrying its id.
+  Amended 2026-12-30, spec #492 (ADR-0033): for a launched stage, an attempt
+  that exits 0 succeeds only with its attempt's stage ending record; one
+  that exits 0 without the record ended without a handoff. The wrapper runs
+  the stage once more on the same Provider slot, after printing one
+  greppable line, with a fixed notice in the second attempt's prompt: the
+  stage ended without handing off, nobody answers questions in this place,
+  inspect what was left half-done, finish the work, and end through a helper;
+  if a decision of the person is really needed, use the pause. This
+  wraparound retry is separate from the five attempts and the slot step: it
+  does not consume them and they do not consume it; a non-zero exit keeps
+  the five-attempt schedule above. If the second attempt also exits 0
+  without the record, the wrapper gives up through the existing route: the
+  `FAILED` line names the reason `ended without a handoff`, the stalled
+  marker carries the reason value `ended-without-handoff`, the wake actuates
+  on the slot's Agent with outcome `endedWithoutHandoff` (code 4), and the
+  resume command is the usual one. The five attempts above are therefore not
+  the whole retry schedule for an exit 0.
 - Each stage's `SKILL.md` pins its model and a default effort from
   `DEFAULTS` (used when the slot omits that variable, not an allowed list):
   - grill-with-spec — `opencode-go/glm-5.3` (effort max)
@@ -250,8 +268,13 @@ context is not independent.
   alternatives). The `opencode` row has no effort flag either, but its
   emitted model id is a surface: the effort rides
   `--model provider/model#variant` (ADR-0011, amended with #269). Sub-agents
-  run headless inside their stage's terminal — one terminal per stage, none
-  per sub-agent — carrying the launching slot's pins.
+  run in the foreground inside their stage's terminal — one terminal per
+  stage, none per sub-agent — carrying the launching slot's pins; the
+  coordinator's turn does not end while a sub-agent is running. Amended
+  2026-12-30, spec #492 (ticket #494): the launch of a Claude Code slot sets
+  `CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS=0` in the stage program's environment
+  so print mode does not stop background tasks after ten minutes; launches on
+  other Agents are unchanged.
 - The pause path needs no MCP (pi has none configured): on a
   decision-forcing finding the terminal chain stops with a durable review
   report and handoff doc, and the pausing stage opens the grilling session

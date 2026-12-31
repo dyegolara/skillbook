@@ -266,9 +266,10 @@ Fresh start and continue runs follow the same rules as every later stage:
   runs at its own default effort (ADR-0019). The `opencode` row has no effort
   flag either, but its emitted model id is a surface: the Effort rides
   `--model provider/model#variant` (ADR-0011).
-- Sub-agents run headless inside their stage's terminal, on the Agent of the
-  slot their stage launched with and carrying that slot's pin — one terminal
-  per stage, none per sub-agent.
+- Sub-agents run in the foreground inside their stage's terminal, on the Agent
+  of the slot their stage launched with and carrying that slot's pin — one
+  terminal per stage, none per sub-agent. The coordinator's turn does not end
+  while a sub-agent is running.
 - Every stage shares one git worktree. The worktree outlives this session;
   the context does not.
 

@@ -137,6 +137,16 @@ that slot and names the model and the Provider.
 - An actuated grill re-entry carries the allowlisted, non-secret run-pin
   environment in its prompt. Its first launch applies that exact configuration;
   later stages and resumes preserve it without carrying credentials.
+- Sub-agents run in the foreground inside their stage's terminal, on the Agent
+  of the slot their stage launched with and carrying that slot's pin — one
+  terminal per stage, none per sub-agent. The coordinator's turn does not end
+  while a sub-agent is running.
+- A launched stage ends only through one of three helpers, each writing the
+  stage ending record in the chain files for the running attempt: launching
+  the next stage through `launch-stage.mjs`, opening the decision-forcing
+  pause on the person through `open-grill-session.mjs`, or, for the last stage
+  only, declaring done through `stage-done.mjs`. A question in the final
+  message is not an ending.
 - Each launch stage starts on the first filled Provider slot and launches
   through the pack helper from the shared worktree:
   `node "<skill-dir>/scripts/launch-stage.mjs" <stage> <spec> '<pointers>'`.
@@ -150,17 +160,28 @@ that slot and names the model and the Provider.
   a second one (ADR-0024).
   The wrapper is Agent-agnostic — no binary is load-bearing — and walks the
   filled slots in order, so the stage runs as the Agent of the slot it ends
-  on. A program that fails before the stage has begun its
-  work (its first minute) steps to the next filled slot; a program that fails
-  after that stays on its Provider for 5 attempts with exponential backoff (a
-  ~10-minute window). On the last failure it leaves a loud FAILED marker in
-  the place text (Provider, launch error, stage, spec, the exact resume
-  command) and actuates a wake on that slot's Agent — an interactive notice
-  place on a multiplexer host that has one, or a printed pause in the launching
-  conversation carrying that resume command where a person cannot reach the
-  place. A launch that never
-  executes is caught by the helper's post-injection check, which confirms the
-  wrapper started after injection and recovers. A connection-level failure
+  on. A program that exits non-zero before the stage has begun its
+  work (its first minute) steps to the next filled slot; a program that exits
+  non-zero after that stays on its Provider for 5 attempts with exponential
+  backoff (a ~10-minute window). Separately from those retries and from the
+  slot step, an attempt that exits 0 without the current attempt's stage
+  ending record has ended without a handoff: the wrapper prints one greppable
+  `RETRY:` line and runs the stage once more on the same Provider slot with
+  this fixed notice appended to the prompt: "Notice: The stage ended without
+  handing off. Nobody answers questions in this place. Inspect what was left
+  half-done — uncommitted work, ticket worktrees, open tickets — finish the
+  work, and end through a helper. If a decision of the person is really
+  needed, use the pause." If the second attempt also exits 0 without the
+  record, the wrapper gives up through the same route as any failure: the
+  FAILED marker names `ended without a handoff`, the stalled marker is written
+  with reason `ended-without-handoff`, and the wake is actuated on that slot's
+  Agent. On the last failure it leaves a loud FAILED marker in the place text
+  (Provider, launch error, stage, spec, the exact resume command) and actuates
+  a wake on that slot's Agent — an interactive notice place on a multiplexer
+  host that has one, or a printed pause in the launching conversation carrying
+  that resume command where a person cannot reach the place. A launch that
+  never executes is caught by the helper's post-injection check, which confirms
+  the wrapper started after injection and recovers. A connection-level failure
   before a place exists takes the multiplexer host's own fallback and reports
   which path it took, preserving `error.message`.
   `grill-with-spec` is the one interactive stage; it opens as an interactive

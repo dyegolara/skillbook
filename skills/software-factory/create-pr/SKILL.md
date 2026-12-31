@@ -44,11 +44,16 @@ node "<skill-dir>/scripts/preflight.mjs" [spec]
 
 The long form — one section per environment, the pack install commands, the minimum variables and the permissions table — is the environment guide in the skillbook repo at `skills/software-factory/docs/environments.md`.
 
+## Endings
+
+A launched stage ends only by launching the next stage through the pack helper, by opening the decision-forcing pause on the person, or, for the last stage only, by declaring done through the stage-done command (`skills/software-factory/scripts/stage-done.mjs`). A question in the final message is not an ending. The stage never ends its turn while a sub-agent is running.
+
 ## Chain rules
 
-- Sub-agents run headless inside their stage's terminal, on the Agent of the
-  slot their stage launched with and carrying that slot's pin — one terminal
-  per stage, none per sub-agent.
+- Sub-agents run in the foreground inside their stage's terminal, on the Agent
+  of the slot their stage launched with and carrying that slot's pin — one
+  terminal per stage, none per sub-agent. The coordinator's turn does not end
+  while a sub-agent is running.
 
 ## Process
 
@@ -185,9 +190,10 @@ The chain's rules apply at this stage and every later one:
   runs at its own default effort (ADR-0019). The `opencode` row has no effort
   flag either, but its emitted model id is a surface: the Effort rides
   `--model provider/model#variant` (ADR-0011).
-- Sub-agents run headless inside their stage's terminal, on the Agent of the
-  slot their stage launched with and carrying that slot's pin — one terminal
-  per stage, none per sub-agent.
+- Sub-agents run in the foreground inside their stage's terminal, on the Agent
+  of the slot their stage launched with and carrying that slot's pin — one
+  terminal per stage, none per sub-agent. The coordinator's turn does not end
+  while a sub-agent is running.
 - Every stage shares one git worktree.
 
 [ADR-0006](../../../docs/adr/0006-chain-skills-cross-model-handoffs.md) is the

@@ -10,8 +10,8 @@
 import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { specNumber } from "./chain-wrapper.mjs";
 import { pathsMatch } from "./host-shared.mjs";
+import { specNumber } from "./spec-number.mjs";
 
 export const KEPLER_DATA_DIR = join(homedir(), ".kepler-server", "data");
 

@@ -1,11 +1,13 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { DEFAULTS, providerAgent } from "./env-defaults.mjs";
 import { extractHandoffPath, failureLines } from "./host-shared.mjs";
+import { hasStageEnding, readStageEnding, stageEndingPath } from "./stage-ending.mjs";
+import { stageEndingEnv } from "../harness/stage_ending_env.mjs";
 import {
   KEPLER_ADAPTERS,
   NO_KEPLER_ADAPTER,
@@ -548,6 +550,130 @@ test("the grill pause accepts an explicit --handoff override", async () => {
     write: (line) => lines.push(line),
   });
   assert.ok(lines.includes("open-grill-session: handoff: /tmp/explicit-handoff.md"));
+});
+
+// --- the pause writes the launched attempt's stage ending record ---
+
+function launchIdentityEnv(worktree, overrides = {}) {
+  return {
+    ...GRILL_ENV,
+    ...stageEndingEnv({ worktree, spec: "55", stage: "code-review-loop", attempt: "pause-attempt" }),
+    ...overrides,
+  };
+}
+
+function assertPauseRecord(worktree) {
+  assert.equal(
+    hasStageEnding({ worktreePath: worktree, spec: "55", stage: "code-review-loop", attempt: "pause-attempt" }),
+    true
+  );
+  assert.equal(
+    hasStageEnding({ worktreePath: worktree, spec: "55", stage: "code-review-loop", attempt: "another-attempt" }),
+    false
+  );
+  const record = readStageEnding(worktree, "55");
+  assert.equal(record.ending, "pause");
+  assert.equal(record.spec, "55");
+  assert.equal(record.stage, "code-review-loop");
+  assert.equal(record.attempt, "pause-attempt");
+}
+
+test("the Kepler API grill pause writes the stage ending record for the launched attempt", async () => {
+  const worktree = mkdtempSync(join(tmpdir(), "grill-ending-api-"));
+  const { fetchImpl } = mockAgentApi({ sessionId: "sess-ending" });
+  try {
+    const result = await main(
+      ["55", RE_ENTRY_PROMPT, "--repo-id", "r", "--worktree-id", "w", "--task-id", "t"],
+      {
+        env: launchIdentityEnv(worktree),
+        host: keplerHost,
+        apiBase: "http://api.test",
+        fetchImpl,
+        worktreePath: worktree,
+        write: () => {},
+      }
+    );
+    assert.equal(result.kind, "api");
+    assertPauseRecord(worktree);
+  } finally {
+    rmSync(worktree, { recursive: true, force: true });
+  }
+});
+
+test("the hc interactive place grill pause writes the stage ending record for the launched attempt", async () => {
+  const worktree = mkdtempSync(join(tmpdir(), "grill-ending-hc-"));
+  const hcRunner = async (argv) => {
+    if (argv[0] === "get" && argv[1] === "t-host") {
+      return { status: 0, stdout: JSON.stringify({ labels: { "herdr.space": "space-1" } }) };
+    }
+    if (argv[0] === "get") return { status: 3, stdout: "", stderr: "not_found" };
+    if (argv[0] === "ls") return { status: 0, stdout: JSON.stringify({ terminals: [] }) };
+    if (argv[0] === "run") return { status: 0, stdout: JSON.stringify({ address: "t-grill" }) };
+    return { status: 0, stdout: "{}" };
+  };
+  try {
+    const result = await main(["55", RE_ENTRY_PROMPT], {
+      env: launchIdentityEnv(worktree, { SKILLBOOK_HOST: "hc", HC_TERMINAL_ID: "t-host" }),
+      hcRunner,
+      worktreePath: worktree,
+      write: () => {},
+    });
+    assert.equal(result.kind, "place");
+    assertPauseRecord(worktree);
+  } finally {
+    rmSync(worktree, { recursive: true, force: true });
+  }
+});
+
+test("on the none multiplexer host the grill pause writes the stage ending record for the launched attempt", async () => {
+  const worktree = mkdtempSync(join(tmpdir(), "grill-ending-none-"));
+  try {
+    const result = await main(["55", RE_ENTRY_PROMPT], {
+      env: launchIdentityEnv(worktree, { SKILLBOOK_HOST: "none" }),
+      worktreePath: worktree,
+      write: () => {},
+    });
+    assert.equal(result.kind, "pause");
+    assertPauseRecord(worktree);
+  } finally {
+    rmSync(worktree, { recursive: true, force: true });
+  }
+});
+
+test("a grill pause outside a launched stage writes no stage ending record", async () => {
+  const worktree = mkdtempSync(join(tmpdir(), "grill-ending-outside-"));
+  try {
+    const result = await main(["55", RE_ENTRY_PROMPT], {
+      env: { ...GRILL_ENV, SKILLBOOK_HOST: "none" },
+      worktreePath: worktree,
+      write: () => {},
+    });
+    assert.equal(result.kind, "pause");
+    assert.equal(existsSync(stageEndingPath(worktree, "55")), false);
+  } finally {
+    rmSync(worktree, { recursive: true, force: true });
+  }
+});
+
+test("a hard error opening the grill pause writes no stage ending record", async () => {
+  const worktree = mkdtempSync(join(tmpdir(), "grill-ending-error-"));
+  const { fetchImpl } = mockAgentApi({ handlers: { sessions: () => errorResponse(500) } });
+  try {
+    await assert.rejects(
+      main(["55", RE_ENTRY_PROMPT, "--repo-id", "r", "--worktree-id", "w", "--task-id", "t"], {
+        env: launchIdentityEnv(worktree),
+        host: keplerHost,
+        apiBase: "http://api.test",
+        fetchImpl,
+        worktreePath: worktree,
+        write: () => {},
+      }),
+      /HTTP 500/
+    );
+    assert.equal(existsSync(stageEndingPath(worktree, "55")), false);
+  } finally {
+    rmSync(worktree, { recursive: true, force: true });
+  }
 });
 
 test("on hc the grill prints only its existing result line and no person pause", async () => {

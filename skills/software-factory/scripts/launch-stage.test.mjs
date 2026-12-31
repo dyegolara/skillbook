@@ -7,8 +7,12 @@ import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { isolateEnv, ownTempRoot } from "../harness/isolated_env.mjs";
+import { stageEndingEnv } from "../harness/stage_ending_env.mjs";
 import {
   CHAIN_OUTCOMES,
+  ENDED_WITHOUT_HANDOFF_MARKER_REASON,
+  ENDED_WITHOUT_HANDOFF_NOTICE,
+  ENDED_WITHOUT_HANDOFF_REASON,
   GIVE_UP_ROUTES,
   INJECTED_LINE_LIMIT_BYTES,
   RETRY_ATTEMPTS,
@@ -27,6 +31,7 @@ import {
   chainCore,
   chainLabel,
   commandWithPointer,
+  endedWithoutHandoffRetryLine,
   firstUsableSlot,
   launchHelperPath,
   runPinEnvironment,
@@ -37,6 +42,7 @@ import {
   wakeHelperPath,
   writeLaunchScript,
 } from "./chain-wrapper.mjs";
+import { parseFlag } from "./cli.mjs";
 import { launchStage, main } from "./launch-stage.mjs";
 import {
   KEPLER_ADAPTERS,
@@ -61,6 +67,16 @@ import {
 } from "./kepler-ids.mjs";
 import { failureLines } from "./host-shared.mjs";
 import { sentinelSeen, sentinelSeenAfter, stripAnsi } from "./host-place.mjs";
+import {
+  STAGE_ENDINGS,
+  STAGE_ENDING_ENV,
+  attemptIdentityFromEnv,
+  hasStageEnding,
+  readStageEnding,
+  stageEndingPath,
+  writeStageEnding,
+  writeStageEndingForEnv,
+} from "./stage-ending.mjs";
 import {
   AGENTS,
   AGENT_COMMANDS,
@@ -153,6 +169,19 @@ function wrapperGiveUpIncludesWake(stdout) {
   );
 }
 
+/** Shell snippet a stub stage runs to leave the stage ending record for its attempt. */
+function recordStageEndingShell() {
+  const endingCli = fileURLToPath(new URL("./stage-ending.mjs", import.meta.url));
+  return `${shellQuote(process.execPath)} ${shellQuote(endingCli)} write --ending next-stage`;
+}
+
+/** Shell expansion of the stage attempt identity env names, read from the shared table. */
+function identityShellVars() {
+  return Object.values(STAGE_ENDING_ENV)
+    .map((name) => `$${name}`)
+    .join(" ");
+}
+
 /** Tests resolve pins hermetically: an explicit `{}` env, never the ambient one. */
 const NO_ENV = {};
 
@@ -173,6 +202,7 @@ function giveUpCode(route) {
 
 const RETRIES_EXHAUSTED = giveUpCode("retriesExhausted");
 const SLOT_STEP = giveUpCode("slotStep");
+const ENDED_WITHOUT_HANDOFF = giveUpCode("endedWithoutHandoff");
 
 /** The deprecated `opencode-go` Provider key spelling, still read during the transition. */
 const DEPRECATED_KEY_VARIABLE = "OPENCODE_GO_API_KEY";
@@ -785,7 +815,7 @@ for (const host of ["kepler", "hc"]) {
     test(`a stage that fills the screen at once on a ${reused ? "reused" : "new"} ${host} place is launched once and left running`, async () => {
       const dir = mkdtempSync(join(tmpdir(), "launch-stage-burst-"));
       const ran = join(dir, "ran.log");
-      writeStub(dir, "pi", `#!/bin/sh\necho ran >> ${shellQuote(ran)}\nseq 1 40\n`);
+      writeStub(dir, "pi", `#!/bin/sh\necho ran >> ${shellQuote(ran)}\n${recordStageEndingShell()}\nseq 1 40\n`);
       writeStub(dir, "sleep", '#!/bin/sh\necho "<sleep $1>"\n');
       const place = virtualPlace({
         env: isolateEnv({ ...process.env, PATH: `${dir}:${process.env.PATH}` }),
@@ -899,9 +929,9 @@ test("the verification constants are the recorded choices: 250 ms poll, 5000 ms 
 
 test("the retry wrapper streams stage output while the program runs", () => {
   const wrapper = buildRetryWrapper("dev-flow", "55", "pointers", WORKTREE_PATH, WRAPPER_ENV);
-  assert.ok(wrapper.includes('eval "$chain_command" 2>&1 | tee "$chain_mix"'));
+  assert.ok(wrapper.includes('eval "$chain_env$2" 2>&1 | tee "$chain_mix"'));
   assert.ok(wrapper.includes("chain_status=${PIPESTATUS[0]}"));
-  assert.ok(!wrapper.includes('eval "$chain_command" >"$chain_mix" 2>&1; chain_status=$?; cat "$chain_mix"'));
+  assert.ok(!wrapper.includes('eval "$chain_env$2" >"$chain_mix" 2>&1; chain_status=$?; cat "$chain_mix"'));
 });
 
 test("the retry wrapper attempts the command 5 times with doubling sleeps over a 10-minute window", () => {
@@ -921,6 +951,111 @@ test("the pinned command sits inside the wrapper unchanged", () => {
     wrapper.includes(`chain_command=${shellQuote(buildStageCommand("dev-flow", "pointers", WRAPPER_ENV))}`),
     "the pinned command sits inside the slot's command unchanged"
   );
+});
+
+test("a Claude Code slot sets CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS=0 in the stage program's environment", () => {
+  const dir = mkdtempSync(join(tmpdir(), "launch-stage-claude-env-"));
+  const seen = join(dir, "seen.log");
+  writeStub(
+    dir,
+    "claude",
+    `#!/bin/sh
+printf '%s\\n' "\${CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS-UNSET}" > ${shellQuote(seen)}
+${recordStageEndingShell()}
+exit 0
+`
+  );
+  writeStub(dir, "sleep", "#!/bin/sh\nexit 0\n");
+  const env = isolateEnv({
+    ...process.env,
+    PATH: `${dir}:${process.env.PATH}`,
+    CHAIN_NODE: "node",
+    CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS: "caller-value",
+  });
+  try {
+    const result = runSlotWrapper(
+      "dev-flow",
+      "55",
+      "pointers",
+      env,
+      { DEV_ENV_PROVIDER: "anthropic", DEV_ENV_MODEL_DEV_FLOW: "anthropic/claude-opus-5" }
+    );
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(readFileSync(seen, "utf8").trim(), "0");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("a non-Claude-Code slot leaves CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS unchanged", () => {
+  const dir = mkdtempSync(join(tmpdir(), "launch-stage-non-claude-env-"));
+  const seen = join(dir, "seen.log");
+  writeStub(
+    dir,
+    "pi",
+    `#!/bin/sh
+printf '%s\\n' "\${CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS-UNSET}" > ${shellQuote(seen)}
+${recordStageEndingShell()}
+exit 0
+`
+  );
+  writeStub(dir, "sleep", "#!/bin/sh\nexit 0\n");
+  const env = isolateEnv({
+    ...process.env,
+    PATH: `${dir}:${process.env.PATH}`,
+    CHAIN_NODE: "node",
+    CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS: "caller-value",
+  });
+  try {
+    const result = runSlotWrapper("dev-flow", "55", "pointers", env, WRAPPER_ENV);
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(readFileSync(seen, "utf8").trim(), "caller-value");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("a Claude Code slot's print-mode wait ceiling does not leak to the next slot", () => {
+  const dir = mkdtempSync(join(tmpdir(), "launch-stage-claude-slot-isolation-"));
+  const log = join(dir, "events.log");
+  writeStub(
+    dir,
+    "claude",
+    `#!/bin/sh
+printf 'claude %s\\n' "\${CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS-UNSET}" >> ${shellQuote(log)}
+exit 1
+`
+  );
+  writeStub(
+    dir,
+    "pi",
+    `#!/bin/sh
+printf 'pi %s\\n' "\${CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS-UNSET}" >> ${shellQuote(log)}
+${recordStageEndingShell()}
+exit 0
+`
+  );
+  writeStub(dir, "sleep", "#!/bin/sh\nexit 0\n");
+  const env = isolateEnv({ ...process.env, PATH: `${dir}:${process.env.PATH}`, CHAIN_NODE: "node" });
+  try {
+    const result = runSlotWrapper(
+      "dev-flow",
+      "55",
+      "pointers",
+      env,
+      {
+        DEV_ENV_PROVIDER: "anthropic",
+        DEV_ENV_MODEL_DEV_FLOW: "anthropic/claude-opus-5",
+        DEV_ENV_PROVIDER_FALLBACK_1: "openrouter",
+        DEV_ENV_MODEL_FALLBACK_1_DEV_FLOW: "openrouter/one",
+      },
+      { workBegunSeconds: 60 }
+    );
+    assert.equal(result.status, 0, result.stderr);
+    assert.deepEqual(readFileSync(log, "utf8").trim().split("\n"), ["claude 0", "pi UNSET"]);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 test("the resume command re-enters the protected launch route from the worktree", () => {
@@ -1104,7 +1239,7 @@ function slotStubEnvironment({ succeed = [], slowFirstSeconds = 0 } = {}) {
     `#!/bin/sh
 ${slow}echo "pi $*" >> ${shellQuote(log)}
 case "$*" in ${succeed
-      .map((model) => `*${shellQuote(model)}*) exit 0;;`)
+      .map((model) => `*${shellQuote(model)}*) ${recordStageEndingShell()}; exit 0;;`)
       .join(" ")} esac
 exit 1
 `
@@ -1121,7 +1256,7 @@ exit 0
     "node",
     `#!/bin/sh
 case "$1" in
-  *usage-limit*|*stalled-marker*) exec ${shellQuote(process.execPath)} "$@" ;;
+  *usage-limit*|*stalled-marker*|*stage-ending.mjs*) exec ${shellQuote(process.execPath)} "$@" ;;
 esac
 echo "wake $*" >> ${shellQuote(log)}
 exit 0
@@ -2418,6 +2553,7 @@ test("the detached fallback creates the worktree chain files folder and quotes a
   };
   const result = launchDetached({
     stage: "dev-flow",
+    spec: "55",
     pointers: "pointers",
     worktreePath,
     spawnImpl,
@@ -2429,6 +2565,68 @@ test("the detached fallback creates the worktree chain files folder and quotes a
   assert.equal(calls.length, 1);
   assert.equal(calls[0][1][1], `nohup ${buildStageCommand("dev-flow", "pointers", LAUNCH_ENV)} > '${log}' 2>&1 &`);
   assert.equal(existsSync(dir), true, "the chain files folder is created before the spawn");
+});
+
+test("the detached fallback requires a spec identity", () => {
+  const root = mkdtempSync(join(tmpdir(), "launch-detached-identity-"));
+  try {
+    let spawned = false;
+    assert.throws(
+      () =>
+        launchDetached({
+          stage: "dev-flow",
+          pointers: "pointers",
+          worktreePath: root,
+          spawnImpl: () => {
+            spawned = true;
+            return { unref() {} };
+          },
+          env: LAUNCH_ENV,
+        }),
+      /stage ending identity requires worktreePath/
+    );
+    assert.equal(spawned, false);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("the detached fallback sets the print-mode wait ceiling only for a Claude Code slot", () => {
+  const root = mkdtempSync(join(tmpdir(), "launch-detached-env-"));
+  try {
+    const calls = [];
+    const spawnImpl = (...args) => {
+      calls.push(args);
+      return { unref() {} };
+    };
+    launchDetached({
+      stage: "dev-flow",
+      spec: "55",
+      pointers: "pointers",
+      worktreePath: root,
+      spawnImpl,
+      env: {
+        DEV_ENV_PROVIDER: "anthropic",
+        DEV_ENV_MODEL_DEV_FLOW: "anthropic/claude-opus-5",
+      },
+    });
+    assert.equal(calls[0][2].env.CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS, "0");
+    launchDetached({
+      stage: "dev-flow",
+      spec: "55",
+      pointers: "pointers",
+      worktreePath: root,
+      spawnImpl,
+      env: {
+        DEV_ENV_PROVIDER: "openrouter",
+        DEV_ENV_MODEL_DEV_FLOW: "openrouter/x",
+        CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS: "caller-value",
+      },
+    });
+    assert.equal(calls[1][2].env.CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS, "caller-value");
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
 });
 
 test("the detached fallback strips an alias-only provider key from the agent environment", async () => {
@@ -2472,12 +2670,33 @@ test("a missing Kepler data dir falls back to nohup with the read error's messag
   }
 });
 
+/** An injected multiplexer host stub: one place opened, read and closed in memory. */
+function injectedHost(overrides = {}) {
+  return {
+    name: "injected",
+    validateArgs: () => {},
+    async findPlaceByLabel({ label: wanted, worktreePath }) {
+      return { kind: "place", placeId: "p-review", label: wanted, worktreePath };
+    },
+    async openPlace({ existing, label: wanted }) {
+      return existing
+        ? { ...existing, kind: "place", label: wanted, reused: true }
+        : { kind: "place", placeId: "p-1", label: wanted };
+    },
+    async sendText() {},
+    async readPlaceText() {
+      return "";
+    },
+    async close() {},
+    reachPlace: () => null,
+    ...overrides,
+  };
+}
+
 test("the launch helper returns a nohup result by kind without injection or confirmation", async () => {
   const events = [];
   const nohup = { kind: "nohup", label: "chain #55: dev-flow", log: "/work/log", reason: "offline" };
-  const host = {
-    name: "injected",
-    validateArgs: () => {},
+  const host = injectedHost({
     async openPlace() {
       events.push("openPlace");
       return nohup;
@@ -2492,8 +2711,7 @@ test("the launch helper returns a nohup result by kind without injection or conf
     async close() {
       events.push("close");
     },
-    reachPlace: () => null,
-  };
+  });
   const result = await launchStage({
     stage: "dev-flow",
     spec: "55",
@@ -2505,20 +2723,555 @@ test("the launch helper returns a nohup result by kind without injection or conf
   assert.deepEqual(events, ["openPlace"]);
 });
 
+test("a confirmed next stage launch writes the current attempt's stage ending record", async () => {
+  const worktree = mkdtempSync(join(tmpdir(), "launch-stage-ending-"));
+  const env = {
+    ...slotEnv("implement-spec"),
+    ...stageEndingEnv({ worktree, spec: "55", stage: "dev-flow", attempt: "attempt-1" }),
+  };
+  const host = injectedHost({
+    async readPlaceText() {
+      return `${stageSentinel("55", "implement-spec")}\n`;
+    },
+  });
+  try {
+    const result = await launchStage({
+      stage: "implement-spec",
+      spec: "55",
+      pointers: "pointers",
+      flags: [],
+      deps: { host, env, worktreePath: worktree, sleepImpl: async () => {} },
+    });
+    assert.equal(result.kind, "place");
+    assert.equal(
+      hasStageEnding({ worktreePath: worktree, spec: "55", stage: "dev-flow", attempt: "attempt-1" }),
+      true
+    );
+    assert.equal(
+      hasStageEnding({ worktreePath: worktree, spec: "55", stage: "dev-flow", attempt: "another-attempt" }),
+      false
+    );
+    const record = readStageEnding(worktree, "55");
+    assert.equal(record.spec, "55");
+    assert.equal(record.stage, "dev-flow");
+    assert.equal(record.attempt, "attempt-1");
+    assert.equal(record.ending, "next-stage");
+    assert.equal(record.nextStage, "implement-spec");
+    assert.equal(record.nextSpec, "55");
+    assert.ok(record.at);
+  } finally {
+    rmSync(worktree, { recursive: true, force: true });
+  }
+});
+
+test("a later reviewer round reusing the reviewer place writes the record after confirmation", async () => {
+  const worktree = mkdtempSync(join(tmpdir(), "launch-stage-ending-reuse-"));
+  const spec = "66";
+  const label = stageLabel(spec, "code-review-loop");
+  const sentinel = stageSentinel(spec, "code-review-loop");
+  const env = {
+    ...slotEnv("code-review-loop"),
+    ...stageEndingEnv({ worktree, spec, stage: "create-pr", attempt: "review-round-two" }),
+  };
+  let typed = "";
+  const host = injectedHost({
+    async sendText(_place, text) {
+      typed = text;
+    },
+    async readPlaceText() {
+      return `${typed}${sentinel}\n`;
+    },
+  });
+  try {
+    const result = await launchStage({
+      stage: "code-review-loop",
+      spec,
+      pointers: "round two pointers",
+      flags: [],
+      deps: { host, env, worktreePath: worktree, sleepImpl: async () => {} },
+    });
+    assert.equal(result.reused, true);
+    assert.equal(result.label, label);
+    assert.equal(
+      hasStageEnding({ worktreePath: worktree, spec, stage: "create-pr", attempt: "review-round-two" }),
+      true
+    );
+  } finally {
+    rmSync(worktree, { recursive: true, force: true });
+  }
+});
+
+test("a reused reviewer place error before confirmation leaves no stage ending record", async () => {
+  const worktree = mkdtempSync(join(tmpdir(), "launch-stage-ending-reuse-error-"));
+  const spec = "66";
+  const label = stageLabel(spec, "code-review-loop");
+  const env = {
+    ...slotEnv("code-review-loop"),
+    ...stageEndingEnv({ worktree, spec, stage: "create-pr", attempt: "review-round-two" }),
+  };
+  const host = injectedHost({
+    async sendText() {
+      throw new Error("send failed");
+    },
+  });
+  try {
+    await assert.rejects(
+      launchStage({
+        stage: "code-review-loop",
+        spec,
+        pointers: "round two pointers",
+        flags: [],
+        deps: { host, env, worktreePath: worktree, sleepImpl: async () => {} },
+      }),
+      /send failed/
+    );
+    assert.equal(existsSync(stageEndingPath(worktree, spec)), false);
+  } finally {
+    rmSync(worktree, { recursive: true, force: true });
+  }
+});
+
+test("a launch error leaves no stage ending record", async () => {
+  const worktree = mkdtempSync(join(tmpdir(), "launch-stage-ending-error-"));
+  const env = {
+    ...slotEnv("implement-spec"),
+    ...stageEndingEnv({ worktree, spec: "55", stage: "dev-flow", attempt: "attempt-error" }),
+  };
+  const host = injectedHost({
+    async sendText() {
+      throw new Error("send failed");
+    },
+  });
+  try {
+    await assert.rejects(
+      launchStage({
+        stage: "implement-spec",
+        spec: "55",
+        pointers: "pointers",
+        flags: [],
+        deps: { host, env, worktreePath: worktree, sleepImpl: async () => {} },
+      }),
+      /send failed/
+    );
+    assert.equal(existsSync(stageEndingPath(worktree, "55")), false);
+  } finally {
+    rmSync(worktree, { recursive: true, force: true });
+  }
+});
+
+test("a nohup fallback launch writes the stage ending record", async () => {
+  const worktree = mkdtempSync(join(tmpdir(), "launch-stage-ending-nohup-"));
+  const env = {
+    ...slotEnv("dev-flow"),
+    ...stageEndingEnv({ worktree, spec: "55", stage: "dev-flow", attempt: "nohup-attempt" }),
+  };
+  const spawnCalls = [];
+  try {
+    const result = await main(["dev-flow", "55", "pointers"], {
+      env,
+      host: keplerHost,
+      apiBase: "http://127.0.0.1:1",
+      fetchImpl: async () => {
+        throw new Error("fetch failed");
+      },
+      spawnImpl: (...args) => {
+        spawnCalls.push(args);
+        return { unref() {} };
+      },
+      write: () => {},
+      worktreePath: worktree,
+    });
+    assert.equal(result.kind, "nohup");
+    assert.equal(spawnCalls.length, 1);
+    assert.equal(
+      hasStageEnding({ worktreePath: worktree, spec: "55", stage: "dev-flow", attempt: "nohup-attempt" }),
+      true
+    );
+    const childEnv = spawnCalls[0][2].env;
+    assert.equal(childEnv[STAGE_ENDING_ENV.spec], "55");
+    assert.equal(childEnv[STAGE_ENDING_ENV.stage], "dev-flow");
+    assert.equal(childEnv[STAGE_ENDING_ENV.worktree], worktree);
+    assert.ok(childEnv[STAGE_ENDING_ENV.attempt], "the launched stage gets an attempt identity");
+    assert.notEqual(childEnv[STAGE_ENDING_ENV.attempt], "nohup-attempt", "the caller's identity is not reused");
+  } finally {
+    rmSync(worktree, { recursive: true, force: true });
+  }
+});
+
+test("a helper run outside a launched stage writes no stage ending record", async () => {
+  const worktree = mkdtempSync(join(tmpdir(), "launch-stage-ending-outside-"));
+  const env = slotEnv("implement-spec");
+  const host = injectedHost({
+    async readPlaceText() {
+      return `${stageSentinel("55", "implement-spec")}\n`;
+    },
+  });
+  try {
+    await launchStage({
+      stage: "implement-spec",
+      spec: "55",
+      pointers: "pointers",
+      flags: [],
+      deps: { host, env, worktreePath: worktree, sleepImpl: async () => {} },
+    });
+    assert.equal(existsSync(stageEndingPath(worktree, "55")), false);
+    assert.equal(attemptIdentityFromEnv({}), null);
+    assert.equal(writeStageEndingForEnv({ env: {}, fallbackWorktreePath: worktree }), null);
+  } finally {
+    rmSync(worktree, { recursive: true, force: true });
+  }
+});
+
+test("stage-done writes the launched attempt's stage ending record inside a launched stage", () => {
+  const worktree = mkdtempSync(join(tmpdir(), "stage-done-inside-"));
+  const stageDone = fileURLToPath(new URL("./stage-done.mjs", import.meta.url));
+  const env = isolateEnv({
+    ...process.env,
+    ...stageEndingEnv({ worktree, spec: "55", stage: "babysit-pr", attempt: "done-attempt" }),
+  });
+  try {
+    const result = spawnSync(process.execPath, [stageDone], { encoding: "utf8", env, cwd: worktree });
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(
+      hasStageEnding({ worktreePath: worktree, spec: "55", stage: "babysit-pr", attempt: "done-attempt" }),
+      true
+    );
+    const record = readStageEnding(worktree, "55");
+    assert.equal(record.ending, "done");
+    assert.equal(record.spec, "55");
+    assert.equal(record.stage, "babysit-pr");
+    assert.equal(record.attempt, "done-attempt");
+  } finally {
+    rmSync(worktree, { recursive: true, force: true });
+  }
+});
+
+test("stage-done writes no record outside a launched stage", () => {
+  const worktree = mkdtempSync(join(tmpdir(), "stage-done-outside-"));
+  const stageDone = fileURLToPath(new URL("./stage-done.mjs", import.meta.url));
+  const env = isolateEnv({ ...process.env });
+  for (const name of Object.values(STAGE_ENDING_ENV)) delete env[name];
+  try {
+    const result = spawnSync(process.execPath, [stageDone], { encoding: "utf8", env, cwd: worktree });
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(existsSync(stageEndingPath(worktree, "55")), false);
+    assert.deepEqual(readdirSync(worktree), []);
+  } finally {
+    rmSync(worktree, { recursive: true, force: true });
+  }
+});
+
+test("a stage-done record from an earlier attempt or run never satisfies a later attempt", () => {
+  const worktree = mkdtempSync(join(tmpdir(), "stage-done-stale-"));
+  const stageDone = fileURLToPath(new URL("./stage-done.mjs", import.meta.url));
+  const writeRecord = (attempt) =>
+    spawnSync(process.execPath, [stageDone], {
+      encoding: "utf8",
+      env: isolateEnv({
+        ...process.env,
+        ...stageEndingEnv({ worktree, spec: "55", stage: "babysit-pr", attempt }),
+      }),
+      cwd: worktree,
+    });
+  try {
+    assert.equal(writeRecord("earlier-attempt").status, 0);
+    assert.equal(
+      hasStageEnding({ worktreePath: worktree, spec: "55", stage: "babysit-pr", attempt: "earlier-attempt" }),
+      true
+    );
+    assert.equal(
+      hasStageEnding({ worktreePath: worktree, spec: "55", stage: "babysit-pr", attempt: "later-attempt" }),
+      false
+    );
+  } finally {
+    rmSync(worktree, { recursive: true, force: true });
+  }
+});
+
+test("the stage-ending write command writes the launched attempt's record from the environment", () => {
+  const worktree = mkdtempSync(join(tmpdir(), "stage-ending-write-cli-"));
+  const stageEnding = fileURLToPath(new URL("./stage-ending.mjs", import.meta.url));
+  const env = isolateEnv({
+    ...process.env,
+    ...stageEndingEnv({ worktree, spec: "55", stage: "dev-flow", attempt: "cli-attempt" }),
+  });
+  try {
+    const result = spawnSync(process.execPath, [stageEnding, "write", "--ending", "next-stage"], {
+      encoding: "utf8",
+      env,
+      cwd: worktree,
+    });
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(
+      hasStageEnding({ worktreePath: worktree, spec: "55", stage: "dev-flow", attempt: "cli-attempt" }),
+      true
+    );
+    const rejected = spawnSync(process.execPath, [stageEnding, "write", "--ending", "next"], {
+      encoding: "utf8",
+      env,
+      cwd: worktree,
+    });
+    assert.equal(rejected.status, 1);
+    assert.match(rejected.stderr, /ending/);
+  } finally {
+    rmSync(worktree, { recursive: true, force: true });
+  }
+});
+
+test("the stalled-marker write command writes the marker from its flags", () => {
+  const worktree = mkdtempSync(join(tmpdir(), "stalled-marker-cli-"));
+  const stalledMarker = fileURLToPath(new URL("./stalled-marker.mjs", import.meta.url));
+  try {
+    const result = spawnSync(
+      process.execPath,
+      [
+        stalledMarker,
+        "write",
+        "--worktree",
+        worktree,
+        "--spec",
+        "55",
+        "--stage",
+        "dev-flow",
+        "--reason",
+        ENDED_WITHOUT_HANDOFF_MARKER_REASON,
+        "--resume",
+        "node launch-stage.mjs dev-flow 55 'pointers'",
+        "--handoff",
+        "handoff.md",
+      ],
+      { encoding: "utf8", env: isolateEnv({ ...process.env }) }
+    );
+    assert.equal(result.status, 0, result.stderr);
+    const path = join(worktree, ".scratch", "software-factory", "stalled-55.json");
+    assert.equal(result.stdout, `${path}\n`);
+    const marker = JSON.parse(readFileSync(path, "utf8"));
+    assert.equal(marker.stage, "dev-flow");
+    assert.equal(marker.reason, ENDED_WITHOUT_HANDOFF_MARKER_REASON);
+    assert.equal(marker.resumeCommand, "node launch-stage.mjs dev-flow 55 'pointers'");
+    assert.equal(marker.handoffPath, "handoff.md");
+    assert.ok(marker.at);
+  } finally {
+    rmSync(worktree, { recursive: true, force: true });
+  }
+});
+
+test("the stage-ending check command exits 1 without the matching record and 0 with it", () => {
+  const worktree = mkdtempSync(join(tmpdir(), "stage-ending-check-cli-"));
+  const stageEnding = fileURLToPath(new URL("./stage-ending.mjs", import.meta.url));
+  const identity = { worktreePath: worktree, spec: "55", stage: "dev-flow", attempt: "check-attempt" };
+  const env = isolateEnv({ ...process.env });
+  for (const name of Object.values(STAGE_ENDING_ENV)) delete env[name];
+  try {
+    const args = [
+      stageEnding,
+      "check",
+      "--worktree",
+      worktree,
+      "--spec",
+      "55",
+      "--stage",
+      "dev-flow",
+      "--attempt",
+      "check-attempt",
+    ];
+    const missing = spawnSync(process.execPath, args, { encoding: "utf8", env });
+    assert.equal(missing.status, 1, missing.stderr);
+    assert.equal(missing.stdout, "");
+    assert.equal(missing.stderr, "");
+    writeStageEnding(identity, { ending: "next-stage" });
+    const found = spawnSync(process.execPath, args, { encoding: "utf8", env });
+    assert.equal(found.status, 0, found.stderr);
+    assert.equal(found.stdout, "");
+    assert.equal(found.stderr, "");
+  } finally {
+    rmSync(worktree, { recursive: true, force: true });
+  }
+});
+
+test("the shared CLI flag parser reads a value and treats a missing or flag-shaped one as absent", () => {
+  assert.equal(parseFlag(["write", "--ending", "done"], "--ending"), "done");
+  assert.equal(parseFlag(["write"], "--ending"), undefined);
+  assert.equal(parseFlag(["write", "--ending"], "--ending"), "");
+  assert.equal(parseFlag(["write", "--ending", "--spec", "55"], "--ending"), "");
+  assert.equal(parseFlag(["--stage", "dev-flow", "--stage", "create-pr"], "--stage"), "dev-flow");
+});
+
+test("the helper CLIs keep their usage errors and exit codes through the shared bootstrap", () => {
+  const stageEnding = fileURLToPath(new URL("./stage-ending.mjs", import.meta.url));
+  const stageDone = fileURLToPath(new URL("./stage-done.mjs", import.meta.url));
+  const stalledMarker = fileURLToPath(new URL("./stalled-marker.mjs", import.meta.url));
+  const env = isolateEnv({ ...process.env });
+  for (const name of Object.values(STAGE_ENDING_ENV)) delete env[name];
+  const cases = [
+    [
+      stageEnding,
+      [],
+      "usage: stage-ending.mjs check --worktree <path> --spec <n> --stage <stage> --attempt <id> | write --ending <ending>",
+    ],
+    [stageEnding, ["write"], "write requires --ending"],
+    [stageEnding, ["write", "--ending", "next"], "write requires --ending to be one of: next-stage, pause, done"],
+    [stageEnding, ["check"], "check requires --worktree, --spec, --stage, and --attempt"],
+    [stageDone, ["extra"], "usage: stage-done.mjs"],
+    [
+      stalledMarker,
+      [],
+      "usage: stalled-marker.mjs write --worktree <path> --spec <n> --stage <stage> --reason <reason> [--resume <cmd>] [--handoff <path>]",
+    ],
+    [stalledMarker, ["write"], "write requires --worktree, --spec, --stage, and --reason"],
+  ];
+  for (const [helper, argv, message] of cases) {
+    const result = spawnSync(process.execPath, [helper, ...argv], { encoding: "utf8", env });
+    assert.equal(result.status, 1, `${helper} ${argv.join(" ")}`);
+    assert.equal(result.stdout, "");
+    assert.equal(result.stderr, `${message}\n`);
+  }
+});
+
+test("stage endings name exactly the three recorded ending values", () => {
+  assert.deepEqual(STAGE_ENDINGS, ["next-stage", "pause", "done"]);
+  assert.equal(Object.isFrozen(STAGE_ENDINGS), true);
+});
+
+test("each valid stage ending can be written and read back", () => {
+  const worktree = mkdtempSync(join(tmpdir(), "stage-ending-valid-"));
+  try {
+    for (const ending of ["next-stage", "pause", "done"]) {
+      const identity = { worktreePath: worktree, spec: "55", stage: "dev-flow", attempt: `attempt-${ending}` };
+      writeStageEnding(identity, { ending });
+      assert.equal(hasStageEnding(identity), true, ending);
+      const record = readStageEnding(worktree, "55");
+      assert.equal(record.ending, ending);
+    }
+  } finally {
+    rmSync(worktree, { recursive: true, force: true });
+  }
+});
+
+test("writing a stage ending rejects a missing or unknown ending", () => {
+  const worktree = mkdtempSync(join(tmpdir(), "stage-ending-invalid-"));
+  const identity = { worktreePath: worktree, spec: "55", stage: "dev-flow", attempt: "attempt-1" };
+  const env = {
+    ...slotEnv("dev-flow"),
+    ...stageEndingEnv({ worktree, spec: "55", stage: "dev-flow", attempt: "attempt-1" }),
+  };
+  try {
+    assert.throws(() => writeStageEnding(identity, { ending: "next" }), /ending/);
+    assert.throws(() => writeStageEnding(identity, {}), /ending/);
+    assert.throws(() => writeStageEndingForEnv({ env, fallbackWorktreePath: worktree, ending: "typo" }), /ending/);
+    assert.throws(() => writeStageEndingForEnv({ env, fallbackWorktreePath: worktree }), /ending/);
+    assert.equal(existsSync(stageEndingPath(worktree, "55")), false);
+  } finally {
+    rmSync(worktree, { recursive: true, force: true });
+  }
+});
+
+test("checking a stage ending rejects a record whose ending is missing or unknown", () => {
+  const worktree = mkdtempSync(join(tmpdir(), "stage-ending-read-invalid-"));
+  const identity = { worktreePath: worktree, spec: "55", stage: "dev-flow", attempt: "attempt-1" };
+  const path = stageEndingPath(worktree, "55");
+  try {
+    writeStageEnding(identity, { ending: "pause" });
+    assert.equal(hasStageEnding(identity), true);
+    for (const ending of [undefined, "next", "Next-stage", ""]) {
+      const record = { spec: "55", stage: "dev-flow", attempt: "attempt-1" };
+      if (ending !== undefined) record.ending = ending;
+      writeFileSync(path, JSON.stringify(record));
+      assert.equal(hasStageEnding(identity), false, String(ending));
+    }
+  } finally {
+    rmSync(worktree, { recursive: true, force: true });
+  }
+});
+
+test("caller details cannot override the stage ending record's fixed fields", () => {
+  const worktree = mkdtempSync(join(tmpdir(), "stage-ending-fixed-"));
+  const identity = { worktreePath: worktree, spec: "55", stage: "dev-flow", attempt: "attempt-1" };
+  const env = {
+    ...slotEnv("dev-flow"),
+    ...stageEndingEnv({ worktree, spec: "55", stage: "dev-flow", attempt: "attempt-1" }),
+  };
+  try {
+    writeStageEnding(identity, {
+      ending: "pause",
+      spec: "999",
+      stage: "create-pr",
+      attempt: "other-attempt",
+      at: "1999-01-01T00:00:00.000Z",
+      nextStage: "babysit-pr",
+    });
+    const record = readStageEnding(worktree, "55");
+    assert.equal(record.spec, "55");
+    assert.equal(record.stage, "dev-flow");
+    assert.equal(record.attempt, "attempt-1");
+    assert.equal(record.ending, "pause");
+    assert.notEqual(record.at, "1999-01-01T00:00:00.000Z");
+    assert.ok(record.at);
+    assert.equal(record.nextStage, "babysit-pr");
+
+    writeStageEndingForEnv({
+      env,
+      fallbackWorktreePath: worktree,
+      ending: "done",
+      spec: "999",
+      stage: "create-pr",
+      attempt: "other-attempt",
+      at: "1999-01-01T00:00:00.000Z",
+    });
+    const envRecord = readStageEnding(worktree, "55");
+    assert.equal(envRecord.spec, "55");
+    assert.equal(envRecord.stage, "dev-flow");
+    assert.equal(envRecord.attempt, "attempt-1");
+    assert.equal(envRecord.ending, "done");
+    assert.notEqual(envRecord.at, "1999-01-01T00:00:00.000Z");
+  } finally {
+    rmSync(worktree, { recursive: true, force: true });
+  }
+});
+
+test("writeStageEndingForEnv prefers the env identity's worktree and uses the fallback only without one", () => {
+  const envWorktree = mkdtempSync(join(tmpdir(), "stage-ending-env-wt-"));
+  const fallbackWorktree = mkdtempSync(join(tmpdir(), "stage-ending-fallback-wt-"));
+  const baseEnv = stageEndingEnv({ worktree: envWorktree, spec: "55", stage: "dev-flow", attempt: "attempt-1" });
+  const fallbackEnv = { ...baseEnv };
+  delete fallbackEnv[STAGE_ENDING_ENV.worktree];
+  try {
+    const envPath = writeStageEndingForEnv({
+      env: baseEnv,
+      fallbackWorktreePath: fallbackWorktree,
+      ending: "pause",
+    });
+    assert.equal(envPath, stageEndingPath(envWorktree, "55"));
+    assert.equal(
+      hasStageEnding({ worktreePath: envWorktree, spec: "55", stage: "dev-flow", attempt: "attempt-1" }),
+      true
+    );
+    assert.equal(existsSync(stageEndingPath(fallbackWorktree, "55")), false);
+    const fallbackPath = writeStageEndingForEnv({
+      env: fallbackEnv,
+      fallbackWorktreePath: fallbackWorktree,
+      ending: "done",
+    });
+    assert.equal(fallbackPath, stageEndingPath(fallbackWorktree, "55"));
+    assert.equal(
+      hasStageEnding({ worktreePath: fallbackWorktree, spec: "55", stage: "dev-flow", attempt: "attempt-1" }),
+      true
+    );
+  } finally {
+    rmSync(envWorktree, { recursive: true, force: true });
+    rmSync(fallbackWorktree, { recursive: true, force: true });
+  }
+});
+
 test("the launch helper trusts the result kind instead of synthesizing one", async () => {
-  const host = {
-    name: "injected",
-    validateArgs: () => {},
+  const host = injectedHost({
     async openPlace() {
       return { label: "chain #55: dev-flow" };
     },
-    async sendText() {},
     async readPlaceText() {
       return `${stageSentinel("55", "dev-flow")}\n`;
     },
-    async close() {},
-    reachPlace: () => null,
-  };
+  });
   const result = await launchStage({
     stage: "dev-flow",
     spec: "55",
@@ -2858,18 +3611,49 @@ function writeStub(dir, name, body) {
  * A PATH whose `pi`, `sleep` and `node` are stubs: every invocation lands in
  * one event log, sleeps return immediately, and `pi` fails its first
  * `failTimes` calls, printing `failOutput`, and prints `successOutput` on the
- * calls after them. `CHAIN_NODE` is the `node` stub,
+ * calls after them. `piBody`, when given, replaces that default `pi` tail with
+ * a custom shell body that sees `$n` and `$*`. `CHAIN_NODE` is the `node` stub,
  * under `nodeDir` inside the stub directory; it logs the wake instead of
  * creating a Kepler session and hands everything else to the real Node.
  */
-function stubEnvironment({ failTimes = 0, failOutput = "", successOutput = "", wakeStatus = 0, nodeDir = "" } = {}) {
+function stubEnvironment({
+  failTimes = 0,
+  failOutput = "",
+  successOutput = "",
+  wakeStatus = 0,
+  nodeDir = "",
+  recordEnding = "always",
+  endingScript = null,
+  logArgs = false,
+  logIdentity = false,
+  piBody = null,
+} = {}) {
   const dir = mkdtempSync(join(tmpdir(), "launch-stage-stub-"));
   const log = join(dir, "events.log");
   const count = join(dir, "pi.count");
+  const ending =
+    endingScript !== null
+      ? endingScript
+      : recordEnding === "never"
+        ? ""
+        : recordEnding === "second"
+          ? `[ "$n" -eq 2 ] && {\n${recordStageEndingShell()}\n}\n`
+          : `${recordStageEndingShell()}\n`;
+  const argsLine =
+    (logIdentity
+      ? `echo "identity ${identityShellVars()}" >> ${shellQuote(log)}\n`
+      : "") +
+    (logArgs
+      ? `args=$(printf '%s' "$*" | tr '\\n' ' ')\necho "pi attempt $n $args" >> ${shellQuote(log)}\n`
+      : `echo "pi attempt $n" >> ${shellQuote(log)}\n`);
+  const piTail =
+    piBody !== null
+      ? piBody
+      : `[ "$n" -le ${failTimes} ] && { ${failOutput && `echo ${shellQuote(failOutput)}; `}exit 1; }\n${ending}${successOutput && `echo ${shellQuote(successOutput)}\n`}exit 0`;
   writeStub(
     dir,
     "pi",
-    `#!/bin/sh\nn=0\n[ -f ${shellQuote(count)} ] && n=$(cat ${shellQuote(count)})\nn=$((n + 1))\necho "$n" > ${shellQuote(count)}\necho "pi attempt $n" >> ${shellQuote(log)}\n[ "$n" -le ${failTimes} ] && { ${failOutput && `echo ${shellQuote(failOutput)}; `}exit 1; }\n${successOutput && `echo ${shellQuote(successOutput)}\n`}exit 0\n`
+    `#!/bin/sh\nn=0\n[ -f ${shellQuote(count)} ] && n=$(cat ${shellQuote(count)})\nn=$((n + 1))\necho "$n" > ${shellQuote(count)}\n${argsLine}${piTail}\n`
   );
   writeStub(dir, "sleep", `#!/bin/sh\necho "sleep $1" >> ${shellQuote(log)}\nexit 0\n`);
   mkdirSync(join(dir, nodeDir), { recursive: true });
@@ -2890,11 +3674,15 @@ exec ${shellQuote(process.execPath)} "$@"
   };
 }
 
-function runWrapper(stage, spec, pointers, env, { workBegunSeconds = 0, worktree = WORKTREE_PATH } = {}) {
-  return spawnSync("bash", ["-c", buildRetryWrapper(stage, spec, pointers, worktree, WRAPPER_ENV, { workBegunSeconds })], {
-    encoding: "utf8",
-    env,
-  });
+function runWrapper(stage, spec, pointers, env, { workBegunSeconds = 0, worktree = WORKTREE_PATH, wrapperEnv } = {}) {
+  return spawnSync(
+    "bash",
+    ["-c", buildRetryWrapper(stage, spec, pointers, worktree, wrapperEnv ?? WRAPPER_ENV, { workBegunSeconds })],
+    {
+      encoding: "utf8",
+      env,
+    }
+  );
 }
 
 test("the launch script lives under the worktree's chain files folder, not the OS temp directory", () => {
@@ -2974,6 +3762,7 @@ if echo "$*" | grep -q openrouter/one; then
   echo "HTTP 429 rate limit exceeded — reset 2099-06-01T12:00:00Z"
   exit 1
 fi
+${recordStageEndingShell()}
 exit 0
 `
   );
@@ -2983,7 +3772,7 @@ exit 0
     "node",
     `#!/bin/sh
 case "$1" in
-  *usage-limit*|*stalled-marker*) exec ${shellQuote(process.execPath)} "$@" ;;
+  *usage-limit*|*stalled-marker*|*stage-ending.mjs*) exec ${shellQuote(process.execPath)} "$@" ;;
 esac
 exit 0
 `
@@ -3023,6 +3812,7 @@ if [ "$n" -eq 1 ]; then
   echo "rate limit exceeded"
   exit 1
 fi
+${recordStageEndingShell()}
 exit 0
 `
   );
@@ -3032,7 +3822,7 @@ exit 0
     "node",
     `#!/bin/sh
 case "$1" in
-  *usage-limit*|*stalled-marker*) exec ${shellQuote(process.execPath)} "$@" ;;
+  *usage-limit*|*stalled-marker*|*stage-ending.mjs*) exec ${shellQuote(process.execPath)} "$@" ;;
 esac
 exit 0
 `
@@ -3072,6 +3862,7 @@ if [ "$n" -eq 1 ]; then
   echo "HTTP 429 rate limit exceeded — reset 2099-06-01T12:00:00Z"
   exit 1
 fi
+${recordStageEndingShell()}
 exit 0
 `
   );
@@ -3081,7 +3872,7 @@ exit 0
     "node",
     `#!/bin/sh
 case "$1" in
-  *usage-limit*|*stalled-marker*) exec ${shellQuote(process.execPath)} "$@" ;;
+  *usage-limit*|*stalled-marker*|*stage-ending.mjs*) exec ${shellQuote(process.execPath)} "$@" ;;
 esac
 exit 0
 `
@@ -3151,8 +3942,9 @@ for (const [slots, wrapperEnv] of [
   ["one filled slot", WRAPPER_ENV],
   ["two filled slots", TWO_SLOTS],
 ]) {
-  test(`a stage that exits 0 runs once with ${slots}, whatever its output says`, () => {
-    const output = "HTTP 429 rate limit exceeded: usage limit";
+  test(`a stage that exits 0 with its record runs once with ${slots}, whatever its output says`, () => {
+    const output =
+      "HTTP 429 rate limit exceeded: usage limit\nI need you to approve X — do you want me to continue?";
     const { dir, log, env } = stubEnvironment({ successOutput: output });
     const captures = join(dir, "captures");
     mkdirSync(captures);
@@ -3161,6 +3953,8 @@ for (const [slots, wrapperEnv] of [
       assert.equal(result.status, 0, result.stderr);
       assert.equal(result.stdout, `${stageSentinel("55", "dev-flow")}\n${output}\n`);
       assert.deepEqual(readFileSync(log, "utf8").trim().split("\n"), ["sleep 1", "pi attempt 1"]);
+      assert.ok(!result.stdout.includes("RETRY:"), "the output is not read for the exit 0 decision (#421)");
+      assert.ok(!result.stdout.includes("FAILED:"), "no give-up when the record is present");
       assert.deepEqual(readdirSync(captures), []);
     } finally {
       rmSync(dir, { recursive: true, force: true });
@@ -3203,6 +3997,47 @@ test("after 5 failed attempts the wrapper prints the marker and actuates the wak
   }
 });
 
+test("an exit 0 without the stage ending record retries once with the notice, then gives up", () => {
+  const { dir, log, env } = stubEnvironment({ recordEnding: "never", logArgs: true });
+  const worktree = join(dir, "worktree");
+  mkdirSync(worktree, { recursive: true });
+  try {
+    const result = runWrapper("dev-flow", "55", "pointers", env, { workBegunSeconds: 60, worktree });
+    assert.equal(result.status, 0, result.stderr);
+    const piLines = readFileSync(log, "utf8").split("\n").filter((line) => line.startsWith("pi "));
+    assert.equal(piLines.length, 2, "the stage launched twice in total");
+    assert.ok(piLines[0].endsWith(" pointers"), piLines[0]);
+    assert.ok(!piLines[0].includes("Notice:"), "the first prompt carries no notice");
+    assert.ok(piLines[1].startsWith("pi attempt 2 "), piLines[1]);
+    assert.ok(piLines[1].includes(ENDED_WITHOUT_HANDOFF_NOTICE), piLines[1]);
+    assert.ok(
+      result.stdout.includes(endedWithoutHandoffRetryLine("55", "dev-flow", "openrouter")),
+      result.stdout
+    );
+    assert.ok(result.stdout.includes("FAILED: chain #55 dev-flow gave up on provider 'openrouter'"), result.stdout);
+    assert.ok(result.stdout.includes(`FAILED: launch error: ${ENDED_WITHOUT_HANDOFF_REASON}`), result.stdout);
+    const resume = buildResumeCommand({
+      stage: "dev-flow",
+      spec: "55",
+      pointers: "pointers",
+      worktreePath: worktree,
+      env: WRAPPER_ENV,
+    });
+    assert.ok(result.stdout.includes(`FAILED: resume with: ${resume}`), result.stdout);
+    const marker = JSON.parse(
+      readFileSync(join(worktree, ".scratch", "software-factory", "stalled-55.json"), "utf8")
+    );
+    assert.equal(marker.reason, ENDED_WITHOUT_HANDOFF_MARKER_REASON);
+    assert.equal(marker.stage, "dev-flow");
+    assert.equal(marker.resumeCommand, resume);
+    const wakeLine = readFileSync(log, "utf8").split("\n").find((line) => line.startsWith("wake "));
+    assert.ok(wakeLine?.includes("--agent pi"), wakeLine);
+    assert.ok(wakeLine.includes(`--outcome ${ENDED_WITHOUT_HANDOFF}`), wakeLine);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test("an attempt that succeeds stops the retries and leaves no marker", () => {
   const { dir, log, env } = stubEnvironment({ failTimes: 2 });
   try {
@@ -3217,6 +4052,346 @@ test("an attempt that succeeds stops the retries and leaves no marker", () => {
       "pi attempt 3",
     ]);
     assert.equal(result.stdout, `${stageSentinel("55", "dev-flow")}\n`);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("a handoff on the second attempt succeeds with no FAILED marker and no wake", () => {
+  const { dir, log, env } = stubEnvironment({ recordEnding: "second", logArgs: true });
+  const worktree = join(dir, "worktree");
+  mkdirSync(worktree, { recursive: true });
+  try {
+    const result = runWrapper("dev-flow", "55", "pointers", env, { workBegunSeconds: 60, worktree });
+    assert.equal(result.status, 0, result.stderr);
+    const piLines = readFileSync(log, "utf8").split("\n").filter((line) => line.startsWith("pi "));
+    assert.equal(piLines.length, 2);
+    assert.ok(!piLines[0].includes("Notice:"), piLines[0]);
+    assert.ok(piLines[1].includes(ENDED_WITHOUT_HANDOFF_NOTICE), piLines[1]);
+    assert.ok(result.stdout.includes(endedWithoutHandoffRetryLine("55", "dev-flow", "openrouter")));
+    assert.ok(!result.stdout.includes("FAILED:"), result.stdout);
+    assert.ok(!result.stdout.includes("WAITING:"), result.stdout);
+    assert.ok(!readFileSync(log, "utf8").split("\n").some((line) => line.startsWith("wake ")));
+    assert.equal(existsSync(join(worktree, ".scratch", "software-factory", "stalled-55.json")), false);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("a stage ending record from an earlier attempt or run never satisfies a later attempt", () => {
+  const { dir, log, env } = stubEnvironment({ recordEnding: "never", logArgs: true });
+  const worktree = join(dir, "worktree");
+  mkdirSync(worktree, { recursive: true });
+  writeStageEnding(
+    { worktreePath: worktree, spec: "55", stage: "dev-flow", attempt: "earlier-attempt" },
+    { ending: "next-stage" }
+  );
+  try {
+    const result = runWrapper("dev-flow", "55", "pointers", env, { workBegunSeconds: 60, worktree });
+    assert.equal(result.status, 0, result.stderr);
+    const piLines = readFileSync(log, "utf8").split("\n").filter((line) => line.startsWith("pi "));
+    assert.equal(piLines.length, 2, "the stale record did not count as this attempt's ending");
+    assert.ok(piLines[1].includes(ENDED_WITHOUT_HANDOFF_NOTICE), piLines[1]);
+    assert.ok(result.stdout.includes(`FAILED: launch error: ${ENDED_WITHOUT_HANDOFF_REASON}`), result.stdout);
+    const marker = JSON.parse(
+      readFileSync(join(worktree, ".scratch", "software-factory", "stalled-55.json"), "utf8")
+    );
+    assert.equal(marker.reason, ENDED_WITHOUT_HANDOFF_MARKER_REASON);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("a stage that pauses on the person succeeds after one launch with no FAILED marker or wake", () => {
+  const openGrill = fileURLToPath(new URL("./open-grill-session.mjs", import.meta.url));
+  const { dir, log, env } = stubEnvironment({
+    logArgs: true,
+    endingScript:
+      `cd "$${STAGE_ENDING_ENV.worktree}" && SKILLBOOK_HOST=none ` +
+      `node ${shellQuote(openGrill)} 55 ${shellQuote("Re-enter the grill for spec #55 on a decision-forcing finding.")} >/dev/null 2>&1\n`,
+  });
+  const worktree = join(dir, "worktree");
+  mkdirSync(worktree, { recursive: true });
+  try {
+    const result = runWrapper("code-review-loop", "55", "pointers", env, {
+      workBegunSeconds: 60,
+      worktree,
+      wrapperEnv: openRouterSlotEnv("code-review-loop"),
+    });
+    assert.equal(result.status, 0, result.stderr);
+    const piLines = readFileSync(log, "utf8").split("\n").filter((line) => line.startsWith("pi "));
+    assert.equal(piLines.length, 1, "the stage launched once");
+    assert.ok(!piLines[0].includes("Notice:"), piLines[0]);
+    assert.ok(!result.stdout.includes("RETRY:"), result.stdout);
+    assert.ok(!result.stdout.includes("FAILED:"), result.stdout);
+    assert.ok(!readFileSync(log, "utf8").split("\n").some((line) => line.startsWith("wake ")));
+    assert.equal(existsSync(join(worktree, ".scratch", "software-factory", "stalled-55.json")), false);
+    const record = readStageEnding(worktree, "55");
+    assert.equal(record.ending, "pause");
+    assert.equal(record.stage, "code-review-loop");
+    assert.ok(record.attempt);
+    assert.equal(
+      hasStageEnding({ worktreePath: worktree, spec: "55", stage: "code-review-loop", attempt: record.attempt }),
+      true
+    );
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("a last stage that declares done succeeds after one launch with no FAILED marker or wake", () => {
+  const stageDone = fileURLToPath(new URL("./stage-done.mjs", import.meta.url));
+  const { dir, log, env } = stubEnvironment({
+    logArgs: true,
+    endingScript: `node ${shellQuote(stageDone)}\n`,
+  });
+  const worktree = join(dir, "worktree");
+  mkdirSync(worktree, { recursive: true });
+  try {
+    const result = runWrapper("babysit-pr", "55", "pointers", env, {
+      workBegunSeconds: 60,
+      worktree,
+      wrapperEnv: openRouterSlotEnv("babysit-pr"),
+    });
+    assert.equal(result.status, 0, result.stderr);
+    const piLines = readFileSync(log, "utf8").split("\n").filter((line) => line.startsWith("pi "));
+    assert.equal(piLines.length, 1, "the stage launched once");
+    assert.ok(!piLines[0].includes("Notice:"), piLines[0]);
+    assert.ok(!result.stdout.includes("RETRY:"), result.stdout);
+    assert.ok(!result.stdout.includes("FAILED:"), result.stdout);
+    assert.ok(!readFileSync(log, "utf8").split("\n").some((line) => line.startsWith("wake ")));
+    assert.equal(existsSync(join(worktree, ".scratch", "software-factory", "stalled-55.json")), false);
+    const record = readStageEnding(worktree, "55");
+    assert.equal(record.ending, "done");
+    assert.equal(record.stage, "babysit-pr");
+    assert.ok(record.attempt);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("a stage-done record from an earlier attempt or run does not satisfy a later attempt", () => {
+  const { dir, log, env } = stubEnvironment({ recordEnding: "never", logArgs: true });
+  const worktree = join(dir, "worktree");
+  mkdirSync(worktree, { recursive: true });
+  writeStageEnding(
+    { worktreePath: worktree, spec: "55", stage: "babysit-pr", attempt: "earlier-attempt" },
+    { ending: "done" }
+  );
+  try {
+    const result = runWrapper("babysit-pr", "55", "pointers", env, {
+      workBegunSeconds: 60,
+      worktree,
+      wrapperEnv: openRouterSlotEnv("babysit-pr"),
+    });
+    assert.equal(result.status, 0, result.stderr);
+    const piLines = readFileSync(log, "utf8").split("\n").filter((line) => line.startsWith("pi "));
+    assert.equal(piLines.length, 2, "the stale done record did not count as this attempt's ending");
+    assert.ok(piLines[1].includes(ENDED_WITHOUT_HANDOFF_NOTICE), piLines[1]);
+    assert.ok(result.stdout.includes(`FAILED: launch error: ${ENDED_WITHOUT_HANDOFF_REASON}`), result.stdout);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("each launched attempt has the spec, stage and a distinct attempt identity in its environment", () => {
+  const { dir, log, env } = stubEnvironment({ recordEnding: "never", logIdentity: true });
+  const worktree = join(dir, "worktree");
+  mkdirSync(worktree, { recursive: true });
+  try {
+    runWrapper("dev-flow", "55", "pointers", env, { workBegunSeconds: 60, worktree });
+    const identities = readFileSync(log, "utf8")
+      .split("\n")
+      .filter((line) => line.startsWith("identity "))
+      .map((line) => line.split(" ").slice(1));
+    assert.equal(identities.length, 2);
+    for (const [spec, stage, attempt, path] of identities) {
+      assert.equal(spec, "55");
+      assert.equal(stage, "dev-flow");
+      assert.ok(attempt, "the attempt identity is set");
+      assert.equal(path, worktree);
+    }
+    assert.notEqual(identities[0][2], identities[1][2], "the two attempts have distinct identities");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("a wraparound attempt that exits non-zero keeps today's retry count and schedule", () => {
+  const dir = mkdtempSync(join(tmpdir(), "launch-stage-wrap-nonzero-"));
+  const log = join(dir, "events.log");
+  const count = join(dir, "pi.count");
+  const worktree = join(dir, "worktree");
+  mkdirSync(worktree, { recursive: true });
+  writeStub(
+    dir,
+    "pi",
+    `#!/bin/sh
+n=0
+[ -f ${shellQuote(count)} ] && n=$(cat ${shellQuote(count)})
+n=$((n + 1))
+echo "$n" > ${shellQuote(count)}
+echo "pi $n" >> ${shellQuote(log)}
+[ "$n" -eq 1 ] && exit 0
+exit 1
+`
+  );
+  writeStub(dir, "sleep", `#!/bin/sh\necho "sleep $1" >> ${shellQuote(log)}\nexit 0\n`);
+  writeStub(
+    dir,
+    "node",
+    `#!/bin/sh
+case "$1" in
+  *open-wake-session*) echo "wake $*" >> ${shellQuote(log)}; exit 0 ;;
+  *usage-limit*|*stalled-marker*|*stage-ending.mjs*) exec ${shellQuote(process.execPath)} "$@" ;;
+esac
+exit 1
+`
+  );
+  const env = isolateEnv({ ...process.env, PATH: `${dir}:${process.env.PATH}`, CHAIN_NODE: "node" });
+  try {
+    const result = runWrapper("dev-flow", "55", "pointers", env, { workBegunSeconds: 0, worktree });
+    assert.equal(result.status, 0, result.stderr);
+    const lines = readFileSync(log, "utf8")
+      .trim()
+      .split("\n")
+      .filter((line) => !line.startsWith("wake "));
+    assert.deepEqual(lines, [
+      "sleep 1",
+      "pi 1",
+      "pi 2",
+      "sleep 40",
+      "pi 3",
+      "sleep 80",
+      "pi 4",
+      "sleep 160",
+      "pi 5",
+      "sleep 320",
+      "pi 6",
+    ]);
+    assert.equal(result.stdout.split("\n").filter((line) => line.startsWith("RETRY:")).length, 1);
+    assert.ok(result.stdout.includes("FAILED: launch error: exited 1 after 5 attempts"), result.stdout);
+    assert.ok(!result.stdout.includes(`FAILED: launch error: ${ENDED_WITHOUT_HANDOFF_REASON}`), result.stdout);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+/** The `pi` invocation lines from an event log. */
+function readPiLines(logText) {
+  return logText.split("\n").filter((line) => line.startsWith("pi "));
+}
+
+test("a wraparound attempt that exits non-zero after work began stays on its Provider", () => {
+  const { dir, log, env } = stubEnvironment({
+    logArgs: true,
+    piBody: `if [ "$n" -eq 1 ]; then
+  end=$(( $(date +%s) + 2 ))
+  while [ "$(date +%s)" -lt "$end" ]; do :; done
+  exit 0
+fi
+exit 1`,
+  });
+  try {
+    const result = runSlotWrapper("dev-flow", "55", "pointers", env, TWO_SLOTS, { workBegunSeconds: 2 });
+    assert.equal(result.status, 0, result.stderr);
+    const piLines = readPiLines(readFileSync(log, "utf8"));
+    assert.equal(piLines.length, RETRY_ATTEMPTS + 1, "the wraparound plus the five retry attempts");
+    assert.ok(piLines[1].includes(ENDED_WITHOUT_HANDOFF_NOTICE), piLines[1]);
+    assert.ok(piLines.every((line) => line.includes("openrouter/one")), "no step to the next slot");
+    assert.ok(!result.stdout.includes("before work began"), result.stdout);
+    assert.ok(result.stdout.includes("FAILED: launch error: exited 1 after 5 attempts"), result.stdout);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("after a slot step the next slot still gets its wraparound on exit 0 without a record", () => {
+  const { dir, log, env } = stubEnvironment({
+    logArgs: true,
+    piBody: `case "$*" in
+  *openrouter/one*)
+    if [ "$n" -eq 1 ]; then exit 0; fi
+    exit 1 ;;
+  *openrouter/two*)
+    if [ "$n" -eq 3 ]; then exit 0; fi
+    ${recordStageEndingShell()}
+    exit 0 ;;
+esac
+exit 1`,
+  });
+  try {
+    const result = runSlotWrapper("dev-flow", "55", "pointers", env, TWO_SLOTS, { workBegunSeconds: 60 });
+    assert.equal(result.status, 0, result.stderr);
+    const logText = readFileSync(log, "utf8");
+    const piLines = readPiLines(logText);
+    assert.equal(piLines.length, 4, "each of the two slots ran its attempt and its wraparound");
+    assert.ok(piLines[1].includes(ENDED_WITHOUT_HANDOFF_NOTICE), piLines[1]);
+    assert.ok(piLines[3].includes(ENDED_WITHOUT_HANDOFF_NOTICE), piLines[3]);
+    assert.equal(result.stdout.split("\n").filter((line) => line.startsWith("RETRY:")).length, 2);
+    assert.ok(!result.stdout.includes("FAILED: chain #55 dev-flow gave up"), result.stdout);
+    assert.ok(!result.stdout.includes("FAILED: launch error:"), result.stdout);
+    assert.ok(!logText.split("\n").some((line) => line.startsWith("wake ")));
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("after a non-zero retry a later attempt still gets its own wraparound", () => {
+  const { dir, log, env } = stubEnvironment({
+    logArgs: true,
+    piBody: `if [ "$n" -eq 1 ]; then exit 0; fi
+if [ "$n" -eq 2 ]; then exit 1; fi
+if [ "$n" -eq 3 ]; then exit 0; fi
+${recordStageEndingShell()}
+exit 0`,
+  });
+  const worktree = join(dir, "worktree");
+  mkdirSync(worktree, { recursive: true });
+  try {
+    const result = runWrapper("dev-flow", "55", "pointers", env, { workBegunSeconds: 0, worktree });
+    assert.equal(result.status, 0, result.stderr);
+    const logText = readFileSync(log, "utf8");
+    const piLines = readPiLines(logText);
+    assert.equal(piLines.length, 4, "the failed attempt, the retry, and the retry's wraparound");
+    assert.ok(piLines[1].includes(ENDED_WITHOUT_HANDOFF_NOTICE), piLines[1]);
+    assert.ok(!piLines[2].includes("Notice:"), piLines[2]);
+    assert.ok(piLines[3].includes(ENDED_WITHOUT_HANDOFF_NOTICE), piLines[3]);
+    assert.equal(result.stdout.split("\n").filter((line) => line.startsWith("RETRY:")).length, 2);
+    assert.ok(!result.stdout.includes("FAILED:"), result.stdout);
+    assert.ok(!logText.split("\n").some((line) => line.startsWith("wake ")));
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("a usage-limit wait relaunch gets its own wraparound on exit 0 without a record", () => {
+  const { dir, log, env } = stubEnvironment({
+    logArgs: true,
+    piBody: `if [ "$n" -eq 1 ]; then exit 0; fi
+if [ "$n" -eq 2 ]; then
+  echo "HTTP 429 rate limit exceeded"
+  exit 1
+fi
+if [ "$n" -eq 3 ]; then exit 0; fi
+${recordStageEndingShell()}
+exit 0`,
+  });
+  const worktree = join(dir, "worktree");
+  mkdirSync(worktree, { recursive: true });
+  try {
+    const result = runWrapper("dev-flow", "55", "pointers", env, { workBegunSeconds: 60, worktree });
+    assert.equal(result.status, 0, result.stderr);
+    const logText = readFileSync(log, "utf8");
+    const piLines = readPiLines(logText);
+    assert.equal(piLines.length, 4, "the attempt, its wraparound, the wait relaunch, and the relaunch's own wraparound");
+    assert.ok(piLines[1].includes(ENDED_WITHOUT_HANDOFF_NOTICE), piLines[1]);
+    assert.ok(!piLines[2].includes(ENDED_WITHOUT_HANDOFF_NOTICE), piLines[2]);
+    assert.ok(piLines[3].includes(ENDED_WITHOUT_HANDOFF_NOTICE), piLines[3]);
+    assert.ok(result.stdout.includes("WAITING: chain #55 dev-flow on openrouter usage limit until"));
+    assert.equal(result.stdout.split("\n").filter((line) => line.startsWith("RETRY:")).length, 2);
+    assert.ok(!result.stdout.includes("FAILED:"), result.stdout);
+    assert.ok(!logText.split("\n").some((line) => line.startsWith("wake ")));
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -3337,7 +4512,7 @@ function mockAgentApi({ sessionId = "sess-new", handlers = {} } = {}) {
 
 test("without CHAIN_NODE the wrapper runs its helpers on this Node binary", () => {
   const dir = mkdtempSync(join(tmpdir(), "launch-stage-node-default-"));
-  writeStub(dir, "pi", "#!/bin/sh\necho 'stage done'\nexit 0\n");
+  writeStub(dir, "pi", `#!/bin/sh\necho 'stage done'\n${recordStageEndingShell()}\nexit 0\n`);
   writeStub(dir, "sleep", "#!/bin/sh\nexit 0\n");
   const { CHAIN_NODE: _unset, ...inherited } = process.env;
   try {

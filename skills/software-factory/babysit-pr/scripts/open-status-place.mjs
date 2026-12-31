@@ -8,9 +8,10 @@
  * no places prints that command and where its stage logs live instead.
  */
 import { fileURLToPath } from "node:url";
-import { shellEnvironmentAssignments, shellQuote, specNumber, stageLabel } from "./chain-wrapper.mjs";
+import { shellEnvironmentAssignments, shellQuote, stageLabel } from "./chain-wrapper.mjs";
 import { chooseHost } from "./host-registry.mjs";
 import { runCli } from "./host-shared.mjs";
+import { specNumber } from "./spec-number.mjs";
 
 /** The one command that prints the status view once, runnable from the worktree. */
 export function buildStatusCommand({ spec, scriptPath = fileURLToPath(new URL("./status-view.mjs", import.meta.url)) }) {

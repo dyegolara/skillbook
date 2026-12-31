@@ -16,9 +16,9 @@ import {
   VERIFY_POLL_INTERVAL_MS,
   VERIFY_TIMEOUT_MS,
   missingProviderError,
-  specNumber,
   stageLabel,
 } from "./chain-wrapper.mjs";
+import { specNumber } from "./spec-number.mjs";
 
 const SHELL_BASES = new Set(["bash", "sh", "zsh"]);
 const AGENT_BINARIES = new Set(Object.values(AGENT_COMMANDS).map((row) => row.binary));
@@ -255,12 +255,36 @@ export async function confirmStarted({
   }
 }
 
-/** True when `text` carries the wrapper's printed FAILED marker, not a quoted echo. */
-export function hasFailedMarker(text, spec) {
-  const marker = new RegExp(`(^|[^'])FAILED: chain #${specNumber(spec)} `);
-  return String(text)
+function printedLines(text) {
+  return stripAnsi(text)
     .split(/\r?\n/)
-    .some((line) => marker.test(line));
+    .map((line) => line.replace(/^\r+/, ""));
+}
+
+function failedMarker(text, spec) {
+  const prefix = `FAILED: chain #${specNumber(spec)} `;
+  let found = false;
+  for (const candidate of printedLines(text)) {
+    if (!candidate.startsWith(prefix)) continue;
+    found = true;
+    const match = /^([\w-]+) gave up\b/.exec(candidate.slice(prefix.length));
+    if (match) return { stage: match[1] };
+  }
+  return found ? { stage: null } : null;
+}
+
+/**
+ * True when `text` carries the wrapper's printed FAILED marker, not a quoted,
+ * echoed or transcript copy: the marker opens the line after ANSI stripping,
+ * as the wrapper's `printf` puts it.
+ */
+export function hasFailedMarker(text, spec) {
+  return failedMarker(text, spec) !== null;
+}
+
+/** The stage named by a printed FAILED marker line for `spec`, or null. */
+export function printedFailedStage(text, spec) {
+  return failedMarker(text, spec)?.stage ?? null;
 }
 
 /**

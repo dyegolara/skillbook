@@ -263,6 +263,21 @@ stage launch uses the same command as every other launch, with no id flags;
 the multiplexer host resolves what it needs.
 _Avoid_: resume, decision form.
 
+**Stage ending**:
+The record `.scratch/software-factory/stage-ending-<spec>.json` in the
+shared worktree a launched stage leaves when it ends through a helper: it
+launched the next stage, paused the chain on the person, or was the last
+stage and declared done through `stage-done.mjs`. The retry wrapper takes an
+attempt that exits 0 as a success only with this record (ADR-0033).
+_Avoid_: done flag, success marker.
+
+**Ended without a handoff**:
+An attempt that exits 0 and left no stage ending. The wrapper runs the stage
+once more with a fixed notice; a second one gives up with the `FAILED`
+marker whose reason is `ended without a handoff`, the stalled marker reason
+`ended-without-handoff`, and the wake (ADR-0033).
+_Avoid_: silent stop, empty run.
+
 **Wake**:
 A notice the retry wrapper actuates when a stage gives up: it opens on the
 Agent of the Provider slot the stage was on, carrying that stage's exact
