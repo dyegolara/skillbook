@@ -1,5 +1,23 @@
 # Changelog
 
+## 3.8.1
+
+- **Ponytail fixed-path fallback** (#468, #469): `dev-flow`, the
+  `implement-spec` launch prompts and the `babysit-pr` launch prompt read
+  `PONYTAIL_SKILL_PATH` when it names a readable file, else
+  `/opt/ponytail/.claude/skills/ponytail/SKILL.md` when that is a readable
+  file, and follow the skill at level `full`. When neither is readable they
+  continue without ponytail and say so in the stage report. On a miss, the
+  stage adds one comment to the spec issue whose first line is
+  `Ponytail was not loaded in <stage>` followed by the paths it tried; a
+  repeated run of the same stage adds no second comment. No contract change.
+- **Ponytail miss in the pull request** (#468, #470, #471): `create-pr` reads
+  the spec issue comments for those miss comments and names the stages that
+  ran without ponytail in the pull request body; with no miss the body says
+  nothing about it. The pack verifier requires the fixed fallback path, the
+  miss comment and the `create-pr` report, and still refuses ponytail in the
+  stages where it is off.
+
 ## 3.8.0
 
 - **Stage ending record and one wraparound retry** (#493): a launched stage

@@ -439,7 +439,10 @@ const SKILL_LAUNCHES = {
 };
 
 const IMPLEMENT_SPEC_PONYTAIL_LAUNCH =
-  " Read PONYTAIL_SKILL_PATH when it points at a file and follow that skill at level full for the whole stage; when unset or not a file, continue without ponytail and say in the report that ponytail was not loaded; the stage must not fail for that reason. Pass the same instruction to every implementer sub-agent you start.";
+  " Read PONYTAIL_SKILL_PATH when it names a readable file, else /opt/ponytail/.claude/skills/ponytail/SKILL.md when that is a readable file, and follow that skill at level full for the whole stage; when neither is a readable file, continue without ponytail and say in the report that ponytail was not loaded; the stage must not fail for that reason. On a miss, add exactly one comment to the spec issue whose first line is Ponytail was not loaded in <stage> (Ponytail was not loaded in implement-spec), followed by the paths it tried; a repeated run of the same stage adds no second comment, and the stage report keeps the ponytail line. Pass the same instruction to every implementer sub-agent you start.";
+
+const IMPLEMENT_SPEC_FOREGROUND_LAUNCH =
+  " Run sub-agents in the foreground; the coordinator does not end its turn while a sub-agent is running.";
 
 const IMPLEMENT_SPEC_ENDINGS_LAUNCH =
   " End the stage only by launching the next stage through the pack helper, by opening the decision-forcing pause on the person, or, for the last stage only, by declaring done through the stage-done command (skills/software-factory/scripts/stage-done.mjs). A question in the final message is not an ending. Never end the turn while a sub-agent is running.";
@@ -523,9 +526,16 @@ function reviewConvergenceProse(name) {
 function ponytailProse(name) {
   if (name === "dev-flow") {
     return [
-      "**Ponytail**: Read `PONYTAIL_SKILL_PATH` and follow that skill at level `full` for the whole stage.",
-      "When the variable is unset or the path is not a file, continue without ponytail and say in the report that ponytail was not loaded;",
-      "the stage must not fail for that reason.",
+      "**Ponytail**: Read `PONYTAIL_SKILL_PATH` when it names a readable file, else",
+      "`/opt/ponytail/.claude/skills/ponytail/SKILL.md` when that is a readable file,",
+      "and follow that skill at level `full` for the whole stage. When neither is a",
+      "readable file, continue without ponytail and say in the report that ponytail",
+      "was not loaded; the stage must not fail for that reason. On a miss, add",
+      "exactly one comment to the spec issue whose first line is",
+      "`Ponytail was not loaded in <stage>` (for this stage,",
+      "`Ponytail was not loaded in dev-flow`), followed by the paths it tried; a",
+      "repeated run of the same stage adds no second comment, and the stage report",
+      "keeps the ponytail line.",
       "",
     ].join(" ");
   }
@@ -535,7 +545,10 @@ function ponytailProse(name) {
   if (name === "code-review-loop") {
     return `${reviewReuseProse(name)}${reviewConvergenceProse(name)}**Ponytail**: Ponytail is not used in this stage or in its Standards and Spec axis sub-agents.\n\n`;
   }
-  if (name === "create-pr" || name === "babysit-pr") {
+  if (name === "create-pr") {
+    return "**Ponytail**: This stage does not load ponytail. Read the spec issue comments for ponytail miss comments whose fixed first line is `Ponytail was not loaded in <stage>`; when one or more misses exist, name those stages in the body. With no miss comment, the body says nothing about ponytail.\n\n";
+  }
+  if (name === "babysit-pr") {
     return "**Ponytail**: This stage does not load ponytail.\n\n";
   }
   return "";
@@ -667,13 +680,15 @@ function defaultSkillBody(name, { includeGrillRoute = true } = {}) {
           .map((stage) => {
             const ponytailLaunch =
               stage === "implement-spec" ? IMPLEMENT_SPEC_PONYTAIL_LAUNCH : "";
+            const foregroundLaunch =
+              stage === "implement-spec" ? IMPLEMENT_SPEC_FOREGROUND_LAUNCH : "";
             const endingsLaunch =
               stage === "implement-spec" ? IMPLEMENT_SPEC_ENDINGS_LAUNCH : "";
             return [
               `Launch ${stage}:`,
               "",
               "```bash",
-              `node "<skill-dir>/scripts/launch-stage.mjs" ${stage} <spec> 'Run the ${stage} skill: read ${stage}/SKILL.md and follow it.${ponytailLaunch}${endingsLaunch}'`,
+              `node "<skill-dir>/scripts/launch-stage.mjs" ${stage} <spec> 'Run the ${stage} skill: read ${stage}/SKILL.md and follow it.${ponytailLaunch}${foregroundLaunch}${endingsLaunch}'`,
               "```",
               "",
             ].join("\n");
@@ -1004,6 +1019,22 @@ test("rejects an Endings section that omits the question rule", () => {
     ),
     problems.join("\n")
   );
+});
+
+test("rejects implement-spec launch prompts that omit the foreground sub-agent rules", () => {
+  for (const name of ["dev-flow", "babysit-pr"]) {
+    const body = defaultSkillBody(name).replace(IMPLEMENT_SPEC_FOREGROUND_LAUNCH, "");
+    assert.notEqual(body, defaultSkillBody(name), "the fixture must remove the foreground rules");
+    const problems = verify(makeRepo({ skillOverrides: { [name]: { body } } }));
+    assert.ok(
+      problems.some((problem) =>
+        problem.includes(
+          `skills/software-factory/${name}/SKILL.md: implement-spec launch prompt omits foreground phrase`
+        )
+      ),
+      `${name}: ${problems.join("\n")}`
+    );
+  }
 });
 
 test("rejects implement-spec launch prompts that omit the endings rules", () => {
@@ -1785,7 +1816,7 @@ test("accepts the three-position launch form", () => {
             "Launch the next stage:",
             "",
             "```bash",
-            `node "<skill-dir>/scripts/launch-stage.mjs" implement-spec <spec> 'Run the implement-spec skill.${IMPLEMENT_SPEC_PONYTAIL_LAUNCH}${IMPLEMENT_SPEC_ENDINGS_LAUNCH}'`,
+            `node "<skill-dir>/scripts/launch-stage.mjs" implement-spec <spec> 'Run the implement-spec skill.${IMPLEMENT_SPEC_PONYTAIL_LAUNCH}${IMPLEMENT_SPEC_FOREGROUND_LAUNCH}${IMPLEMENT_SPEC_ENDINGS_LAUNCH}'`,
             "```",
             "",
           ].join("\n"),
@@ -1812,7 +1843,7 @@ test("accepts the three-position form followed by id flags", () => {
             "Launch implement-spec:",
             "",
             "```bash",
-            `node "<skill-dir>/scripts/launch-stage.mjs" implement-spec <spec> 'Run the implement-spec skill.${IMPLEMENT_SPEC_PONYTAIL_LAUNCH}${IMPLEMENT_SPEC_ENDINGS_LAUNCH}'`,
+            `node "<skill-dir>/scripts/launch-stage.mjs" implement-spec <spec> 'Run the implement-spec skill.${IMPLEMENT_SPEC_PONYTAIL_LAUNCH}${IMPLEMENT_SPEC_FOREGROUND_LAUNCH}${IMPLEMENT_SPEC_ENDINGS_LAUNCH}'`,
             "```",
             "",
           ].join("\n"),
@@ -1853,7 +1884,7 @@ test("accepts a mid-chain launch in grill-with-spec without the id flags", () =>
     "Re-entry resumes without the bootstrap flags:",
     "",
     "```bash",
-    `node "<skill-dir>/scripts/launch-stage.mjs" implement-spec <spec> 'Run the implement-spec skill.${IMPLEMENT_SPEC_PONYTAIL_LAUNCH}${IMPLEMENT_SPEC_ENDINGS_LAUNCH}'`,
+    `node "<skill-dir>/scripts/launch-stage.mjs" implement-spec <spec> 'Run the implement-spec skill.${IMPLEMENT_SPEC_PONYTAIL_LAUNCH}${IMPLEMENT_SPEC_FOREGROUND_LAUNCH}${IMPLEMENT_SPEC_ENDINGS_LAUNCH}'`,
     "```",
     "",
   ].join("\n");
@@ -1930,7 +1961,7 @@ test("ignores a prose mention of the helper", () => {
             "The launch-stage.mjs helper takes the stage, the spec and the pointers.",
             "",
             "```bash",
-            `node "<skill-dir>/scripts/launch-stage.mjs" implement-spec <spec> 'Run the implement-spec skill.${IMPLEMENT_SPEC_PONYTAIL_LAUNCH}${IMPLEMENT_SPEC_ENDINGS_LAUNCH}'`,
+            `node "<skill-dir>/scripts/launch-stage.mjs" implement-spec <spec> 'Run the implement-spec skill.${IMPLEMENT_SPEC_PONYTAIL_LAUNCH}${IMPLEMENT_SPEC_FOREGROUND_LAUNCH}${IMPLEMENT_SPEC_ENDINGS_LAUNCH}'`,
             "```",
             "",
           ].join("\n"),
@@ -1981,7 +2012,7 @@ test("accepts a pinned sub-agent spawn that is not a stage launch", () => {
             "Launch implement-spec through the pack helper:",
             "",
             "```bash",
-            `node "<skill-dir>/scripts/launch-stage.mjs" implement-spec <spec> 'Run the implement-spec skill.${IMPLEMENT_SPEC_PONYTAIL_LAUNCH}${IMPLEMENT_SPEC_ENDINGS_LAUNCH}'`,
+            `node "<skill-dir>/scripts/launch-stage.mjs" implement-spec <spec> 'Run the implement-spec skill.${IMPLEMENT_SPEC_PONYTAIL_LAUNCH}${IMPLEMENT_SPEC_FOREGROUND_LAUNCH}${IMPLEMENT_SPEC_ENDINGS_LAUNCH}'`,
             "```",
             "",
           ].join("\n"),
@@ -2190,7 +2221,7 @@ test("accepts the real pack's ponytail prose in stage instructions", () => {
 
 test("rejects implement-spec launch prompts that use the short ponytail miss wording", () => {
   const shortLaunch =
-    " Read PONYTAIL_SKILL_PATH when it points at a file and follow that skill at level full for the whole stage; when unset or not a file, continue and say ponytail was not loaded. Pass the same instruction to every implementer sub-agent you start.";
+    " Read PONYTAIL_SKILL_PATH and follow that skill at level full for the whole stage; when the path is missing, continue and say ponytail was not loaded. Pass the same instruction to every implementer sub-agent you start.";
   const problems = verify(
     makeRepo({
       skillOverrides: {
@@ -2205,6 +2236,66 @@ test("rejects implement-spec launch prompts that use the short ponytail miss wor
       problem.includes("dev-flow/SKILL.md: implement-spec launch prompt omits ponytail phrase")
     )
   );
+});
+
+test("rejects implement-spec launch prompts that omit the fixed ponytail path", () => {
+  const withoutFixedPath = IMPLEMENT_SPEC_PONYTAIL_LAUNCH.replace(
+    "else /opt/ponytail/.claude/skills/ponytail/SKILL.md when that is a readable file, ",
+    ""
+  );
+  assert.notEqual(withoutFixedPath, IMPLEMENT_SPEC_PONYTAIL_LAUNCH);
+  for (const skill of ["dev-flow", "babysit-pr"]) {
+    const problems = verify(
+      makeRepo({
+        skillOverrides: {
+          [skill]: {
+            body: defaultSkillBody(skill).replace(
+              IMPLEMENT_SPEC_PONYTAIL_LAUNCH,
+              withoutFixedPath
+            ),
+          },
+        },
+      })
+    );
+    assert.ok(
+      problems.some(
+        (problem) =>
+          problem ===
+          `skills/software-factory/${skill}/SKILL.md: implement-spec launch prompt omits ponytail phrase "/opt/ponytail/.claude/skills/ponytail/SKILL.md"`
+      ),
+      problems.join("\n")
+    );
+  }
+});
+
+test("rejects implement-spec launch prompts that omit the ponytail miss comment", () => {
+  const withoutMissComment = IMPLEMENT_SPEC_PONYTAIL_LAUNCH.replace(
+    / On a miss,[\s\S]*?keeps the ponytail line\./,
+    ""
+  );
+  assert.notEqual(withoutMissComment, IMPLEMENT_SPEC_PONYTAIL_LAUNCH);
+  for (const skill of ["dev-flow", "babysit-pr"]) {
+    const problems = verify(
+      makeRepo({
+        skillOverrides: {
+          [skill]: {
+            body: defaultSkillBody(skill).replace(
+              IMPLEMENT_SPEC_PONYTAIL_LAUNCH,
+              withoutMissComment
+            ),
+          },
+        },
+      })
+    );
+    assert.ok(
+      problems.some(
+        (problem) =>
+          problem ===
+          `skills/software-factory/${skill}/SKILL.md: implement-spec launch prompt omits ponytail phrase "Ponytail was not loaded in <stage>"`
+      ),
+      problems.join("\n")
+    );
+  }
 });
 
 test("rejects untangle-with-spec that drops how to find and handle an open Untangle map", () => {
@@ -2337,6 +2428,111 @@ test("rejects dev-flow that omits ponytail stage prose", () => {
     problems.some((problem) =>
       problem.includes("dev-flow/SKILL.md: ponytail prose omits")
     )
+  );
+});
+
+test("rejects dev-flow stage prose that omits the fixed ponytail path", () => {
+  const body = defaultSkillBody("dev-flow").replace(
+    "/opt/ponytail/.claude/skills/ponytail/SKILL.md",
+    "/another/path/SKILL.md"
+  );
+  const problems = verify(makeRepo({ skillOverrides: { "dev-flow": { body } } }));
+  assert.ok(
+    problems.some(
+      (problem) =>
+        problem ===
+        'skills/software-factory/dev-flow/SKILL.md: ponytail prose omits "/opt/ponytail/.claude/skills/ponytail/SKILL.md"'
+    ),
+    problems.join("\n")
+  );
+});
+
+test("rejects dev-flow stage prose that omits the ponytail miss comment", () => {
+  const body = defaultSkillBody("dev-flow").replace(
+    /^\*\*Ponytail\*\*:[\s\S]*?keeps the ponytail line\./,
+    "**Ponytail**: Read `PONYTAIL_SKILL_PATH` when it names a readable file, else `/opt/ponytail/.claude/skills/ponytail/SKILL.md` when that is a readable file, and follow that skill at level `full` for the whole stage. When neither is a readable file, continue without ponytail and say in the report that ponytail was not loaded; the stage must not fail for that reason."
+  );
+  const problems = verify(makeRepo({ skillOverrides: { "dev-flow": { body } } }));
+  assert.ok(
+    problems.some(
+      (problem) =>
+        problem ===
+        'skills/software-factory/dev-flow/SKILL.md: ponytail prose omits "Ponytail was not loaded in <stage>"'
+    ),
+    problems.join("\n")
+  );
+});
+
+test("rejects create-pr that does not report ponytail misses", () => {
+  const missReport =
+    " Read the spec issue comments for ponytail miss comments whose fixed first line is `Ponytail was not loaded in <stage>`; when one or more misses exist, name those stages in the body. With no miss comment, the body says nothing about ponytail.";
+  const body = defaultSkillBody("create-pr").replace(missReport, "");
+  assert.notEqual(body, defaultSkillBody("create-pr"));
+  const problems = verify(makeRepo({ skillOverrides: { "create-pr": { body } } }));
+  assert.ok(
+    problems.some(
+      (problem) =>
+        problem ===
+        'skills/software-factory/create-pr/SKILL.md: ponytail prose omits "Ponytail was not loaded in <stage>"'
+    ),
+    problems.join("\n")
+  );
+});
+
+test("rejects create-pr that references the fixed ponytail path", () => {
+  const body = defaultSkillBody("create-pr").replace(
+    "This stage does not load ponytail.",
+    "This stage does not load ponytail. Read /opt/ponytail/.claude/skills/ponytail/SKILL.md and follow ponytail."
+  );
+  assert.notEqual(body, defaultSkillBody("create-pr"));
+  const problems = verify(makeRepo({ skillOverrides: { "create-pr": { body } } }));
+  assert.ok(
+    problems.some(
+      (problem) =>
+        problem ===
+        "skills/software-factory/create-pr/SKILL.md: must not load ponytail (references /opt/ponytail/.claude/skills/ponytail/SKILL.md)"
+    ),
+    problems.join("\n")
+  );
+});
+
+test("rejects create-pr that references PONYTAIL_SKILL_PATH", () => {
+  const body = defaultSkillBody("create-pr").replace(
+    "This stage does not load ponytail.",
+    "This stage does not load ponytail. Read PONYTAIL_SKILL_PATH when it names a file."
+  );
+  assert.notEqual(body, defaultSkillBody("create-pr"));
+  const problems = verify(makeRepo({ skillOverrides: { "create-pr": { body } } }));
+  assert.ok(
+    problems.some(
+      (problem) =>
+        problem ===
+        "skills/software-factory/create-pr/SKILL.md: must not load ponytail (references PONYTAIL_SKILL_PATH)"
+    ),
+    problems.join("\n")
+  );
+});
+
+test("rejects untangle-with-spec that references the fixed ponytail path", () => {
+  const problems = verify(
+    makeRepo({
+      skillOverrides: {
+        "untangle-with-spec": {
+          body: defaultSkillBody("untangle-with-spec").replace(
+            "**Ponytail**: Ponytail is not used in this stage.",
+            "**Ponytail**: Read /opt/ponytail/.claude/skills/ponytail/SKILL.md and follow ponytail."
+          ),
+        },
+      },
+    })
+  );
+  assert.ok(
+    problems.some(
+      (problem) =>
+        problem ===
+        "skills/software-factory/untangle-with-spec/SKILL.md: must not load ponytail (references /opt/ponytail/.claude/skills/ponytail/SKILL.md)"
+    ),
+    problems.join("\n")
   );
 });
 

@@ -67,12 +67,14 @@
  *      neighbor has nothing attached — in any spelling, while the stages' own
  *      prescriptive negations stay allowed — or naming the new place as a
  *      session, terminal, or tab;
- *  13. ponytail (spec #347): dev-flow loads PONYTAIL_SKILL_PATH at level full;
- *      implement-spec launch prompts in dev-flow and babysit-pr carry the same
- *      instruction and delegate it to implementer sub-agents; grill-with-spec
- *      and code-review-loop state ponytail is off (axis sub-agents included);
- *      create-pr and babysit-pr do not load it; no ponytail field in
- *      env-defaults.mjs or the dev-env contract artifact.
+ *  13. ponytail (spec #347, #468): dev-flow and implement-spec launch prompts
+ *      in dev-flow and babysit-pr load PONYTAIL_SKILL_PATH or the fixed image
+ *      path at level full, delegate to implementer sub-agents, and require the
+ *      fixed miss comment with no repeat; create-pr reports misses in the PR
+ *      body; grill-with-spec, untangle-with-spec and code-review-loop state
+ *      ponytail is off (axis sub-agents included); create-pr and babysit-pr do
+ *      not load it; no ponytail field in env-defaults.mjs or the dev-env
+ *      contract artifact.
  *  14. shortcut debt (spec #348): create-pr lists branch-added `shortcut:`
  *      comments through list-shortcuts.mjs in a Deliberate shortcuts PR-body
  *      section; code-review-loop treats them as accepted debt unless they
@@ -112,7 +114,8 @@
  *      stage through the pack helper, open the decision-forcing pause on the
  *      person, or last stage only declare done through the stage-done command
  *      — with the question and sub-agent rules; every implement-spec launch
- *      prompt carries the same endings rules; and the last stage (babysit-pr)
+ *      prompt carries the same endings rules and foreground sub-agent rule;
+ *      and the last stage (babysit-pr)
  *      calls stage-done.mjs. The interactive entry stages (grill-with-spec,
  *      untangle-with-spec) stay outside this contract.
  */
@@ -202,6 +205,8 @@ const HANDOFF_RULES_SKILLS = LAUNCHED_STAGE_SKILLS;
 const LAST_STAGE_SKILL = "babysit-pr";
 const STAGE_DONE_FILE = "skills/software-factory/scripts/stage-done.mjs";
 const ENDINGS_HEADING = "Endings";
+const FOREGROUND_PROMPT_PHRASE =
+  "Run sub-agents in the foreground; the coordinator does not end its turn while a sub-agent is running";
 // The Endings rules, in the exact phrasing each surface uses: the stage skill
 // section and the implement-spec launch prompt.
 const ENDINGS_RULES = [
@@ -1229,12 +1234,20 @@ function checkRunningConversationFlow(problems, packDir) {
   }
 }
 
+const PONYTAIL_FIXED_PATH = "/opt/ponytail/.claude/skills/ponytail/SKILL.md";
+const PONYTAIL_MISS_LINE = "Ponytail was not loaded in <stage>";
+const PONYTAIL_REPEAT_RULE = "repeated run of the same stage adds no second comment";
+
 const PONYTAIL_DEV_FLOW_REQUIRED = [
   "PONYTAIL_SKILL_PATH",
+  PONYTAIL_FIXED_PATH,
   "level `full`",
   "whole stage",
   "ponytail was not loaded",
   "must not fail",
+  PONYTAIL_MISS_LINE,
+  "paths it tried",
+  PONYTAIL_REPEAT_RULE,
 ];
 
 const PONYTAIL_OFF_STAGE_REQUIRED = {
@@ -1248,14 +1261,25 @@ const PONYTAIL_OFF_STAGE_REQUIRED = {
 
 const PONYTAIL_NO_LOAD_PHRASE = "does not load ponytail";
 
+const PONYTAIL_CREATE_PR_REQUIRED = [
+  PONYTAIL_MISS_LINE,
+  "spec issue comments",
+  "name those stages in the body",
+  "With no miss comment, the body says nothing about ponytail",
+];
+
 const PONYTAIL_IMPLEMENT_SPEC_LAUNCH_SKILLS = ["dev-flow", "babysit-pr"];
 
 const PONYTAIL_LAUNCH_PROMPT_REQUIRED = [
   "PONYTAIL_SKILL_PATH",
+  PONYTAIL_FIXED_PATH,
   "level full",
   "in the report that ponytail was not loaded",
   "must not fail",
   "every implementer sub-agent",
+  PONYTAIL_MISS_LINE,
+  "paths it tried",
+  PONYTAIL_REPEAT_RULE,
 ];
 
 const PONYTAIL_OFF_SKILLS = ["grill-with-spec", "untangle-with-spec", "code-review-loop"];
@@ -1464,7 +1488,9 @@ function checkPonytailProse(problems, packDir, repoRoot) {
   const devFlowFile = join(packDir, "dev-flow", "SKILL.md");
   if (existsSync(devFlowFile)) {
     const text = readFileSync(devFlowFile, "utf8");
-    const normalized = text.replace(/\s+/g, " ");
+    // The stage prose carries its own ponytail block; the launch prompt has
+    // the same phrases, so check the prose without the prompt.
+    const normalized = textWithoutImplementSpecLaunchPrompts(text).replace(/\s+/g, " ");
     for (const phrase of PONYTAIL_DEV_FLOW_REQUIRED) {
       if (!normalized.includes(phrase.replace(/\s+/g, " "))) {
         problems.push(`${devFlowLabel}: ponytail prose omits "${phrase}"`);
@@ -1497,8 +1523,12 @@ function checkPonytailProse(problems, packDir, repoRoot) {
         problems.push(`${label}: ponytail prose omits "${phrase}"`);
       }
     }
-    if (textWithoutImplementSpecLaunchPrompts(text).includes("PONYTAIL_SKILL_PATH")) {
+    const offStageText = textWithoutImplementSpecLaunchPrompts(text);
+    if (offStageText.includes("PONYTAIL_SKILL_PATH")) {
       problems.push(`${label}: must not load ponytail (references PONYTAIL_SKILL_PATH)`);
+    }
+    if (offStageText.includes(PONYTAIL_FIXED_PATH)) {
+      problems.push(`${label}: must not load ponytail (references ${PONYTAIL_FIXED_PATH})`);
     }
   }
 
@@ -1509,6 +1539,21 @@ function checkPonytailProse(problems, packDir, repoRoot) {
     const text = readFileSync(file, "utf8");
     if (!text.includes(PONYTAIL_NO_LOAD_PHRASE)) {
       problems.push(`${label}: ponytail prose omits "${PONYTAIL_NO_LOAD_PHRASE}"`);
+    }
+    const offStageText = textWithoutImplementSpecLaunchPrompts(text);
+    if (offStageText.includes("PONYTAIL_SKILL_PATH")) {
+      problems.push(`${label}: must not load ponytail (references PONYTAIL_SKILL_PATH)`);
+    }
+    if (offStageText.includes(PONYTAIL_FIXED_PATH)) {
+      problems.push(`${label}: must not load ponytail (references ${PONYTAIL_FIXED_PATH})`);
+    }
+    if (skill === "create-pr") {
+      const normalized = text.replace(/\s+/g, " ");
+      for (const phrase of PONYTAIL_CREATE_PR_REQUIRED) {
+        if (!normalized.includes(phrase.replace(/\s+/g, " "))) {
+          problems.push(`${label}: ponytail prose omits "${phrase}"`);
+        }
+      }
     }
   }
 
@@ -1988,6 +2033,11 @@ function checkImplementSpecEndings(problems, packDir) {
     if (!existsSync(file)) continue;
     for (const prompt of implementSpecLaunchPrompts(readFileSync(file, "utf8"))) {
       const normalized = prompt.replace(/\s+/g, " ");
+      if (!normalized.includes(FOREGROUND_PROMPT_PHRASE)) {
+        problems.push(
+          `${label}: implement-spec launch prompt omits foreground phrase "${FOREGROUND_PROMPT_PHRASE}"`
+        );
+      }
       for (const phrase of missingEndingRules(normalized, "prompt")) {
         problems.push(`${label}: implement-spec launch prompt omits endings phrase "${phrase}"`);
       }

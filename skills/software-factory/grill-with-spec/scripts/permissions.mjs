@@ -17,7 +17,10 @@ const READ_INSTALLED = (skills) =>
     "Read(~/.claude/skills/**)",
     "Read(~/.agents/skills/**)",
   ]);
-const READ_PONYTAIL = item("the file named by PONYTAIL_SKILL_PATH when set", ["Read(**)"]);
+const READ_PONYTAIL = item(
+  "the file named by PONYTAIL_SKILL_PATH when it names a readable file, else /opt/ponytail/.claude/skills/ponytail/SKILL.md when that is a readable file",
+  ["Read(**)"]
+);
 const NODE_HELPERS = (...scripts) =>
   item(`node <skill-dir>/scripts/${scripts.join(", ")}`, ["Bash(node:*)"]);
 const SKILL_CALLS = (skills) => item(`the Skill tool: ${skills}`);
@@ -33,6 +36,10 @@ const GH_ISSUE_WRITE = item(
 const GH_ISSUE_READ = item(
   "gh issue view / gh api (read spec and tickets)",
   ["Bash(gh issue view:*)", "Bash(gh api:*)"]
+);
+const GH_ISSUE_COMMENT = item(
+  "gh issue comment (the ponytail miss comment on the spec issue)",
+  ["Bash(gh issue comment:*)"]
 );
 const GH_ISSUE_CREATE = item(
   "gh issue create / gh issue view / gh label",
@@ -121,6 +128,7 @@ export const STAGE_PERMISSIONS = Object.freeze({
       NODE_HELPERS("launch-stage.mjs", "preflight.mjs"),
       GIT_WRITE,
       GH_ISSUE_READ,
+      GH_ISSUE_COMMENT,
       item("gh pr create / gh pr view (draft PR after the first merge)", [
         "Bash(gh pr create:*)",
         "Bash(gh pr view:*)",
@@ -131,6 +139,7 @@ export const STAGE_PERMISSIONS = Object.freeze({
     writes: Object.freeze([
       WRITE_REPO,
       WRITE_SCRATCH,
+      item("the ponytail miss comment on the spec issue", ["Bash(gh issue comment:*)"]),
       item("GitHub draft PR after the first merge", ["Bash(gh pr create:*)", "Bash(gh api:*)"]),
     ]),
   }),
