@@ -13,7 +13,7 @@ import { openWakeSession } from "./open-wake-session.mjs";
 import { main as openStatusPlaceMain, openStatusPlace } from "./open-status-place.mjs";
 import { host as noneHost } from "./host-none.mjs";
 import { host as keplerHost } from "./host-kepler.mjs";
-import { preparePlaceName } from "./host-place.mjs";
+import { hasFailedMarker, preparePlaceName, printedFailedStage } from "./host-place.mjs";
 import { stalledMarkerPath } from "./stalled-marker.mjs";
 import { isolateEnv, ownTempRoot } from "../harness/isolated_env.mjs";
 import { writeFakeHc } from "../harness/fake-hc.mjs";
@@ -91,6 +91,28 @@ function labelValues(argv) {
   }
   return values;
 }
+
+test("failed markers match printed markers only, and a malformed line never names a stage", () => {
+  assert.equal(hasFailedMarker("\u001b[31mFAILED: chain #55 dev-flow gave up\u001b[0m\r\n", "55"), true);
+  assert.equal(hasFailedMarker("FAILED: chain #55 \n", "55"), true);
+  assert.equal(printedFailedStage("FAILED: chain #55 \n", "55"), null);
+  assert.equal(printedFailedStage("FAILED: chain #55 dev-flow gave up on provider 'x'\n", "55"), "dev-flow");
+  assert.equal(
+    printedFailedStage("FAILED: chain #55 ??? gave up\nFAILED: chain #55 dev-flow gave up\n", "55"),
+    "dev-flow"
+  );
+  for (const text of [
+    "echo 'FAILED: chain #55 dev-flow gave up'\n",
+    "The transcript quoted \"FAILED: chain #55 dev-flow gave up\"\n",
+    "  FAILED: chain #55 dev-flow gave up\n",
+  ]) {
+    assert.equal(hasFailedMarker(text, "55"), false, JSON.stringify(text));
+    assert.equal(printedFailedStage(text, "55"), null, JSON.stringify(text));
+  }
+  assert.equal(hasFailedMarker("FAILED: chain #56 dev-flow gave up\n", "55"), false);
+  assert.equal(hasFailedMarker("FAILED: chain #55 create-pr gave up\n", "55"), true);
+  assert.equal(printedFailedStage("FAILED: chain #55 create-pr gave up\n", "55"), "create-pr");
+});
 
 test("preparePlaceName returns the place name when no place holds it", async () => {
   const name = await preparePlaceName({

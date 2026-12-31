@@ -31,6 +31,8 @@ import {
   runLaunchFixture,
 } from "./harness/run_fixture.mjs";
 import { spawnGroup, startFakeKeplerApi } from "./harness/fake_kepler_api.mjs";
+import { STAGE_ENDING_ENV, hasStageEnding, readStageEnding } from "./scripts/stage-ending.mjs";
+import { stageEndingEnv } from "./harness/stage_ending_env.mjs";
 import { isolateEnv, killProcessesUnder, ownTempRoot, processesUnder, waitForProcessesUnder } from "./harness/isolated_env.mjs";
 import { stopTmuxServer } from "./harness/tmux-teardown.mjs";
 import { writeExitStub, writeStubGrok } from "./harness/stub-grok.mjs";
@@ -400,6 +402,42 @@ test("stub grok prints nothing, writes the handoff, and exits 0 on a wrapper lau
     assert.equal(run.stdout, "");
     assert.equal(run.stderr, "");
     assert.equal(readFileSync(handoff, "utf8"), "# stub agent handoff\n-p\nthe stage prompt\n");
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("stub grok writes the launched attempt's stage ending record unless suppressed", () => {
+  const root = mkdtempSync(join(tmpdir(), "skillbook-stub-ending-"));
+  try {
+    const worktree = join(root, "worktree");
+    mkdirSync(worktree, { recursive: true });
+    const grok = join(writeStubGrok(root), "grok");
+    const env = isolateEnv({
+      ...process.env,
+      ...stageEndingEnv({ worktree, spec: "55", stage: "dev-flow", attempt: "stub-attempt" }),
+    });
+    const run = spawnSync(grok, ["-p", "the stage prompt"], { env, encoding: "utf8", ...CHILD_LIMIT });
+    assert.equal(run.status, 0, run.stderr);
+    const record = readStageEnding(worktree, "55");
+    assert.equal(record.ending, "next-stage");
+    assert.equal(record.stage, "dev-flow");
+    assert.equal(record.attempt, "stub-attempt");
+    assert.equal(
+      hasStageEnding({ worktreePath: worktree, spec: "55", stage: "dev-flow", attempt: "stub-attempt" }),
+      true
+    );
+
+    const suppressed = spawnSync(grok, ["-p", "the stage prompt"], {
+      env: { ...env, STUB_AGENT_NO_STAGE_ENDING: "1", [STAGE_ENDING_ENV.attempt]: "no-ending" },
+      encoding: "utf8",
+      ...CHILD_LIMIT,
+    });
+    assert.equal(suppressed.status, 0, suppressed.stderr);
+    assert.equal(
+      hasStageEnding({ worktreePath: worktree, spec: "55", stage: "dev-flow", attempt: "no-ending" }),
+      false
+    );
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

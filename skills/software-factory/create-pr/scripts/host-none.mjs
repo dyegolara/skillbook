@@ -7,10 +7,11 @@
 import { spawn } from "node:child_process";
 import { mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, relative } from "node:path";
-import { agentEnvironment, specNumber } from "./chain-wrapper.mjs";
+import { agentEnvironment } from "./chain-wrapper.mjs";
 import { chainFilesDir, chainFilesRelPath } from "./chain-files.mjs";
-import { hasFailedMarker, stripAnsi } from "./host-place.mjs";
+import { hasFailedMarker, printedFailedStage, stripAnsi } from "./host-place.mjs";
 import { HOST_ENV_VAR, keepFinishedPlaceName, personPauseLines } from "./host-shared.mjs";
+import { specNumber } from "./spec-number.mjs";
 
 /**
  * Where none stage logs live: a stage-logs folder under the shared worktree's
@@ -37,8 +38,8 @@ function stageLabelFromLog(text, spec) {
   const clean = stripAnsi(text);
   const sentinel = new RegExp(`CHAIN-STAGE-START:\\s*chain #${spec}\\s+([\\w-]+)`).exec(clean);
   if (sentinel) return `chain #${spec}: ${sentinel[1]}`;
-  const marker = new RegExp(`FAILED: chain #${spec} ([\\w-]+) gave up`).exec(clean);
-  return marker ? `chain #${spec}: ${marker[1]}` : null;
+  const stage = printedFailedStage(text, spec);
+  return stage ? `chain #${spec}: ${stage}` : null;
 }
 
 /**

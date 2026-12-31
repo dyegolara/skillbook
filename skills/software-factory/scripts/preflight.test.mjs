@@ -432,6 +432,14 @@ test("permissions table and Claude Code settings are generated from the one sour
   assertNoAgentExecuted(fx);
 });
 
+test("babysit-pr's commands row includes the stage-done helper", () => {
+  const nodeHelpers = STAGE_PERMISSIONS.BABYSIT_PR.commands.find((entry) =>
+    entry.text.startsWith("node <skill-dir>/scripts/")
+  );
+  assert.ok(nodeHelpers, "BABYSIT_PR has a node helpers command");
+  assert.ok(nodeHelpers.text.split(", ").includes("stage-done.mjs"));
+});
+
 test("preflight ships byte-identically in every stage pack and runs from each", () => {
   const fx = makeFixture(test);
   const sharedPreflight = readFileSync(PREFLIGHT, "utf8");

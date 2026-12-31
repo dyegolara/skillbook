@@ -55,6 +55,10 @@ node "<skill-dir>/scripts/preflight.mjs" [spec]
 
 The long form — one section per environment, the pack install commands, the minimum variables and the permissions table — is the environment guide in the skillbook repo at `skills/software-factory/docs/environments.md`.
 
+## Endings
+
+A launched stage ends only by launching the next stage through the pack helper, by opening the decision-forcing pause on the person, or, for the last stage only, by declaring done through the stage-done command (`skills/software-factory/scripts/stage-done.mjs`). A question in the final message is not an ending. The stage never ends its turn while a sub-agent is running.
+
 ## Process
 
 1. Read the spec issue, its comments and the handoff doc. The doc points at
@@ -80,7 +84,7 @@ The long form — one section per environment, the pack install commands, the mi
 5. Launch implement-spec through the pack helper from the shared worktree:
 
    ```bash
-   node "<skill-dir>/scripts/launch-stage.mjs" implement-spec <spec> 'Run the implement-spec skill in this worktree for spec #<n>: read ~/.claude/skills/implement-spec/SKILL.md or ~/.agents/skills/implement-spec/SKILL.md and follow it. Do not call the Skill tool for implement-spec. Read PONYTAIL_SKILL_PATH when it names a readable file, else /opt/ponytail/.claude/skills/ponytail/SKILL.md when that is a readable file, and follow that skill at level full for the whole stage; when neither is a readable file, continue without ponytail and say in the report that ponytail was not loaded; the stage must not fail for that reason. On a miss, add exactly one comment to the spec issue whose first line is Ponytail was not loaded in <stage> (Ponytail was not loaded in implement-spec), followed by the paths it tried; a repeated run of the same stage adds no second comment, and the stage report keeps the ponytail line. Pass the same instruction to every implementer sub-agent you start. Read the handoff doc at <path> and the fix tickets published as sub-issues of the spec issue. Work the ticket frontier. When you commit, commit on the integration branch this conversation is already on, and do not stop to ask permission to commit. Run implement-spec through its complete process including its own inline review and the draft PR after the first merge. When it completes, call the Skill tool for handoff-step for code-review-loop, or read ~/.claude/skills/handoff/SKILL.md or ~/.agents/skills/handoff/SKILL.md on a harness with no Skill tool, then read ~/.claude/skills/code-review-loop/SKILL.md or ~/.agents/skills/code-review-loop/SKILL.md and launch code-review-loop as a new conversation per its chain rules.'
+   node "<skill-dir>/scripts/launch-stage.mjs" implement-spec <spec> 'Run the implement-spec skill in this worktree for spec #<n>: read ~/.claude/skills/implement-spec/SKILL.md or ~/.agents/skills/implement-spec/SKILL.md and follow it. Do not call the Skill tool for implement-spec. Read PONYTAIL_SKILL_PATH when it names a readable file, else /opt/ponytail/.claude/skills/ponytail/SKILL.md when that is a readable file, and follow that skill at level full for the whole stage; when neither is a readable file, continue without ponytail and say in the report that ponytail was not loaded; the stage must not fail for that reason. On a miss, add exactly one comment to the spec issue whose first line is Ponytail was not loaded in <stage> (Ponytail was not loaded in implement-spec), followed by the paths it tried; a repeated run of the same stage adds no second comment, and the stage report keeps the ponytail line. Pass the same instruction to every implementer sub-agent you start. Run sub-agents in the foreground; the coordinator does not end its turn while a sub-agent is running. End the stage only by launching the next stage through the pack helper, by opening the decision-forcing pause on the person, or, for the last stage only, by declaring done through the stage-done command (skills/software-factory/scripts/stage-done.mjs). A question in the final message is not an ending. Never end the turn while a sub-agent is running. Read the handoff doc at <path> and the fix tickets published as sub-issues of the spec issue. Work the ticket frontier. When you commit, commit on the integration branch this conversation is already on, and do not stop to ask permission to commit. Run implement-spec through its complete process including its own inline review and the draft PR after the first merge. When it completes, call the Skill tool for handoff-step for code-review-loop, or read ~/.claude/skills/handoff/SKILL.md or ~/.agents/skills/handoff/SKILL.md on a harness with no Skill tool, then read ~/.claude/skills/code-review-loop/SKILL.md or ~/.agents/skills/code-review-loop/SKILL.md and launch code-review-loop as a new conversation per its chain rules.'
    ```
 
 6. Report the ticket numbers and the launch line the helper printed, then stop.
@@ -153,9 +157,10 @@ The chain's rules apply at this stage and every later one:
   runs at its own default effort (ADR-0019). The `opencode` row has no effort
   flag either, but its emitted model id is a surface: the Effort rides
   `--model provider/model#variant` (ADR-0011).
-- Sub-agents run headless inside their stage's terminal, on the Agent of the
-  slot their stage launched with and carrying that slot's pin — one terminal
-  per stage, none per sub-agent.
+- Sub-agents run in the foreground inside their stage's terminal, on the Agent
+  of the slot their stage launched with and carrying that slot's pin — one
+  terminal per stage, none per sub-agent. The coordinator's turn does not end
+  while a sub-agent is running.
 - Every stage shares one git worktree.
 
 [ADR-0006](../../../docs/adr/0006-chain-skills-cross-model-handoffs.md) is the

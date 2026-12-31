@@ -2,11 +2,11 @@
 /**
  * stalled-marker.mjs — durable stall notice under .scratch/software-factory/
  */
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { pathToFileURL } from "node:url";
-import { specNumber } from "./chain-wrapper.mjs";
 import { chainFilesRelPath } from "./chain-files.mjs";
+import { parseFlag, runCli } from "./cli.mjs";
+import { specNumber } from "./spec-number.mjs";
 
 export function stalledMarkerRelPath(spec) {
   return chainFilesRelPath(`stalled-${specNumber(spec)}.json`);
@@ -33,12 +33,18 @@ export function writeStalledMarker({ worktreePath, spec, stage, reason, resumeCo
   return path;
 }
 
-function parseFlag(argv, name) {
-  const index = argv.indexOf(name);
-  if (index === -1) return undefined;
-  const value = argv[index + 1];
-  if (value === undefined || value.startsWith("--")) return "";
-  return value;
+/**
+ * The stage named by a spec's stalled marker when its reason matches, or null
+ * when the marker is absent, unreadable or names another reason.
+ */
+export function stalledMarkerStage({ worktreePath, spec, reason }) {
+  let marker;
+  try {
+    marker = JSON.parse(readFileSync(stalledMarkerPath(worktreePath, spec), "utf8"));
+  } catch {
+    return null;
+  }
+  return marker?.reason === reason && marker.stage ? marker.stage : null;
 }
 
 export function main(argv = process.argv.slice(2)) {
@@ -59,11 +65,4 @@ export function main(argv = process.argv.slice(2)) {
   process.stdout.write(`${path}\n`);
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  try {
-    main();
-  } catch (error) {
-    process.stderr.write(`${error.message}\n`);
-    process.exit(1);
-  }
-}
+runCli(import.meta.url, main);

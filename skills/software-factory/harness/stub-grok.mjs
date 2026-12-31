@@ -5,6 +5,11 @@
  * a heading, then what it was given (its arguments, or the ACP prompt's text),
  * so a test can see that a prompt reached the agent.
  *
+ * With STUB_AGENT_NO_STAGE_ENDING=1 it exits 0 without writing the stage
+ * ending record even when the wrapper's identity variables are present.
+ * STUB_AGENT_INVOCATION_LOG, when set, appends one JSON line per prompt with
+ * the stage, attempt and prompt so a test can observe every launch.
+ *
  * The stub has no file extension, so Node 18 loads it as CommonJS: it uses
  * `require`.
  *
@@ -16,6 +21,10 @@
  */
 import { chmodSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { STAGE_ENDING_ENV } from "../scripts/stage-ending.mjs";
+
+const STAGE_ENDING_CLI = fileURLToPath(new URL("../scripts/stage-ending.mjs", import.meta.url));
 
 /** Write an executable named `grok` that writes the handoff file and exits 0. */
 export function writeStubGrok(dir) {
@@ -25,9 +34,34 @@ export function writeStubGrok(dir) {
   writeFileSync(
     grok,
     `#!/usr/bin/env node
-const { writeFileSync } = require("node:fs");
+const { appendFileSync, writeFileSync } = require("node:fs");
+const { execFileSync } = require("node:child_process");
+const STAGE_ENDING_ENV = ${JSON.stringify(STAGE_ENDING_ENV)};
+const STAGE_ENDING_CLI = ${JSON.stringify(STAGE_ENDING_CLI)};
 const path = process.env.STUB_AGENT_HANDOFF_PATH;
-const handoff = (prompt) => path && writeFileSync(path, "# stub agent handoff\\n" + prompt + "\\n", "utf8");
+const invocationLog = process.env.STUB_AGENT_INVOCATION_LOG;
+const recordInvocation = (prompt) => {
+  if (!invocationLog) return;
+  appendFileSync(
+    invocationLog,
+    JSON.stringify({
+      stage: process.env[STAGE_ENDING_ENV.stage] ?? null,
+      attempt: process.env[STAGE_ENDING_ENV.attempt] ?? null,
+      prompt,
+    }) + "\\n",
+    "utf8"
+  );
+};
+const recordStageEnding = () => {
+  if (process.env.STUB_AGENT_NO_STAGE_ENDING === "1") return;
+  if (Object.values(STAGE_ENDING_ENV).some((name) => !process.env[name])) return;
+  execFileSync(process.execPath, [STAGE_ENDING_CLI, "write", "--ending", "next-stage"], { stdio: "ignore" });
+};
+const handoff = (prompt) => {
+  recordInvocation(prompt);
+  recordStageEnding();
+  if (path) writeFileSync(path, "# stub agent handoff\\n" + prompt + "\\n", "utf8");
+};
 if (process.argv[2] !== "agent" || process.argv[3] !== "stdio") {
   handoff(process.argv.slice(2).join("\\n"));
   process.exit(0);

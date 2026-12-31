@@ -108,6 +108,15 @@
  *      commands, the minimum variables, detection order, tmux session/attach
  *      names, the chain-files container note, and a permissions table and
  *      Claude Code settings block matching permissions.mjs's renderers.
+ *  19. stage endings (ADR-0033): every launched stage skill the pack owns
+ *      (dev-flow, code-review-loop, create-pr, babysit-pr) carries the same
+ *      short "## Endings" section naming the only endings — launch the next
+ *      stage through the pack helper, open the decision-forcing pause on the
+ *      person, or last stage only declare done through the stage-done command
+ *      — with the question and sub-agent rules; every implement-spec launch
+ *      prompt carries the same endings rules; and the last stage (babysit-pr)
+ *      calls stage-done.mjs. The interactive entry stages (grill-with-spec,
+ *      untangle-with-spec) stay outside this contract.
  */
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { dirname, join, relative, resolve } from "node:path";
@@ -151,7 +160,10 @@ const AGENT_COMMANDS_FILE = "skills/software-factory/scripts/agent-commands.mjs"
 export const PACKAGED_HELPERS = [
   "launch-stage.mjs",
   "chain-wrapper.mjs",
+  "chain-context.mjs",
   "chain-files.mjs",
+  "spec-number.mjs",
+  "cli.mjs",
   "host-registry.mjs",
   "host-place.mjs",
   "host-shared.mjs",
@@ -169,6 +181,8 @@ export const PACKAGED_HELPERS = [
   "agent-commands.mjs",
   "usage-limit.mjs",
   "stalled-marker.mjs",
+  "stage-ending.mjs",
+  "stage-done.mjs",
   "preflight.mjs",
   "permissions.mjs",
 ];
@@ -181,8 +195,40 @@ export const ENVIRONMENT_GUIDE_FILE = "skills/software-factory/docs/environments
 // expected pin-row set for both surfaces is this row plus the map.
 const GRILL_STAGE = { stage: "grill-with-spec", key: "GRILL" };
 const UNTANGLE_ENTRY_STAGE = { stage: "untangle-with-spec", key: "GRILL" };
+// The launched stage skills the pack owns, in chain order. The interactive
+// entry stages (grill-with-spec, untangle-with-spec) are not launched through
+// the wrapper and carry no Endings section.
+export const LAUNCHED_STAGE_SKILLS = ["dev-flow", "code-review-loop", "create-pr", "babysit-pr"];
 // The skills that close with the shared `## Handoff rules` block.
-const HANDOFF_RULES_SKILLS = ["dev-flow", "code-review-loop", "babysit-pr", "create-pr"];
+const HANDOFF_RULES_SKILLS = LAUNCHED_STAGE_SKILLS;
+const LAST_STAGE_SKILL = "babysit-pr";
+const STAGE_DONE_FILE = "skills/software-factory/scripts/stage-done.mjs";
+const ENDINGS_HEADING = "Endings";
+// The Endings rules, in the exact phrasing each surface uses: the stage skill
+// section and the implement-spec launch prompt.
+const ENDINGS_RULES = [
+  {
+    section: "launching the next stage through the pack helper",
+    prompt: "launching the next stage through the pack helper",
+  },
+  {
+    section: "opening the decision-forcing pause on the person",
+    prompt: "opening the decision-forcing pause on the person",
+  },
+  { section: "for the last stage only", prompt: "for the last stage only" },
+  {
+    section: "stage-done command (`skills/software-factory/scripts/stage-done.mjs`)",
+    prompt: "stage-done command (skills/software-factory/scripts/stage-done.mjs)",
+  },
+  {
+    section: "A question in the final message is not an ending",
+    prompt: "A question in the final message is not an ending",
+  },
+  {
+    section: "never ends its turn while a sub-agent is running",
+    prompt: "Never end the turn while a sub-agent is running",
+  },
+];
 // Stages that hand off to the next stage carry the running-conversation flow.
 const OPENING_NEXT_STAGE_SKILLS = [
   "grill-with-spec",
@@ -544,6 +590,9 @@ export function verifySoftwareFactoryPack(packDir) {
   checkMultiplexerNames(problems, packDir, repoRoot);
   checkWhereYouRun(problems, packDir);
   checkEnvironmentGuide(problems, repoRoot);
+  checkEndings(problems, packDir);
+  checkImplementSpecEndings(problems, packDir);
+  checkStageDoneCall(problems, packDir);
 
   if (!existsSync(join(packDir, "README.md"))) {
     problems.push(`${PACK_README_FILE}: missing`);
@@ -1918,56 +1967,101 @@ function checkMultiplexerNames(problems, packDir, repoRoot) {
   }
 }
 
-function whereYouRunSection(text) {
-  const lines = text.split("\n");
-  const start = lines.findIndex((line) => line.trim() === `## ${WHERE_YOU_RUN_HEADING}`);
-  if (start === -1) return null;
-  const section = [lines[start]];
-  for (let i = start + 1; i < lines.length; i += 1) {
-    if (/^#{1,2}\s/.test(lines[i])) break;
-    section.push(lines[i]);
-  }
-  return section.join("\n").replace(/\s+$/, "");
-}
-
-function checkWhereYouRun(problems, packDir) {
+function checkIdenticalSections(problems, packDir, skills, heading, requiredPhrases) {
   const sections = new Map();
-  for (const skill of CHAIN_SKILLS) {
-    const label = `skills/software-factory/${skill.name}/SKILL.md`;
-    const file = join(packDir, skill.name, "SKILL.md");
-    if (!existsSync(file)) continue;
-    const section = whereYouRunSection(readFileSync(file, "utf8"));
+  for (const skill of skills) {
+    const label = `skills/software-factory/${skill}/SKILL.md`;
+    const file = join(packDir, skill, "SKILL.md");
+    if (!existsSync(file)) continue; // the chain-skill check reports the missing file
+    const section = levelTwoSection(readFileSync(file, "utf8"), heading, {
+      includeHeading: true,
+    });
     if (section === null) {
-      problems.push(`${label}: missing the "## ${WHERE_YOU_RUN_HEADING}" section`);
+      problems.push(`${label}: missing the "## ${heading}" section`);
       continue;
     }
     sections.set(label, section);
     const normalized = section.replace(/\s+/g, " ");
-    for (const phrase of WHERE_YOU_RUN_REQUIRED) {
+    for (const phrase of requiredPhrases) {
       if (!normalized.includes(phrase.replace(/\s+/g, " "))) {
-        problems.push(`${label}: "## ${WHERE_YOU_RUN_HEADING}" section omits "${phrase}"`);
+        problems.push(`${label}: "## ${heading}" section omits "${phrase}"`);
       }
     }
   }
-  if (sections.size !== CHAIN_SKILLS.length) return;
+  if (sections.size !== skills.length) return;
   const [[firstLabel, firstSection], ...rest] = [...sections.entries()];
   for (const [label, section] of rest) {
     if (firstSection !== section) {
-      problems.push(`${firstLabel}: "## ${WHERE_YOU_RUN_HEADING}" section differs from ${label}`);
+      problems.push(`${firstLabel}: "## ${heading}" section differs from ${label}`);
     }
   }
 }
 
-function levelTwoSection(text, heading) {
+function checkWhereYouRun(problems, packDir) {
+  checkIdenticalSections(
+    problems,
+    packDir,
+    CHAIN_SKILLS.map((skill) => skill.name),
+    WHERE_YOU_RUN_HEADING,
+    WHERE_YOU_RUN_REQUIRED
+  );
+}
+
+function missingEndingRules(normalized, surface) {
+  return ENDINGS_RULES.map((rule) => rule[surface]).filter(
+    (phrase) => !normalized.includes(phrase.replace(/\s+/g, " "))
+  );
+}
+
+function checkEndings(problems, packDir) {
+  checkIdenticalSections(
+    problems,
+    packDir,
+    LAUNCHED_STAGE_SKILLS,
+    ENDINGS_HEADING,
+    ENDINGS_RULES.map((rule) => rule.section)
+  );
+}
+
+function checkImplementSpecEndings(problems, packDir) {
+  for (const skill of CHAIN_SKILLS) {
+    const label = `skills/software-factory/${skill.name}/SKILL.md`;
+    const file = join(packDir, skill.name, "SKILL.md");
+    if (!existsSync(file)) continue;
+    for (const prompt of implementSpecLaunchPrompts(readFileSync(file, "utf8"))) {
+      const normalized = prompt.replace(/\s+/g, " ");
+      for (const phrase of missingEndingRules(normalized, "prompt")) {
+        problems.push(`${label}: implement-spec launch prompt omits endings phrase "${phrase}"`);
+      }
+    }
+  }
+}
+
+function checkStageDoneCall(problems, packDir) {
+  const label = `skills/software-factory/${LAST_STAGE_SKILL}/SKILL.md`;
+  const file = join(packDir, LAST_STAGE_SKILL, "SKILL.md");
+  if (!existsSync(file)) return; // the chain-skill check reports the missing file
+  const text = readFileSync(file, "utf8");
+  const invocation =
+    /^\s*node\s+(?:"[^"]*\/scripts\/stage-done\.mjs"|'[^']*\/scripts\/stage-done\.mjs'|\S*\/scripts\/stage-done\.mjs)(?:\s|$)/;
+  const callsStageDone = fencedCodeBlocks(text)
+    .flatMap((block) => block.split("\n"))
+    .some((line) => invocation.test(line));
+  if (!callsStageDone) {
+    problems.push(
+      `${label}: last stage does not call the stage-done command (${STAGE_DONE_FILE})`
+    );
+  }
+}
+
+function levelTwoSection(text, heading, { includeHeading = false } = {}) {
   const lines = text.split("\n");
   const start = lines.findIndex((line) => line.trim() === `## ${heading}`);
   if (start === -1) return null;
-  const body = [];
-  for (let i = start + 1; i < lines.length; i += 1) {
-    if (/^#{1,2}\s/.test(lines[i])) break;
-    body.push(lines[i]);
-  }
-  return body.join("\n");
+  let end = start + 1;
+  while (end < lines.length && !/^#{1,2}\s/.test(lines[end])) end += 1;
+  const section = lines.slice(includeHeading ? start : start + 1, end).join("\n");
+  return includeHeading ? section.replace(/\s+$/, "") : section;
 }
 
 function checkEnvironmentGuide(problems, repoRoot) {
@@ -2056,7 +2150,13 @@ function checkHandoffRules(problems, packDir) {
   }
 }
 
-const MECHANISM_MODULES = ["launch-stage.mjs", "chain-wrapper.mjs", "host-kepler.mjs", "host-place.mjs"];
+const MECHANISM_MODULES = [
+  "launch-stage.mjs",
+  "chain-wrapper.mjs",
+  "chain-context.mjs",
+  "host-kepler.mjs",
+  "host-place.mjs",
+];
 const SIZED_MODULES = [
   ...MECHANISM_MODULES,
   "host-registry.mjs",

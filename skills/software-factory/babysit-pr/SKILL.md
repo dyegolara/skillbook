@@ -48,6 +48,10 @@ node "<skill-dir>/scripts/preflight.mjs" [spec]
 
 The long form — one section per environment, the pack install commands, the minimum variables and the permissions table — is the environment guide in the skillbook repo at `skills/software-factory/docs/environments.md`.
 
+## Endings
+
+A launched stage ends only by launching the next stage through the pack helper, by opening the decision-forcing pause on the person, or, for the last stage only, by declaring done through the stage-done command (`skills/software-factory/scripts/stage-done.mjs`). A question in the final message is not an ending. The stage never ends its turn while a sub-agent is running.
+
 ## Signals
 
 Read the signals only by running the pack script — never by eyeballing the PR
@@ -90,7 +94,7 @@ Always react through the chain, on the project's dev-server:
   for `handoff-step`, then launch implement-spec from the shared worktree:
 
   ```bash
-  node "<skill-dir>/scripts/launch-stage.mjs" implement-spec <spec> 'Run the implement-spec skill in this worktree for spec #<n>: read ~/.claude/skills/implement-spec/SKILL.md or ~/.agents/skills/implement-spec/SKILL.md and follow it. Do not call the Skill tool for implement-spec. Read PONYTAIL_SKILL_PATH when it names a readable file, else /opt/ponytail/.claude/skills/ponytail/SKILL.md when that is a readable file, and follow that skill at level full for the whole stage; when neither is a readable file, continue without ponytail and say in the report that ponytail was not loaded; the stage must not fail for that reason. On a miss, add exactly one comment to the spec issue whose first line is Ponytail was not loaded in <stage> (Ponytail was not loaded in implement-spec), followed by the paths it tried; a repeated run of the same stage adds no second comment, and the stage report keeps the ponytail line. Pass the same instruction to every implementer sub-agent you start. Read the handoff doc at <path> and the fix ticket #<ticket> for the CI failure on PR <url>.'
+  node "<skill-dir>/scripts/launch-stage.mjs" implement-spec <spec> 'Run the implement-spec skill in this worktree for spec #<n>: read ~/.claude/skills/implement-spec/SKILL.md or ~/.agents/skills/implement-spec/SKILL.md and follow it. Do not call the Skill tool for implement-spec. Read PONYTAIL_SKILL_PATH when it names a readable file, else /opt/ponytail/.claude/skills/ponytail/SKILL.md when that is a readable file, and follow that skill at level full for the whole stage; when neither is a readable file, continue without ponytail and say in the report that ponytail was not loaded; the stage must not fail for that reason. On a miss, add exactly one comment to the spec issue whose first line is Ponytail was not loaded in <stage> (Ponytail was not loaded in implement-spec), followed by the paths it tried; a repeated run of the same stage adds no second comment, and the stage report keeps the ponytail line. Pass the same instruction to every implementer sub-agent you start. Run sub-agents in the foreground; the coordinator does not end its turn while a sub-agent is running. End the stage only by launching the next stage through the pack helper, by opening the decision-forcing pause on the person, or, for the last stage only, by declaring done through the stage-done command (skills/software-factory/scripts/stage-done.mjs). A question in the final message is not an ending. Never end the turn while a sub-agent is running. Read the handoff doc at <path> and the fix ticket #<ticket> for the CI failure on PR <url>.'
   ```
 
   When the fix is implemented, hand off with `handoff-step` and launch
@@ -138,6 +142,21 @@ Always react through the chain, on the project's dev-server:
   so a burst of merges triggers one pass.
 - The stage stays attached to the same PR until it is merged or closed; it
   never opens a second PR.
+
+## Done
+
+This is the last stage of the chain. When the PR has merged or closed, the
+stage's work is finished: declare it done by running the stage-done helper from
+the shared worktree:
+
+```bash
+node "<skill-dir>/scripts/stage-done.mjs"
+```
+
+The helper writes the stage ending record for this launched attempt. A
+decision-forcing pause ends through `open-grill-session.mjs`, and a route back
+to an earlier stage ends by launching that stage through `launch-stage.mjs`;
+both helpers write the stage ending record.
 
 ## Handoff
 
@@ -206,9 +225,10 @@ The chain's rules apply at this stage and every later one:
   runs at its own default effort (ADR-0019). The `opencode` row has no effort
   flag either, but its emitted model id is a surface: the Effort rides
   `--model provider/model#variant` (ADR-0011).
-- Sub-agents run headless inside their stage's terminal, on the Agent of the
-  slot their stage launched with and carrying that slot's pin — one terminal
-  per stage, none per sub-agent.
+- Sub-agents run in the foreground inside their stage's terminal, on the Agent
+  of the slot their stage launched with and carrying that slot's pin — one
+  terminal per stage, none per sub-agent. The coordinator's turn does not end
+  while a sub-agent is running.
 - Every stage shares one git worktree.
 
 [ADR-0006](../../../docs/adr/0006-chain-skills-cross-model-handoffs.md) is the

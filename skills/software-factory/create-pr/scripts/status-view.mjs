@@ -10,9 +10,15 @@
  *   node status-view.mjs <spec>
  */
 import { spawnSync } from "node:child_process";
-import { specNumber } from "./chain-wrapper.mjs";
+import {
+  ENDED_WITHOUT_HANDOFF_MARKER_REASON,
+  ENDED_WITHOUT_HANDOFF_REASON,
+  stageLabel,
+} from "./chain-wrapper.mjs";
 import { chooseHost } from "./host-registry.mjs";
 import { runCli } from "./host-shared.mjs";
+import { specNumber } from "./spec-number.mjs";
+import { stalledMarkerStage } from "./stalled-marker.mjs";
 
 function run(command, args, { cwd, env }) {
   try {
@@ -76,7 +82,20 @@ async function failedStageLines({ spec, host, worktreePath, deps }) {
     return ["  (unreadable)"];
   }
   if (stages === null || !Array.isArray(stages)) return ["  (unreadable)"];
-  const failed = stages.map((stage) => `  ${stage}`).sort();
+  const endedStage = stalledMarkerStage({
+    worktreePath,
+    spec,
+    reason: ENDED_WITHOUT_HANDOFF_MARKER_REASON,
+  });
+  const failed = stages
+    .map((stage) => {
+      const entry =
+        endedStage && stage === stageLabel(spec, endedStage)
+          ? `${stage} (${ENDED_WITHOUT_HANDOFF_REASON})`
+          : `${stage}`;
+      return `  ${entry}`;
+    })
+    .sort();
   return failed.length ? failed : ["  (none)"];
 }
 

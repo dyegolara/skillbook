@@ -15,8 +15,19 @@ import { once } from "node:events";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, delimiter, join } from "node:path";
-import { buildResumeCommand, stageLabel, stageSentinel } from "../scripts/chain-wrapper.mjs";
+import {
+  ENDED_WITHOUT_HANDOFF_MARKER_REASON,
+  ENDED_WITHOUT_HANDOFF_NOTICE,
+  ENDED_WITHOUT_HANDOFF_REASON,
+  buildResumeCommand,
+  endedWithoutHandoffRetryLine,
+  stageLabel,
+  stageSentinel,
+} from "../scripts/chain-wrapper.mjs";
 import { launchStage } from "../scripts/launch-stage.mjs";
+import { stageEndingPath } from "../scripts/stage-ending.mjs";
+import { stalledMarkerPath } from "../scripts/stalled-marker.mjs";
+import { statusViewLines } from "../scripts/status-view.mjs";
 import { openGrillSession } from "../scripts/open-grill-session.mjs";
 import { openStatusPlace } from "../scripts/open-status-place.mjs";
 import { openWakeSession, wakeLabel } from "../scripts/open-wake-session.mjs";
@@ -47,6 +58,7 @@ export const FLOW_NAMES = Object.freeze([
   "grillPlace",
   "babysit",
   "close",
+  "endedWithoutHandoff",
 ]);
 
 /** How long an observer waits for the start line or the handoff file. */
@@ -774,8 +786,17 @@ async function assertTmuxStatusPlace(observer, place, label) {
 export async function runFlow(host, flowName, handoffPath) {
   assert.ok(FLOW_NAMES.includes(flowName), `unknown flow ${flowName}`);
   const spec = INTEGRATION_SPEC;
-  const { root, env } =
+  const built =
     flowName === "firstMinuteSlot" ? firstMinuteSlotEnv(handoffPath) : buildStubChainEnv({ handoffPath });
+  const { root } = built;
+  const env =
+    flowName === "endedWithoutHandoff"
+      ? {
+          ...built.env,
+          STUB_AGENT_NO_STAGE_ENDING: "1",
+          STUB_AGENT_INVOCATION_LOG: join(root, "stub-invocations.log"),
+        }
+      : built.env;
   const observer = await startFlowHost(host, { env });
   /**
    * A wake or grill that runs the stub agent: the prompt reaches the agent,
@@ -964,6 +985,87 @@ export async function runFlow(host, flowName, handoffPath) {
         const launched = await launchAndWitness({ ...observer, deps: stall.deps }, "dev-flow", handoffPath);
         await stall.assertClosed(launched);
         if (host === "none") assert.equal(await observer.stageExit(launched), 0);
+        break;
+      }
+      case "endedWithoutHandoff": {
+        // The stub exits 0 without a stage ending record on both attempts, so
+        // the wrapper retries once with the notice, then gives up.
+        writeFileSync(handoffPath, "");
+        const launched = await launchStage({
+          stage: "dev-flow",
+          spec,
+          pointers: FIXTURE.pointers,
+          flags: observer.flags,
+          deps: observer.deps,
+        });
+        if (host === "none") assert.equal(await observer.stageExit(launched), 0);
+        const stageText = async () => stripAnsi(await observer.placeText(launched)).replaceAll("\r", "");
+        const wakeLine =
+          host === "tmux"
+            ? /open-wake-session: woke chain #\d+: wake — dev-flow in tmux window /
+            : /open-wake-session: paused chain #\d+: wake — dev-flow for the person/;
+        const text = await eventually(async () => {
+          const current = await stageText();
+          return (
+            current.includes(`FAILED: launch error: ${ENDED_WITHOUT_HANDOFF_REASON}`) &&
+            wakeLine.test(current) &&
+            current
+          );
+        }, `the ended-without-handoff give-up on ${host}`);
+        assert.ok(text.includes(endedWithoutHandoffRetryLine(spec, "dev-flow", env.DEV_ENV_PROVIDER)), text);
+        assert.ok(text.includes(`FAILED: chain #${spec} dev-flow gave up`), text);
+        assert.ok(text.includes(`FAILED: launch error: ${ENDED_WITHOUT_HANDOFF_REASON}`), text);
+        const wakePattern = host === "tmux" ? /open-wake-session: woke /g : /open-wake-session: paused /g;
+        assert.equal(text.match(wakePattern)?.length ?? 0, 1, `one wake actuated on ${host}`);
+        const wakeFailure = "it ended without a handoff twice on the Provider it launched with.";
+        if (host !== "tmux") assert.ok(text.includes(wakeFailure), text);
+
+        const invocations = () => {
+          let raw;
+          try {
+            raw = readFileSync(env.STUB_AGENT_INVOCATION_LOG, "utf8");
+          } catch {
+            return [];
+          }
+          return raw
+            .split("\n")
+            .filter(Boolean)
+            .flatMap((line) => {
+              try {
+                return [JSON.parse(line)];
+              } catch {
+                return [];
+              }
+            });
+        };
+        const calls = await eventually(() => {
+          const entries = invocations();
+          const stages = entries.filter((entry) => entry.attempt !== null);
+          const wakes = entries.filter((entry) => entry.attempt === null);
+          return stages.length >= 2 && (host !== "tmux" || wakes.length >= 1) && entries;
+        }, `the stub agent launches on ${host}`);
+        const stageCalls = calls.filter((entry) => entry.attempt !== null);
+        const wakeCalls = calls.filter((entry) => entry.attempt === null);
+        assert.equal(stageCalls.length, 2, "the staged wrapper launched the stub twice");
+        assert.equal(wakeCalls.length, host === "tmux" ? 1 : 0, `stub wake calls on ${host}`);
+        assert.ok(!stageCalls[0].prompt.includes(ENDED_WITHOUT_HANDOFF_NOTICE), "the first prompt carries no notice");
+        assert.ok(stageCalls[1].prompt.includes(ENDED_WITHOUT_HANDOFF_NOTICE), "the second prompt carries the notice");
+        if (host === "tmux") assert.ok(wakeCalls[0].prompt.includes(wakeFailure), wakeCalls[0].prompt);
+        assert.equal(
+          existsSync(stageEndingPath(observer.worktreePath, spec)),
+          false,
+          "the stub left no stage ending record"
+        );
+
+        const marker = JSON.parse(readFileSync(stalledMarkerPath(observer.worktreePath, spec), "utf8"));
+        assert.equal(marker.reason, ENDED_WITHOUT_HANDOFF_MARKER_REASON);
+        assert.equal(marker.stage, "dev-flow");
+
+        const view = (await statusViewLines({ spec, deps: observer.deps })).join("\n");
+        assert.ok(
+          view.includes(`  ${stageLabel(spec, "dev-flow")} (${ENDED_WITHOUT_HANDOFF_REASON})`),
+          view
+        );
         break;
       }
       default:

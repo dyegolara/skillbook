@@ -1,6 +1,6 @@
 # Changelog
 
-## 3.7.1
+## 3.8.1
 
 - **Ponytail fixed-path fallback** (#468, #469): `dev-flow`, the
   `implement-spec` launch prompts and the `babysit-pr` launch prompt read
@@ -17,6 +17,41 @@
   nothing about it. The pack verifier requires the fixed fallback path, the
   miss comment and the `create-pr` report, and still refuses ponytail in the
   stages where it is off.
+
+## 3.8.0
+
+- **Stage ending record and one wraparound retry** (#493): a launched stage
+  attempt now gets `SKILLBOOK_CHAIN_SPEC`, `SKILLBOOK_CHAIN_STAGE`,
+  `SKILLBOOK_CHAIN_ATTEMPT` and `SKILLBOOK_CHAIN_WORKTREE`, and its helpers
+  write `.scratch/software-factory/stage-ending-<spec>.json` in the shared
+  worktree when it launches the next stage, pauses on the person, or declares
+  done. On exit 0 the retry wrapper reads only that attempt's record and never
+  the output (#421 stays fixed): without the record it prints one `RETRY:`
+  line and runs the stage once more on the same Provider slot with a fixed
+  notice in the prompt; a second exit 0 without the record gives up through
+  the existing route with `FAILED: launch error: ended without a handoff`, the
+  stalled marker reason `ended-without-handoff`, the wake and the resume
+  command. A record from an earlier attempt or run never counts, and a helper
+  run outside a launched stage writes none.
+- **Foreground sub-agents** (#494): the chain rules and implement-spec launch
+  prompts tell every stage to run sub-agents in the foreground and not end the
+  coordinator's turn while one runs; a Claude Code slot's stage program gets
+  `CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS=0` so print mode does not stop
+  background tasks after ten minutes.
+- **Pause and last-stage endings** (#495): `open-grill-session.mjs` writes the
+  `pause` stage ending, the new `stage-done.mjs` helper (no arguments, identity
+  from the environment) writes `done`, and `babysit-pr` calls it when the PR
+  has merged or closed.
+- **Status view reason** (#496): the status view lists a stage that ended
+  without a handoff among failed stages with its `ended without a handoff`
+  reason from the stalled marker, and ignores quoted or echoed `FAILED` lines.
+- **Stage endings in stage skills and verifier** (#497): every launched stage
+  skill carries the same `## Endings` section, every implement-spec launch
+  prompt carries the endings rules, and the verifier fails when a launched
+  stage lacks the section or the last stage does not call `stage-done.mjs`.
+- **End-to-end give-up flow** (#498): the integration suite runs the exit 0
+  without a handoff to give-up and status view route on every multiplexer
+  host, with the stub agent.
 
 ## 3.7.0
 
